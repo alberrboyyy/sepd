@@ -49,6 +49,65 @@ Exploité en détail dans `docs/public_linux_state.md` §H–L (2026-11-18 aprè
   > you do. (recoveryos and boot picker count as "macos install") » ; « my mac mini is still alive :P » ;
   > « what'cha trying to do? » ; « right »
 
+## Guide hyperviseur m1n1 (asahilinux.org/docs/sw/m1n1-hypervisor/) — lu le 2026-11-28
+Doc publique Asahi (source autorisée). Verbatim entre « ».
+
+- **Invité = kernelcache Mach-O**, pas un volume disque booté : « You can run either a development kernel obtained
+  from Apple … or use the stock kernel found in a macOS install. » Le kernelcache est récupéré depuis
+  `/System/Volumes/Preboot/[UUID]/boot/[hash]/System/Library/Caches/com.apple.kernelcaches/`, puis extrait en Mach-O
+  (`img4tool -e`), et passé à `run_guest.py`.
+- **Cibles supportées** : « Currently supported targets are: macOS 13.5 (M1 and M2 series) [;] macOS 14.8.3 (M1-M3 series) ».
+  Raison : « As Apple make no ABI compatibility guarantees across versions, we cannot and will not support every single
+  macOS version either as reverse engineering targets or as guests of the hypervisor. » (Pas de cible figée pour M4+.)
+  → t6001 = M1 Max (M1 series) ⇒ cible 13.5 = la bonne.
+- **Comment fournir le 13.5** : on **installe une seconde copie de macOS** dans un volume APFS dédié
+  (`diskutil apfs addVolume …`) — recommandé plutôt que surcharger l'install principale, car surcharger
+  « makes it difficult to target specific macOS versions without constantly having to DFU restore the entire machine ».
+  Récupérer l'installeur : `softwareupdate --fetch-full-installer --full-installer-version 13.5`, **ou** (« Apple does
+  not keep macOS installers on the CDN indefinitely ») un **InstallAssistant.pkg archivé** — la doc donne un lien
+  archive.org pour « 13.5 Ventura ».
+- **Installer m1n1 comme boot object** du volume 13.5 : `bputil -nkcas` (Permissive), `csrutil disable`,
+  `kmutil configure-boot -c build/m1n1.bin --raw --entry-point 2048 --lowest-virtual-address 0 -v /Volumes/macOSTest`.
+  (⚠️ `bputil`/`csrutil`/`kmutil`/`nvram` = ligne rouge CLAUDE.md : **Albert**, à la main.)
+- **ABI instable** : « m1n1's ABI is not stable … It is expected that you will always chainload a build of m1n1 from
+  the working tree before attempting to use the hypervisor » (`chainload.py build/m1n1.macho`).
+- **SPTM/TXM** (M4/M5 seulement) : « Make sure to use the exact version you have installed on your Mac because the
+  kernel will otherwise panic or hang during boot. » → ne s'applique PAS au M1 Max (pas de SPTM en 13.5 sur M1).
+
+## m1n1 code — run_guest.py / hv/__init__.py (clone local, lu le 2026-11-28)
+Code public (source autorisée). Décrit comment l'invité est chargé.
+- `run_guest.py` : l'argument `payload` est un **Mach-O** (le kernelcache) → `hv.load_macho()` (ligne 159).
+- `hv.load_raw()` (`hv/__init__.py:1849-1905`) : lit `self.u.adt["chosen"]["memory-map"].SEPFW` et `.TrustCache`
+  **de l'hôte vivant** (ADT de l'iBoot sélectionné), **copie le blob SEPFW de l'hôte** dans la RAM invité
+  (`p.memcpy8(... sepfw_start, sepfw_length)`, l.1887-1888) et repointe l'ADT invité dessus (l.1898-1899).
+  → **L'invité parle au SEPFW que l'iBoot du boot object sélectionné a chargé** (firmware OS-paired du volume booté),
+  pas à un SEPFW fourni séparément. L'ADT invité est dérivé de l'ADT hôte.
+
+## Asahi « Platform introduction » (asahilinux.org/docs/platform/introduction/) — lu le 2026-11-28
+Doc publique Asahi. Verbatim entre « ».
+- **Firmware OS-paired + firmware system-global** : « each installed OS also brings along with it a large subset of
+  system firmware running on coprocessors, as well as the OS loader. This makes it easier to maintain backwards
+  compatibility with older OSes; conversely, it also means the firmware ABI for these coprocessors has no stability
+  guarantees whatsoever. » Stockage : NOR = « System-global firmware » + « System-global storage (iSC) » incluant
+  « Boot policies (Preboot) » et « **SEP secure storage (xARTS)** » ; Preboot (NVMe) = « OS-paired firmware » +
+  « **SEP firmware blob** ». → le **blob SEPFW est OS-paired** (par install), mais le **xART (secure storage) est
+  system-global** (une seule copie par machine).
+- **Versions** : « We expect users wishing to run open OSes to run system firmware corresponding to macOS 12.1 or
+  later … (though **they may have older versions of macOS itself installed**). » → cohabitation OS ancien / firmware
+  récent explicitement envisagée.
+- **SEP au boot** : « The SEP is used during the boot process, but is put to sleep before the OS kernel is booted.
+  The OS must re-load the SEP firmware and re-bootstrap it … (the encrypted firmware blob is provided in a memory
+  region to the OS by iBoot). »
+- **Install hors-ligne** : Reduced Security « allows … any Apple-signed OS version to be installed. **No phoning home
+  is required** to install an OS in this mode » ; Permissive « No phoning home is required ». 1TR requis pour installer
+  un noyau custom (fuOS).
+- **IPSW publics** : « Apple provides all current and past versions of complete system images (firmware and macOS) on
+  a well-known, unauthenticated HTTPS CDN ». (Redistribution du firmware : non autorisée par Apple, mais CDN public.)
+- **NON TROUVÉ dans ces pages** : aucune mention qu'un firmware system-global 27.x **refuse** d'installer/booter un OS
+  OS-paired 13.5 ; aucune mention de l'anti-rollback **du SEP** vs version du blob SEPFW OS-paired ; aucune règle
+  « installeur refuse un macOS plus ancien que le firmware courant ». ⇒ interaction 13.5-sur-firmware-27.x = **non
+  tranchée par les sources publiques lues**.
+
 ### Faisabilité de Touch ID sous Linux (2026-11-19)
 Témoins = **membres du board Asahi** (gouvernance, page asahilinux.org/community « Governance ») : chaos_princess
 = Sasha Finkelstein ; **James Calligeros** (dev SEP/Apple Silicon). Haute autorité, mais toujours « témoignage ».

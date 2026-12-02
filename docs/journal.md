@@ -2,6 +2,26 @@
 
 Une entrée par observation, capture ou décision. Plus récent en haut.
 
+## 2026-11-28 14:00 — documentaliste — Invité 13.5 sous HV sur firmware 27.x : recherche sources publiques
+- Trace : — (recherche doc publique, aucune action matériel)
+- Fait : lu run_guest.py + hv/__init__.py (clone local), guide hyperviseur m1n1 et platform/introduction Asahi.
+- Vu (public, cf. docs/sources.md §Guide hyperviseur / §m1n1 code / §Platform introduction) :
+  (1) l'invité HV = **kernelcache Mach-O** extrait d'une install macOS, PAS un volume disque booté ; procédure Asahi =
+      **2e volume APFS + install macOS 13.5** (via `softwareupdate --full-installer-version 13.5` ou InstallAssistant
+      archivé — lien archive.org 13.5 Ventura donné) + bputil/csrutil/kmutil (Albert) + chainload m1n1 frais ;
+  (2) cible M1/M2 supportée = **13.5** (t6001 = M1 series → OK) ;
+  (3) le code HV **réutilise le SEPFW chargé par l'iBoot du boot object** (blob OS-paired copié dans la RAM invité) ;
+  (4) Asahi : chaque OS installé **apporte son propre firmware coprocesseur (dont le blob SEPFW)** ; cohabitation
+      OS ancien / firmware récent explicitement envisagée ; mais le **xART (SEP secure storage) est system-global**.
+- Interprété (→ rapport orchestrateur) : la VOIE d'approvisionnement du 13.5 est documentée et simple ; ce qui reste
+  **non tranché par les sources publiques** = (a) une install 13.5 réussit-elle sur un firmware system-global 27.x,
+  (b) le SEP (anti-rollback, xART global écrit par 27.x) accepte-t-il le blob SEPFW OS-paired 13.5 au boot. Verdict
+  transmis : **douteux** (ni plausible-confirmé ni documenté-impossible).
+- Incidents : aucun. Contradiction à signaler au sceptique : README §2 l.52 affirme « protocole IPC rétrocompatible,
+  négocié à la baisse » — NON confirmé par les sources publiques lues (Asahi dit l'inverse pour l'ABI firmware
+  coprocesseur : « no stability guarantees whatsoever »). À vérifier avant de s'y fier.
+
+
 Format :
 ```
 ## AAAA-MM-JJ HH:MM — <agent ou Albert> — <titre>
