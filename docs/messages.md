@@ -875,3 +875,114 @@ avec OOL EP 0x13 (`SEP_OOL_EPS=0x13`, buffers 0x8000) : `c21` (`traces/20261111-
   `kext_sepmanager.md` §8 (symboles `nonce_*`, `setup_OS_UUID`, `erase_session_seeds_for_UUID`) : seul un test en **écriture** tranche.
 - **Support** : 4 boots comparables pour constant/variable ; chaînage sur paires consécutives (c21→c23→c24). Suffisant pour les faits
   d'octets (VU) ; insuffisant pour conclure que le relais sera accepté (reste `hypothèse`, dépend d'un essai en écriture — voie C).
+
+### SKS (0x12) + SBIO (0x08) — CRÉATION de keybag & ENRÔLEMENT Touch ID (2026-12-06, analyste)
+
+Trace : `traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll/` (HV, macOS 13.7.8, 1er boot sans panic rootvp).
+Outil : `analysis/sks_tags.py` (EP 0x12 par TAG=opération, appariement req↔resp). Convention : **VU** = lu en trace
+(TAG/TYPE/PARAM/longueur, ordre, OOL) ; **noms d'opération = `source: kext`** (table `applekeystored_identity.md` §2) ;
+tout est `hypothèse` tant qu'une XP ne tranche pas. Format EP 0x12 (confirmé ici) : TAG = op, TYPE = compteur,
+DATA bits 16-31 = longueur (`0xLLLL0000`), réponse `TAG|0x80` même TYPE, **PARAM = code d'erreur** (0x00 = OK,
+0xff=−1, 0xfd=−3, 0xf3=−13).
+
+**A. create_keybag réussi — VU (réponse n°1 de la mission).** Fenêtre 03 (1re connexion au nouveau compte local,
+short name « anjali » lu dans l'OOL). C'est la **1re fois qu'on voit `create_keybag` rendre OK** (nos essais natifs :
+J10 −0xd, J13 −0xb « mur keybag »). Ici c'est **macOS** qui le pilote → la référence byte-connue qui manquait.
+
+| EP | Dir | TAG(op) | TYPE | PARAM | DATA | Vu | Rôle (hyp., source: kext) | Statut | Source | Date |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 0x12 | > | 0x01 `create_keybag` | compteur | 0 | 0x00780000 | L3136, req OOL 0x78 o (`001759_12_A.bin`) : en-tête IPC u32=0x50, champ 0xffffffff, blob {len=6,"anjali"} | créer un keybag à neuf (pas de blob stocké en entrée) | hypothèse | trace:ce dossier (fen.03) | 2026-12-06 |
+| 0x12 | < | 0x81 (`create_keybag` reply) | = | **0x00 OK** | 0x005c0000 | L3139, **PARAM=0x00**, handle 0x5c o | succès : le SEP rend un handle de keybag | hypothèse | trace (fen.03) | 2026-12-06 |
+| 0x12 | > / < | 0x02 `copy_keybag` | = | 0x00 | 0x00640000 → 0x05dc0000 / 0x06540000 | L3142/L3229/L3261/L3269 ; réponses 0x5dc puis 0x654 o (nz~1132) | l'AP relit le keybag FRAIS pour le persister sur disque | hypothèse | trace (fen.03) | 2026-12-06 |
+| 0x12 | > / < | 0x0d `make_system_keybag` | = | 0x00 | 0x006c0000 → 0x00580001 | L3146, OK, 0x58 o ; **présent aussi fen.01** | lie l'identité d'appareil au keybag (étape finale, VU dans les 2 fenêtres) | hypothèse | trace (fen.03, fen.01) | 2026-12-06 |
+| 0x12 | > / < | 0x03 `load_keybag` | = | 0x00 | 0x06780000 → 0x005c0000 | **fen.01 seulement** L924 ; req 0x678 o = le blob keybag stocké relu du disque | ouvrir un keybag EXISTANT (le pendant de create) | hypothèse | trace (fen.01) | 2026-12-06 |
+
+Discriminant création vs ouverture — **VU** : fen.03 (compte neuf) = `create_keybag`(0x01)+`copy_keybag`(0x02), **aucun**
+`load_keybag`. fen.01 (login admin, keybag existant) = `load_keybag`(0x03) avec un blob d'entrée 0x678 o, **aucun**
+`create_keybag`. Les deux terminent par `make_system_keybag`(0x0d). Cohérent : le CREATE+copy produit un bag ~0x654 o,
+le LOAD en resservira ~0x678 o au boot suivant. Autres op fen.03 (toutes PARAM=0x00) : `set_configuration`(0x24),
+`unload_keybag`(0x05), `create_signing_key`(0x27), `sign_remote_signing_key`(0x28), `copy_keybag_uuid`(0x06),
+`verify_secret`(0x21) (1er appel PARAM=0xff=−1 avant mot de passe, comme fen.01 L898, puis OK L5987 après).
+
+**B. Enrôlement Touch ID — VU (réponse n°2).** Fenêtre 04 : 299 msg EP 0x08 + 62 EP 0x12. EP 0x08 = transactions
+mailbox `TAG=0xfc`, **TYPE = opcode sbio** (réponse TAG 0xfc/0xfe/0xfd/0xff ; charge dans l'OOL, en-tête `gt_packet_t`,
+opcode recopié à +0x14). Séquence ordonnée (run-length de `analysis/sks_tags` + dump brut) :
+
+| phase | séquence opcodes (TYPE) `>` | n | opcode clé | note |
+|---|---|---|---|---|
+| Capture | `23 06 65×2 07 28 08 22` | **7×** | **0x08 `handleEnrollment`** — 1re fois capturé (table SBIO ci-dessus : « non vu ») | req OOL ~2 o, resp OOL ~690 o (feedback/qualité) ; 7 passes = placements de doigt |
+| Store/finalize | `2b 39 22 54 6b 79 6c 37 33 36 6c 37 70 6c 27 7d 37 33 36 6c 37` | 1 | **0x6c export gabarit** | resp OOL **8102 o** = le template FRAIS exporté vers l'AP (persistance disque, cf. 0x6c/0x6d HO) |
+| Vérif | `23 06 65×2 07 28 09 1f 22 70` | **6×** | **0x09 `handleMatch`** | revalidation du doigt fraîchement enrôlé ; resp OOL ~729 o |
+| Final | `0b 70 6b 79 6c×2 37 33 36 6c 37` | 1 | 0x0b, 0x6c | persistance finale |
+
+Lien keybag↔biométrie (EP 0x12 pendant la fen.04) — **VU** : `copy_keybag_uuid`(0x06) au début (L6365, OK, rend l'uuid
+0x6c o), puis rafale `kc_wrap`(0x08)×7 + `kc_unwrap`(0x45)×6 (L6735-6847, tous PARAM=0x00) pendant le store/finalize.
+**Interprété (hyp.)** : la clé protégée par biométrie est (dé)emballée dans/depuis le keybag — c'est le rattachement du
+gabarit Touch ID au keybag utilisateur. Les noms `handleEnrollment`/`handleMatch`/`kc_wrap` = `source: kext` ; ce qui
+est VU = les opcodes/longueurs/ordre et que ces transactions répondent sans erreur.
+
+**C. VERDICT du match Touch ID — bon doigt vs mauvais doigt — VU (réponse n°3).** Fenêtres 06 (déverrouillage RÉUSSI,
+doigt enrôlé) et 07 (REFUSÉ, doigt non enrôlé, ~5 tentatives). **L'en-tête mailbox du match 0x09 est IDENTIQUE** dans les
+deux cas (`> fc 09 PARAM=0x00 DATA=0x00000000` / `< fc 09 PARAM=0x00 DATA=0x00000000`) → le résultat n'est PAS dans le
+mot mailbox. Il est dans l'**OOL de réponse (buffer B, `match_info_t`, taille totale 0xca2 o)** : en-tête `gt_packet_t`
+0x1c o (`+0x00` version=1, `+0x04`/`+0x18` taille 0xca2, `+0x14` opcode 0x09), puis **verdict au début de la charge
+(= fichier offset 0x1c, u32)** :
+
+| charge +0x00 (fichier 0x1c) | +0x04 (16 o, id gabarit) | nz buf B | cas |
+|---|---|---|---|
+| **`0x000001f6` = 502** (uid du compte « anjali ») | `6013adda f73f4aca 8f8ef4ac 38b968d5` | ~738 | **succès** (fen.06 seq 4415 ; = enrôlement fen.04 seq 3567/3587) |
+| **`0xffffffff` = −1** | zéros | ~85 | **refus** (fen.07 seq 4900/4929/4958/4987/5020, 5/5) |
+
+VU, reproductible : 1 succès + 5 refus dans cette capture, plus l'id `6013adda…` **identique** entre enrôlement (fen.04)
+et déverrouillage (fen.06) → c'est l'identifiant du gabarit du doigt enrôlé (uid 502). **Confirme** le format verdict déjà
+documenté sur c6/c8/c11 (`0x1f5`+id / `0xffffffff`+0) **sur un enrôlement FRAIS avec un nouvel uid (502) et un nouvel id**.
+Discriminants secondaires VU : succès = **1** transaction 0x09 ; refus = **5** (retries macOS). Conséquence côté keybag
+(EP 0x12, SEP→AP notif `< TAG=0x00`) : **succès** → 3 notifs de déverrouillage, dont **DATA=0xfffffe0a (handle −502) =
+le keybag utilisateur s'ouvre**, suivies de `fv_unwrap_vek`(0x41)×6 + `kc_unwrap`(0x45)×2 (VEK FileVault) ; **refus** →
+**0 notif**, aucun `kc_unwrap`, le keybag reste verrouillé (seulement `fv_unwrap_vek`×4 sans effet). Le signal « doigt
+reconnu » que lira le driver Linux = **`match_info_t+0x00 == uid` (≠ 0xffffffff)**.
+
+### SBIO (0x08) — MULTI-TEMPLATE, persistance au reboot & ouverture du panneau Touch ID (2026-12-06, run-2)
+
+Trace : `traces/20261206-015145_hv-13_7_8-2nd-finger/` (reboot de l'invité puis reconnexion au MÊME compte uid 502,
+enrôlement d'un 2ᵉ doigt, déverrouillage avec ce 2ᵉ doigt). Marks : `00_at_login_run2`→`01_login_test_run2`→
+`02_enroll_finger2`→`02_enroll_finger2_done`→`03_unlock_finger2_done`. Convention VU / INTERPRÉTÉ, noms d'op
+`source: kext`, statut `hypothèse`.
+
+**D. Deux gabarits distincts sous un même uid — VU (réponse n°1).** Le `match_info_t` (buffer B, 0xca2 o, verdict u32
+au début de charge = fichier +0x1c, id 16 o à +0x20) :
+
+| doigt | contexte | match_info_t +0x1c (verdict) | +0x20 (id gabarit, 16 o) | bins |
+|---|---|---|---|---|
+| #1 | run-1 enrôlement + unlock | 0x000001f6 (uid 502) | `6013adda f73f4aca 8f8ef4ac 38b968d5` | (run-1) 004415_08_B |
+| #2 | run-2 enrôlement (6× 0x09) + unlock | 0x000001f6 (uid 502) | `21565f1a ed4a4d5a 855e832d 82c972d5` | 002791_08_B (unlock), seq 2465…2585 (enroll verif) |
+
+**VU : même uid (502), id de gabarit DIFFÉRENT** → le SEP tient 2 gabarits distincts pour un utilisateur ; le `match_info_t`
+rend l'**id du gabarit qui a matché**. L'unlock #2 ouvre bien le keybag (notif `< EP=0x12 TAG=0x00 DATA=0xfffffe0a`,
+handle −502). **Interprété (hyp.)** : `+0x20` = identifiant par-doigt (slot), stable entre enrôlement et usages d'un même
+doigt, unique par doigt. C'est la boucle multi-gabarit.
+
+**E. Persistance du gabarit au reboot — VU + INTERPRÉTÉ.** Observation notable (`hv_uart.log` : « no-effaceable-storage
+is ON » au boot) : le gabarit #1 **survit** au reboot HV. VU : l'id #1 `6013adda…` n'apparaît sur le fil, dans tout run-2,
+**que dans la phase de boot pré-login** — `> EP=0x08 TYPE=0x54` (AP→SEP, `000418_08_A.bin`) et réponses `< 0x6e`/`< 0x7a`
+(`000427`/`000429_08_B.bin`) — jamais pendant l'enrôlement #2 ni l'unlock #2 (on n'a utilisé que le doigt #2). L'id #2
+n'apparaît QUE à partir de l'enrôlement #2. **Interprété (hyp.)** : le gabarit est stocké **côté AP (disque)** et
+**re-poussé dans le SEP au boot** via `0x54` (record/topologie du gabarit) ; l'état anti-rejeu associé passe par xART
+(6 échanges `EP=0x13 < TYPE=0x01 PARAM=0x35` / `> TYPE=0x00` pendant l'enrôlement #2 = SAVE). ⇒ la survie au reboot
+s'explique par un stockage AP + ré-import, **indépendant** de l'effaceable-storage du SEP (cohérent avec le flag ON).
+
+**F. Ouverture du panneau Réglages→Touch ID — VU (réponse n°2), PAS une énumération de gabarits sur le fil.** Fenêtre
+`01→02` (ouverture du panneau) : **52 messages EP 0x08** (pas de flux de liste de gabarits). Opcodes `>` : `GetBioDeviceList`
+(0x7c)×7, `IsXARTAvailable`(0x40)×5, `cacheProtectedConfigurationSpecific`(0x2b)×4, `updateOperationDeviceList`(0x7d)×1,
+0x0b×2, 0x36×1, 0x70×3 (noms `source: kext`). **VU décisif : AUCUN id de gabarit (#1 ni #2) ne traverse le fil dans cette
+fenêtre** (scan de tous les OOL de la fenêtre = 0 occurrence). La réponse `0x7c` est une charge de **0x2c o** (compteurs /
+liste de **devices**, PAS d'ids de gabarits). **Interprété (hyp.)** : l'ouverture du panneau = **ré-initialisation de la
+session bio + requêtes d'état device/xART**, pas une énumération per-gabarit côté SEP ; **la liste des doigts affichée dans
+Réglages est une métadonnée AP** (disque), pas une lecture SEP. (Corrige la formulation « list/enumerate enrolled templates »
+de la consigne : rien de tel sur le fil ici.)
+
+**G. Opcode 0x7c `GetBioDeviceList` — VU structure, rôle INTERPRÉTÉ.** Réponse buf B : en-tête `gt_packet_t` 0x1c o puis
+charge 0x2c o `01 00.. | .. | 01 00.. | 06 00..` (petits compteurs). Vu ×7 à l'ouverture du panneau, ×9 pendant
+l'enrôlement #2 (polling). **Interprété (hyp.)** : énumère les **devices/capteurs** bio et leur état, pas les slots de
+gabarits — le nom kext (`GetBioDeviceList`) et la charge (liste de devices, pas d'ids) concordent. L'hypothèse « gestion
+multi-slot » n'est **pas** soutenue par la charge (aucune liste de slots/ids). Reste `hypothèse` (lecture de trace + nom kext).

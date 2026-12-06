@@ -585,3 +585,117 @@ lire libaks du dyld cache déchiffré) avant de pouvoir émettre une trame byte-
 - **Dépendance keybag ↔ pré-séquence côté SEPOS** : **HYPOTHÈSE non vérifiable au binaire** ; le reverse penche contre
   (§10.6). Trancher = expérience matériel (émettre `oskc2`/`oskgp` après `set_env`, puis re-tenter create — classe neuve
   → go d'Albert ; valeurs `skt`/`skg` à balayer ou capturer), **ou** capture macOS vivant de la séquence réelle.
+
+---
+
+## 11. libaks dans le dyld shared cache — blob `create_keybag` + builders `osc`/`ogss` — `source: userland`
+
+Ajout 2026-12-02 (session PC, agent reverseur, Opus 4.8, capstone, hors-ligne). **But** : lever les deux « INCONNU »
+de §10.7 (trame `osc`/`ogss` ; contenu du blob `create_keybag`) en **ouvrant le dyld shared cache** et en lisant
+**libaks**. **Protocole/format uniquement ; aucune clé/seed/secret/passcode extrait ; aucun code Apple copié.**
+Désassemblage seul, rien lancé, rien `vérifié`. Convention VU/DÉDUIT/INCONNU, `source: userland`.
+
+### 11.0 Extraction — RÉUSSIE (méthode reproductible, VU)
+`ipsw` toujours absent, mais le dyld cache **décompressé** `macos/ipsw27/out/26B131__MacBookPro18,2/dyld_shared_cache_arm64e`
++ ses 86 sous-caches se parsent directement (parseurs Python maison en scratchpad : `dsc.py`/`mapscan.py`/`macho_dsc.py`/
+`syms.py`/`aksdis.py`). Faits VU : cache **type 2 (multi-cache)**, en-tête `imagesText` = **4115 images** ; le code AKS
+userland **n'est PAS une `libaks.dylib` séparée** — il vit dans **`/System/Library/PrivateFrameworks/AppleKeyStore.framework/…/AppleKeyStore`**
+(chargé @`0x187d65000`, `__TEXT` 0x8d720 o dans le sous-cache `.01`). **Table de symboles complète présente** (3333
+symboles via le LINKEDIT partagé `.81.dyldlinkedit` ; `_aks_*`, `_encode_list_*`, `___der_key_*` tous nommés). ⇒ le
+verrou « dyld cache non déchiffré » de §10.7 est **levé**.
+
+### 11.1 Q1 — contenu du blob `create_keybag` CreateWithData = **le passcode du client, transmis tel quel** — VU (décisif)
+Chaîne VU : `_aks_create_bag` @`0x187d73994` (API publique libaks, signature `aks_create_bag(data, len, type, handle)`)
+→ **tail-call** `__create_bag` @`0x187dc6e74`. Dans `__create_bag` (VU, capstone) :
+- Il **assemble un struct de 7 mots u64** à `[x29-0x90]` = `{ word0=type, word1=-1, word2=data_ptr, word3=data_len,
+  word4=0, word5=0, word6=0 }` (VU : `stp` successifs @0xcc6ec8-0xcc6eec).
+- Il appelle le dispatch userclient (stub `0x1880853c0`) avec **sélecteur `w1=2`** (= `aks_create_bag` → `create_keybag`
+  TAG fil **0x01**, recoupe §6.1), **structInputCount `w3=7`**, scalaires `x4=x5=0` (OUTLINED_52 les met à 0),
+  **1 sortie** = le handle (OUTLINED_69 pose outCount=1). VU.
+- **ENTRE la réception de `data` et l'envoi : AUCUNE crypto, AUCUNE lecture de clé d'appareil, AUCUN état SEP.** Les
+  seuls appels sont `_get_aks_client_connection` + marshaling pur (OUTLINED_52/69). VU. ⇒ le pointeur `data`/`len` du
+  client est **recopié verbatim** dans le mot 2/3 du struct.
+
+**Mapping struct libaks → codec kext `create_keybag` variante 4** (§8.2) — DÉDUIT fort (positions + noms concordants) :
+word0 `type` → **ctx+0x60** (le champ que §7/§8 appelaient « classe ») ; word1 **`-1`** → **ctx+0x58 (handle_y)** ;
+word2/3 → **blob1 b1** (ctx+0x68/0x70) ; word4/5 → **blob2 b2 (VIDE)** (ctx+0x78/0x80) ; word6 → pin/flag. ⇒ **b1 = la
+donnée (`data`) fournie par l'appelant** ; b2 toujours vide pour cette API.
+
+**Réponse Q1 : le blob `create_keybag` (b1) est le `data`/passcode du client, FORGEABLE depuis l'AP — il ne référence
+AUCUN secret/clé/état SEPOS côté libaks** (VU : zéro transformation). Son *contenu sémantique* = ce que l'appelant passe :
+soit le **passcode** (création d'un keybag protégé par mot de passe), soit un **blob keybag à importer**. Avec `data`
+NUL/vide, c'est un BadArgument côté SEPOS (**−0xb**, §9) — **cohérent** : l'op « CreateWith**Data** »/sélecteur 2 **attend
+une donnée**. ⇒ **confirme VU** ce que §9 ne faisait que déduire.
+
+**Deux corrections concrètes et forgeables à J10b (VU au binaire), candidates `pending/` :**
+1. **`handle_y` (ctx+0x58) doit valoir `-1`, pas `0`** — J10b avait posé 0 ; libaks/macOS pose **−1** (word1). VU.
+2. **Pour un keybag d'appareil SANS passcode, `create_keybag`/0x01 reste le MAUVAIS verbe** (il exige `data`) : la création
+   « à neuf » d'un keybag vide passe par **`make_system_keybag`/0x0d** (blob vide, le SEP fabrique avec sa clé d'appareil) —
+   réaffirme §9.5. Si l'on veut un keybag **avec** passcode, fournir **b1 = octets du passcode** (forgeable : l'utilisateur
+   Linux fournit le sien).
+
+### 11.2 `load_keybag`/0x03 = import d'un keybag sérialisé — VU
+`_aks_load_bag` @`0x187dc7150` : sélecteur `w1=6` (= `load_keybag` TAG **0x03**), **pas de structInput** (`x2=0,w3=0`),
+le blob keybag passe en **`in4` (`x4=data`, `x5=len`)**, 1 sortie = handle. ⇒ `create`/0x01 (crée, data=passcode) et
+`load`/0x03 (importe un blob keybag existant) sont **deux verbes distincts** ; le blob d'import de 0x03 n'est pas
+touché non plus par libaks (verbatim). VU.
+
+### 11.3 Q2 — builders `osc`/`ogss` TROUVÉS dans libaks (ce que §10.4 prédisait) — VU, byte-exact
+Les deux builders que le kernelcache n'avait pas **existent en userland** :
+- **`osc` (sik_collection)** = `_aks_sik_collection` @`0x187dc2284`.
+- **`ogss` (get_sik_status)** = `_aks_get_sik_status` @`0x187dc234c`.
+
+Structure VU (identique aux deux) : `__create_operation_list` → `_encode_list_add_key(op)` (ajoute la paire `o=<sel>`)
+→ **optionnel** `_encode_list_merge_dict` / `_encode_list_add_data` (params optionnels, cf. 11.4) → `_encode_list_dict`
+(sérialise) → **`__aks_operation(handle = -1, ptr, len, …)`** @`0x187dc0b24` → `perform_operation` (TAG fil **0x22**).
+Le pointeur d'op est chargé d'un global rebasé : osc←`0x1eb1e39a0`→`___der_key_op_sik_collection`,
+ogss←`0x1eb1e39b0`→`___der_key_op_get_sik_status`. VU.
+
+**Octets DER exacts (lus au binaire, `source: userland`)** :
+- clé `o` : `___der_key_op` = `0c 01 6f` (UTF8String "o"). VU.
+- op osc : `___der_key_op_sik_collection` = `0c 03 6f 73 63` ("osc"). VU (recoupe §10.1b).
+- op ogss : `___der_key_op_get_sik_status` = `0c 04 6f 67 73 73` ("ogss"). VU (recoupe §10.1b).
+
+⇒ **trame osc « nue » (sans params optionnels), byte-exacte** : paire `SEQ{o,osc}` = `30 08 0c 01 6f 0c 03 6f 73 63`,
+emballée dans le **SET** = **`31 0a 30 08 0c 01 6f 0c 03 6f 73 63`**. Idem ogss = **`31 0b 30 09 0c 01 6f 0c 04 6f 67 73 73`**.
+Le tout part dans l'enveloppe `perform_operation` de §10.1 (en-tête IPC 0x54 + état u32=0 + u64=1 + u32 len DER + DER),
+handle **−1**. ⇒ **`osc`/`ogss` sont FORGEABLES byte-exact** (le « INCONNU » de §10.7 est levé pour la forme nue).
+
+### 11.4 Params optionnels de `osc`/`ogss` : un `salt` ≤32 o + une 2e donnée client — VU
+`_aks_sik_optional_params` @`0x187dc21b8` : si le client fournit un 1er tampon (≤ `0x20`=32 o, VU `cmp x1,#0x20;b.hi`),
+il l'ajoute sous la clé **`___der_key_salt` = `0c 04 73 61 6c 74` ("salt")** (`_encode_list_add_data`) ; puis une 2e
+donnée client optionnelle sous une autre clé. Si rien n'est fourni → dict vide → **params omis** (trame nue de 11.3).
+⇒ ces params sont **fournis par l'appelant** (userland), pas des secrets SEP. **Forgeables** ; mais **si le SEP EXIGE un
+`salt`/seed particulier pour `osc`/`ogss`, c'est une politique runtime — INCONNU** (non lisible ici).
+
+### 11.5 Q3 — valeurs d'identité : enum keybag `type` + clés DER keybag — VU (clés) / INCONNU (valeur type)
+- Clés DER keybag (octets VU) : `o`=`0c 01 6f` ; `bc` (class) `0c 02 62 63` ; `kbt` (type) `0c 03 6b 62 74` ;
+  `bh` (handle) `0c 02 62 68` ; `kbv` (version) `0c 03 6b 62 76`. (Champs des ops `perform_operation` référençant un
+  keybag ; distincts du codec `create_keybag`.) VU.
+- **`type` (struct word0 de `aks_create_bag`)** = un `keybag_type_t` **fourni par l'appelant** (le démon Swift) ; sa
+  **valeur numérique reste INCONNUE** — le démon `applekeystored` est un Mach-O **chained-fixups strippé** (aucun
+  symbole `create_keybag`/`aks_create_bag` dans sa table ; le call-site n'a pas été résolu cette passe). Seule la
+  **contrainte kext ≤ −10** (§7) et le modèle (device/system keybag) encadrent. ⇒ à **capturer** sur macOS vivant, ou à
+  balayer. VU (absence de symbole) + INCONNU (valeur).
+- uuid : inchangé §2 (user-uuid parsé, fourni par l'hôte, pas un secret).
+
+### 11.6 Ce que ça change pour le mur (−0xb sur `create_keybag`)
+- Le blob `create_keybag` **n'est pas un mur cryptographique** : VU (pas déduit) que libaks **ne mélange aucun secret
+  d'appareil** — b1 = `data` client verbatim. Le driver Linux peut poser b1 lui-même.
+- La cause −0xb la plus probable **se précise et devient forgeable** : (a) `handle_y` = **−1** et non 0 (VU, correction
+  d'1 mot) ; (b) pour un keybag vide, **pivoter sur `make_system_keybag`/0x0d** (blob vide, §9.5/§6.3) ; (c) pour un
+  keybag passcode, **b1 = octets de passcode non vides**. → expérience `pending/` à proposer (classe neuve 0x12 en
+  écriture → **go d'Albert** ; power-cycle = Albert).
+- `osc`/`ogss` désormais **émettables byte-exact** (11.3) sans capture macOS : utile pour tester empiriquement la piste
+  « pré-séquence SIK avant create » (§10.6) — handle −1, trame nue, puis params `salt` optionnels si le SEP les réclame.
+
+### 11.7 Points ouverts (honnêtes)
+- **Valeur numérique du `type`/`class`** de `create_keybag` et du keybag système : **INCONNU** (démon Swift
+  chained-fixups strippé ; call-site non résolu). Capture macOS vivant ou balayage borné.
+- **Ce que le démon passe réellement comme `data`** à `aks_create_bag` (passcode login ? vide + autre verbe ?) :
+  **INCONNU au binaire** cette passe (Swift strippé). L'architecture (VU) dit seulement que *quoi qu'il passe*, c'est
+  recopié verbatim sans secret ajouté.
+- **Le SEP exige-t-il un `salt`/seed précis pour `osc`/`ogss`** (ou accepte-t-il la trame nue) : **politique runtime,
+  INCONNU** (SEPOS non lisible).
+- **2e donnée client des params optionnels `osc`** (clé via OUTLINED_6) : non résolue cette passe ; probablement un
+  seed/paramètre, client-fourni. INCONNU précis.

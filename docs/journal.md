@@ -3409,3 +3409,294 @@ TAG fil 0x01 NU, pas `load_keybag`), le squelette J10 a été recodé.
   non reconstructibles sans **capture d'un macOS vivant** créant un keybag. Le SEP continue de nous parler (getcap/set_env/
   sbio OK) — ce n'est pas « Linux rejeté », c'est « il manque les vraies valeurs ».
 - DÉCISION (Albert) : option capture via DFU + macOS traçable (hyperviseur) OU bilan. À trancher hors run.
+
+## 2026-12-02 ~19:00 — Albert + Claude (session PC) — DFU revive ÉCHEC → cause = usbmuxd cassé (lib manquante)
+- Objectif : Albert a niqué la partition recovery → DFU **revive** (variante Update, préserve données) avant de reprendre
+  le travail SEP. IPSW `UniversalMac_27.2.1_26B131_Restore.ipsw` (27.2.1 / 26B131), device `j314cap MacBookPro18,4` ECID
+  `1206637046628382`. Commande (Albert, sudo) : `idevicerestore --variant 'Customer Upgrade Install (IPSW)' …ipsw`.
+- VU (log `mac-dfu/restore_1796234054.log`) : tous les composants personnalisés+envoyés SANS erreur (iBSS→Ap,LocalPolicy
+  `lpolrestore`→RestoreCIO/TMU/ANS/DCP→iBEC boot-stage=2→SEP→kernelcache). Puis « Waiting for device to enter restore
+  mode… » pendant 129 s → **« Device failed to enter restore mode. Device reconnected in Recovery mode »**. 0 écriture
+  disque (le flashage APFS se fait dans le ramdisk de restore mode, jamais atteint) → **disque intact (Linux+macOS)**.
+  NVRAM : `auto-boot false` persisté (saveenv) ; `boot-args …-restore` en setenvnp (NON persisté).
+- CAUSE RACINE (vérifiée) : `systemctl status usbmuxd` = **failed** à 18:54:44 (pile au lancement du restore).
+  `usbmuxd: error while loading shared libraries: libplist-2.0.so.4: cannot open shared object file`. Le stack est en
+  `-git` (libplist-git → `libplist-2.0.so.12`, idevicerestore-git lié .so.12 OK) MAIS `usbmuxd 1.1.1-4` = paquet
+  **officiel** lié `.so.4` → crashe. Quand le Mac passe en restore mode (udev `39-usbmuxd.rules` → `usbmuxd.service`),
+  rien ne le capte → timeout. Confirmé par la littérature idevicerestore (issues #479/#714/#755 : « failed to enter
+  restore mode » sur Apple Silicon = usbmuxd ; workaround `USBMUXD_DEFAULT_DEVICE_MODE=3 usbmuxd -f`).
+- FIX décidé : installer `usbmuxd-git` (AUR, dép. `libplist-git`) pour aligner le soname → retry du revive.
+
+## 2026-12-02 ~21:15 — Albert + Claude (session PC) — macOS 13.5 réinstallé, proxy m1n1 RÉ-ÉTABLI ; pivot repérage/espionnage
+- Contexte : Albert avait niqué la partition recovery → DFU (cf. entrée ~19:00, cause usbmuxd corrigée via `usbmuxd-git`).
+  Au final **macOS 13.5 réinstallé propre** (vierge, au Setup Assistant — langue pas choisie ; ALARM/Asahi/m1n1 intacts, confirmé Albert).
+- FAIT : backdoor Asahi ré-armée par Albert (1TR, `csrutil disable` + `nvram boot-args=-v` sur volumes Asahi) ; proxy
+  attrapé via `tools/catch_proxy.sh`. **Piège résolu** : (1) câble **Thunderbolt** → m1n1 sort son proxy sur l'USB2 du
+  port, pas vu ; passage câble USB-C **data** → m1n1 s'énumère (`1209:316d m1n1 uartproxy v1.6.1`). (2) `cdc_acm` se
+  chargeait pour la 1re fois (~3 s) → le `ttyACM` arrivait après la fenêtre de 5 s ; `cdc_acm` désormais résident →
+  saisi. Proxy UP : m1n1 **v2.0.0-92-g7075** (chainloadé), `if00→ttyACM1`, `if02→ttyACM2`.
+- VÉRIF lecture seule (`SKIP_CHAINLOAD=1 ./tools/sep_peek.sh`, trace `20261202-211249_sep_peek`) : `sep_reg0_base=0x396400000` ;
+  `CPU_CONTROL=0x0 RUN=0` ; A2I `0x00024401` / I2A `0x00025501` (ENABLE=1, EMPTY=1, au repos). Lien PC→m1n1→SEP OK sur puce fraîche.
+- DÉCISION Albert : **ce soir = repérage + espionnage SEULEMENT, zéro écriture SEP.** But = cerner précisément les valeurs
+  manquantes des 3 derniers tests d'écriture (mur J13 : create/make_system/load keybag tous −0xb, cadre valide ; class/field2
+  réfutés n=40 ; valeurs byte-exactes = dans SEPOS) et ANTICIPER le downstream, pour planifier la capture d'un macOS 13.5
+  vivant sous hyperviseur (keybag + enrôlement Touch ID + bring-up SKS), observation pure.
+- EN COURS : 2 sous-agents (Opus 4.8) — (1) `docs/macos_capture_plan.md` (liste exhaustive à espionner + ordre de capture),
+  (2) validation du chemin OOL de `hv/trace_sep_filtered.py` (jamais tourné sur le Mac) + réglages exacts `boot_and_trace.sh`.
+
+## 2026-12-02 ~21:45 — Claude (session PC) + 3 sous-agents (Opus 4.8) — REPÉRAGE : mur keybag re-cadré, blob FORGEABLE, plan de capture prêt
+- 3 agents hors-ligne, rien émis au SEP, rien au matériel. Livrables : `docs/macos_capture_plan.md` (neuf),
+  `docs/applekeystored_identity.md` §11 (neuf), + cette synthèse.
+- **REVERSEUR (dyld cache 27.2.1, AppleKeyStore.framework, source: userland)** — DÉCISIF :
+  - `aks_create_bag`→`__create_bag` (@0x187dc6e74) assemble `{type,-1,data_ptr,data_len,0,0,0}`, sélecteur 2 (create_keybag
+    TAG 0x01). **AUCUNE crypto/clé/état SEP entre réception de `data` et envoi** → **le blob b1 est FORGEABLE depuis l'AP,
+    zéro secret SEPOS** (VU, confirme §9 qui déduisait). `-0xb` sur blob vide = cohérent (op « CreateWithData »).
+  - Corrections forgeables jamais testées : (1) **`handle_y` (ctx+0x58) = -1, PAS 0** (J10b/J13 mettaient 0) ; (2) keybag
+    d'appareil sans passcode → pivoter sur **`make_system_keybag` 0x0d** (blob vide). → candidats `pending/` (écriture 0x12
+    classe neuve = go d'Albert ; PAS ce soir).
+  - osc/ogss byte-exact (lève §10.7 INCONNU) : osc=`31 0a 30 08 0c 01 6f 0c 03 6f 73 63`, ogss=`31 0b 30 09 0c 01 6f 0c 04
+    6f 67 73 73`, perform_operation handle=-1.
+  - Restent INCONNU (→ capture ou balayage) : valeurs numériques `type`/`class` de create_keybag, et le `data` réel du démon
+    (`applekeystored` strippé, chained-fixups).
+- **SHOPPING-LIST (`docs/macos_capture_plan.md`)** : 1 run OOL-0x12 au 1er boot + création compte = bring-up SKS complet +
+  précondition manquante + vraies valeurs. Downstream à rafler même session : unlock 0x18, auth-token 0x1c, enrôlement
+  sbio 0x08 (0 trace d'enroll dans le repo = plus grosse lacune), match 0x09 + persist 0x6d, xART SAVE 0x13. SECRETS
+  non-extractibles marqués (passcode, jeton auth, key-exchange 40o). Ordre : 6 runs Setup Assistant ; si 1 seule session =
+  Run A (1er boot+compte) puis Run C (enrôlement Touch ID, doigt).
+- **TRACER (validation OOL)** : chemin OOL sain pour la REQUÊTE (buffer A sur '>' race-free). EP 0x12 n'existe qu'au
+  login/unlock → capture = session humaine. Risque n°1 = SYNC permanent 2 boîtes (vecteur panique). Run 1 de validation
+  (ancre 0x08, recoupe messages.md L549-615) AVANT la session humaine. Caveat : gabarits 27.2.1 vs capture 13.5 (noter divergences d'offsets).
+- EN COURS : Run 1 de validation OOL lancé (boot macOS 13.5 sous HV, observation pure, END_ACTION=none).
+
+## 2026-12-02 ~22:00 — Claude (session PC) — Run 1 validation OOL : HV FIGÉ au bring-up cpu9 (avant noyau macOS)
+- Commande : `SEP_EPS=0x00,0x08,0x12 SEP_OOL_EPS=0x08,0x12 SEP_OOL_BYTES=0x1000 SEP_OOL_SPLIT_DIR=1 M1N1TIMEOUT=20
+  TRACE_TIMEOUT=600 END_ACTION=none LIVE_EPS=0x12 ./tools/boot_and_trace.sh keybag-ool-validate`.
+- VU : chainload m1n1 frais OK (v2.0.0-92), SEPFW+kernel 13.5 chargés, reconnexion OK, `video display=0x0`. Puis boot
+  invité **figé au `[cpu9] Pass: msr HIDx`** (bring-up CPU de l'HV), log bloqué à 953 lignes, dernière écriture il y a
+  ~700 s, **aucun printf noyau macOS** (jamais entré dans le kernel). run_guest tué (SIGKILL). Aucune interaction SEP
+  atteinte → **le réglage OOL/SYNC n'est PAS en cause** ; c'est l'instabilité connue de l'HV m1n1 au démarrage invité.
+- Proxy USB (`if00/if02`) encore énuméré mais Mac figé → recovery = power-cycle Albert + re-catch.
+- NOTE : kernel.macho (Nov 7, ex-13.5) accepté par le chargeur → correspond au 13.5 réinstallé (bon point). Reste à obtenir
+  un boot HV stable (retry — les boots HV sont réputés flaky — ou rebuild m1n1 via build_m1n1.sh) avant la capture keybag.
+- Acquis de la soirée indépendants de ce hang : mur keybag re-cadré (blob FORGEABLE), pistes écriture `handle_y=-1` +
+  pivot `make_system 0x0d`, osc/ogss byte-exact, `docs/macos_capture_plan.md`. Capture HV = prochaine étape ciblée.
+
+## 2026-12-02 ~22:15 — Claude (session PC) — HV : double-chainload = cause du hang cpu9 (RÉSOLU) ; puis panic rootvp (SSV scellé)
+- CAUSE du hang cpu9 TROUVÉE (VU, n=2→1) : `catch_proxy`/`catch_loop` chainloade déjà un m1n1 frais, puis `boot_and_trace`
+  en rechainloadait un 2e → HV part sur un état corrompu, fige au bring-up cpu9. **Fix : `SKIP_CHAINLOAD=1`** sur
+  `boot_and_trace` (ligne 75-78) quand le proxy tient déjà un m1n1 frais → **un seul chainload → passe le cpu9** (confirmé
+  par Albert : « il a passé le 9e cpu »). Note : `catch_loop.sh` lancé en fond (Mac en proxy permanent) ; il chainloade au
+  catch, donc TOUJOURS `SKIP_CHAINLOAD=1` ensuite.
+- VU ensuite (capture `traces/20261202-221103_keybag-ool-skipcl/`, `hv_uart.log`) : macOS boote loin —
+  AppleSEPManager start, SEP mémoire cohérente, control endpoints, **SEP accepte Tz0 + IMG4, SEP booting** (chemin HV+SEP
+  OK) — puis **`panic(cpu 0): rootvp not authenticated after mounting @bsd_init.c:953`** = le Signed System Volume n'a pas
+  pu être authentifié sous l'HV. sep.log : endpoints annoncés (hibe/stac/xars/xarm/pnon/cntl/hdcp) ; **0x08 et 0x12 PAS
+  encore montés** (CNTL d'autres EP seulement) ; aucun `# ool learn` (normal, 0x08/0x12 pas encore configurés).
+- HYPOTHÈSE (forte, non 100%) : l'ancien 13.5 tracé (c1/c3/c12) avait le SSV **déverrouillé** (SIP/SSV bas pour installer
+  m1n1 via kmutil) ; le 13.5 fraîchement réinstallé a le SSV **scellé** → panic rootvp sous HV. **Fix proposé à Albert**
+  (1TR, volume macOS) : `csrutil disable` + `csrutil authenticated-root disable`, puis reboot (catch_loop rattrape) + retry
+  `SKIP_CHAINLOAD=1`. Repli si ça re-panique : ré-extraire `kernel.macho` du nouveau 13.5.
+- Bénéfice : SSV déverrouillé → macOS boote jusqu'au Setup Assistant SOUS HV → création de compte traçable → **capture du
+  keybag en live** (EP 0x12 OOL), le filon visé. Config capture validée côté réglages (SEP_OOL_EPS=0x08,0x12, SPLIT_DIR=1).
+
+## 2026-12-05 — Claude (session PC) — HANDOFF : panic rootvp = MISMATCH VERSION (13.7.8 vs 13.5), csrutil = fausse piste ; ce soir = RELEVÉ SEUL, 0 écriture
+- **CORRECTION de l'hypothèse SSV de l'entrée précédente (csrutil = FAUSSE PISTE).** Après `csrutil disable` +
+  `authenticated-root disable` (Albert a dû passer le Setup Assistant d'abord pour avoir un admin), le boot HV a RE-paniqué,
+  cette fois `failed to find named root snapshot`. Puis Albert a repéré le vrai motif : **l'install sur le Mac est macOS
+  13.7.8, pas 13.5** (« jai cru voir macos 13.7.8 », confirmé). Or `macos/kernel.macho` (Nov 7) vient d'un ANCIEN install
+  13.5 (SEPKeyStore BUILT Jul 10 2023 ; Darwin 22.6.0 xnu-8796.141.3). `run_guest.py` boote un kernelcache passé à la main :
+  s'il ne matche PAS la version installée → l'authentification du root volume échoue → panic. **Cause racine du rootvp :
+  kernel.macho 13.5 ≠ install 13.7.8.** `csrutil authenticated-root disable` avait en plus retiré le snapshot root nommé
+  (d'où le 2e panic) — c'était du bruit, pas le fond.
+- **DÉCISION ALBERT (binding, ce soir) :** « Tu ne test AUCUNE écriture tu va juste prendre ce qu'il faut pour macOS 13.7.8. »
+  Les écritures SEP sont jugées « DFU assuré + flemme » → il préfère écraser/réinstaller plutôt que risquer. Donc :
+  **0 écriture SEP, 0 test `pending/`. Relevé/extraction en lecture seule UNIQUEMENT.** Les candidats écriture (handle_y=-1,
+  pivot make_system 0x0d) restent notés mais NON lancés — reportés.
+- **TÂCHE UNIQUE autorisée = ré-extraire `kernel.macho` qui matche 13.7.8** (lecture seule), pour que la capture HV
+  (observation pure) passe le panic rootvp. Rappel : testé handle_y=-1 ne nécessite AUCUN rebuild (`pending/j13_sks_create_sweep.sh`
+  supporte déjà `HANDLE_Y=0xffffffffffffffff`) — mais INTERDIT ce soir (écriture).
+- **PROCÉDURE prévue (dès qu'ALARM répond) :** Albert boote le Mac dans **ALARM Linux** (capot ouvert → m1n1 saute la
+  fenêtre proxy et boote Linux) + monte le tunnel wg10/wstunnel `root@10.0.200.3` (⚠️ `linux_ssh.sh` est PÉRIMÉ à .4).
+  Puis, via SSH : monter le volume **macOS 13.7.8 System/Preboot en LECTURE SEULE** (apfs-fuse — vérifier dispo sur ALARM,
+  PISTE B l'avait rebâti en scratchpad volatile), copier le kernelcache (`/System/Volumes/Preboot/<UUID>/boot/<hash>/System/
+  Library/Caches/com.apple.kernelcaches/kernelcache` cf. README §3), puis `img4tool -e -o macos/kernel.macho macos/kernelcache`.
+  Zéro écriture SEP, zéro `dd`/partition, aucune action matériel autre que lecture.
+- **Repli si apfs-fuse KO sur ALARM** : télécharger l'IPSW macOS 13.7.8 (MacBookPro18,x) et en extraire le kernelcache sans
+  toucher au Mac. (À confirmer avec Albert avant, c'est un gros download.)
+- **État matériel :** `catch_loop` tué ; le Mac est dans l'état figé/panic post-run HV → power-cycle Albert nécessaire.
+  Après extraction kernel.macho : re-catch proxy (`tools/catch_proxy.sh`, câble USB-C DATA, pas Thunderbolt) puis capture HV
+  keybag avec `SKIP_CHAINLOAD=1`. **ATTENTE :** qu'Albert boote ALARM + tunnel et confirme « ALARM répond ».
+
+## 2026-12-05 ~15:35 — Claude (session PC orchestration) + agent Claude sur ALARM — kernel.macho 13.7.8 EXTRAIT (lecture seule, FAIT)
+- Suite du handoff précédent : la tâche unique autorisée (ré-extraire `macos/kernel.macho` matchant le macOS installé, pour
+  passer le panic rootvp sous HV) est **ACCOMPLIE**. 0 écriture SEP, 0 `dd`/partition, montage **ro** uniquement.
+- MÉTHODE : orchestration PC ↔ agent Claude tournant sur ALARM (session « Volume APFS macOS et apfs-fuse »). L'agent n'avait
+  ni apfs-fuse ni accès root au block device (albert pas dans groupe `disk`, sudo non-passwordless, pas de saisie du mot de
+  passe par l'agent). linux-apfs-rw-dkms présent mais compilé pour 7.3.7 alors qu'ALARM tournait encore sur 7.2.12 (update
+  noyau en attente). **Albert a rebooté ALARM dans 7.3.7** (son geste) → module apfs chargé → mount du Preboot en ro.
+- VU (conteneur APFS `/dev/nvme0n1p2`, 8 volumes) : **DEUX installs macOS** — vol 0 « Macintosh HD » = **27.2.1 / 26B131**
+  (UUID 5E1E43A5…, ignorée, trop récente pour l'HV m1n1), vol 7 « Untitled » = **13.7.8 / 22H730** (UUID 93805A6E…, CIBLE).
+  Preboot = vol 1 (partagé). ⚠️ l'ancien `kernel.macho` du repo (13.5, Nov 7) ne venait PAS de ces installs (install
+  antérieure disparue/updatée). Preboot monté : `sudo mount -t apfs -o ro,vol=1 … /tmp/mnt_preboot` (⚠️ module RW → `-o ro`
+  impératif).
+- VU : sous l'UUID 13.7.8, **deux kernelcaches** (deux `boot/<hash>/…/com.apple.kernelcaches/kernelcache`, mêmes OS/build
+  22H730, 25 Mo chacun, 114 o d'écart, mtimes 2 déc 20:10 et 22:37 — collent aux manips csrutil/SSV de la session HV du 2 déc
+  qui régénèrent le kernelcache de boot). Les DEUX copiés en albert (fichiers 644, pas de sudo) + scp vers PC
+  (albert@10.0.0.123:/tmp), sha256 recoupés distant==local.
+- VÉRIFIÉ côté PC (pyimg4 0.8.9, venv isolé) : les deux IMG4 ont un **payload IDENTIQUE** — IM4P sha
+  `ae8bf058…`, mach-o extrait sha `81a614f6…` (96 993 280 o, Mach-O arm64e filetype=12 = boot kernel collection). Seul le
+  **manifeste IM4M** diffère (6243 vs 6129 o = les 114 o ; ApNonce/manifest de boot, hors kernel). → A/B indifférent.
+  Version string : `Darwin Kernel Version 22.6.0 … xnu-8796.141.3.713.2~2/RELEASE_ARM64_T6000`, build Jul 15 2025 = 22H730
+  = 13.7.8 (T6000 = boot kernel collection famille T600x, normal pour M1 Max). Rappel 13.5 = xnu-8796.141.3 (même Darwin
+  22.6.0, build antérieur) → le mismatch rootvp venait bien de ce delta de build.
+- FAIT : `macos/kernel.macho` remplacé par le 13.7.8 (sha `81a614f6…`) ; ancien sauvegardé `macos/kernel.macho.13.5-xnu8796.141.3.bak`
+  + `macos/kernelcache.13.5.bak`. `macos/kernelcache` = IMG4 brut du 13.7.8 (candidat A). `macos/` est gitignoré (non commité).
+- PROCHAINE ÉTAPE : re-catch proxy m1n1 (câble USB-C DATA, `tools/catch_proxy.sh`) puis capture HV keybag avec
+  `SKIP_CHAINLOAD=1` — l'HV devrait désormais passer le panic rootvp (kernel.macho = install sur disque). Toujours
+  observation pure (0 écriture SEP). Note : l'install HV-cible est le 13.7.8 (Ventura, Darwin 22.6.0) → ABI HV proche du 13.5.
+
+## 2026-12-05 ~16:05 — Claude (session PC) — RÉSULTAT NÉGATIF DÉCISIF : kernel 13.7.8 matché → panic rootvp PERSISTE → la VERSION n'était PAS la cause
+- Capture `traces/20261205-155456_keybag-13_7_8-rootvp-test/` (SKIP_CHAINLOAD=1, END_ACTION=none, OOL 0x08+0x12, observation
+  pure, 0 écriture SEP). Boot HV avec le **nouveau `macos/kernel.macho` 13.7.8/22H730** (sha 81a614f6, prouvé = install disque).
+- VU (`hv_uart.log`) : boot avance comme avant — Darwin 22.6.0, AppleSEPManager (SEP mémoire cohérente, control endpoints),
+  AppleSEPBooter (**SEP accepté Tz0 + IMG4, SEP booting**), AppleCredentialManager matché — puis **`panic(cpu 0): rootvp not
+  authenticated after mounting @bsd_init.c:953`** (identique au run du 2 déc). `sep.log` = 0 transaction 0x12 (le boot meurt
+  dans bsd_init, AVANT le bring-up SKS). Mac SAIN (proxy vivant v2.0.0-92, ttyACM1/2, run_guest actif ; power-cycle Albert pour reset).
+- **CONCLUSION (corrige le handoff du 12-05 « cause = mismatch version 13.5 vs 13.7.8 ») : RÉFUTÉ.** Le kernel matche
+  maintenant (22H730, sha à l'appui) et le panic rootvp est identique. **La version du kernel n'est PAS le verrou.** Le vrai
+  blocage = **authentification du volume racine / SSV scellé** sous l'HV. Le travail d'extraction kernel.macho reste correct
+  et utile (on élimine définitivement la piste version), mais ne débloque pas à lui seul le boot HV.
+- ANALYSE : `run_guest.py` (lu) ne fixe AUCUN volume racine (juste bootargs + 9P pour ses scripts) → c'est **macOS qui
+  choisit sa racine et l'authentifie**. Deux subtilités : (1) l'install 13.7.8 fraîche a son **SSV scellé** par défaut →
+  `rootvp not authenticated` ; (2) **DEUX installs macOS sur le disque** (13.7.8 Untitled vol7 + 27.2.1 Macintosh HD vol0) →
+  ambiguïté possible sur quel volume racine est tenté. Historique : l'ancien 13.5 qui bootait sous HV avait son SSV
+  **déverrouillé** (m1n1 installé via bputil/csrutil/kmutil ⇒ authenticated-root disable). Le 12-05, `authenticated-root
+  disable` naïf a donné « failed to find named root snapshot » (autre panic) → il manque probablement l'étape **« booter
+  nativement une fois après le disable »** pour que macOS bascule du snapshot scellé vers la racine vivante.
+- RECETTE PROPOSÉE (à confirmer vs doc Asahi avant de brûler un cycle ; csrutil = main d'Albert, ligne rouge) :
+  1TR/Recovery sur le volume **13.7.8** → `csrutil disable` + `csrutil authenticated-root disable` → **booter 13.7.8
+  nativement une fois** (reconstitue la racine vivante/non scellée) → re-catch proxy → retry boot HV `SKIP_CHAINLOAD=1`.
+  Vérifier aussi que c'est bien le 13.7.8 qui est la racine par défaut (pas le 27.2.1). INCERTITUDE : non confirmé en doc ;
+  à verrouiller avant action.
+- PROCHAINE ÉTAPE : verrouiller la recette SSV (doc publique Asahi/Apple sur authenticated-root + snapshot SSV) AVANT
+  qu'Albert touche csrutil, pour ne pas re-rater comme le 12-05. Puis session humaine Run A/B/C (plan macos_capture_plan.md).
+
+## 2026-12-05 ~16:25 — Claude (session PC) — 2e hypothèse (SSV unseal) RÉFUTÉE aussi ; MÉCANISME vu : kernel HV reste en authenticated-root
+- Après qu'Albert a fait `csrutil disable` + `csrutil authenticated-root disable` PUIS **booté 13.7.8 nativement une fois**
+  (console verbeuse vue = boot natif OK), re-test HV (`traces/20261205-162016_ssv-unsealed-runA/`, config Run A
+  0x12,0x13, SKIP_CHAINLOAD=1, END_ACTION=none, observation pure). **MÊME panic `rootvp not authenticated @bsd_init.c:953`.**
+- VU (`hv_uart.log`, lignes clés) :
+  - L860 `rooting via boot-uuid from /chosen: 968EE273-BB1E-471B-BEDE-C97CCBE05F93`
+  - L863 `AppleFileSystemDriver: using apfs-preboot-uuid`
+  - L1068 `import_iboot_forwarded_roothash:3317: importing root hash (basesystem ? 0)...`
+  - L1090 panic rootvp ; L1101 `roots installed: 0`
+- MÉCANISME (acquis) : le kernel HV-booté est **toujours en mode authenticated-root** (`import_iboot_forwarded_roothash`)
+  → il exige l'auth du root hash SSV, qui échoue. Donc le flag `authenticated-root disable` **n'atteint PAS** le kernel
+  booté par `run_guest` : ce flag vit dans la LocalPolicy/iBoot, or `run_guest` charge le kernelcache DIRECTEMENT et
+  bypass iBoot → le kernel démarre avec son défaut (auth exigée). Les DEUX hypothèses (version ; SSV-unseal naïf) sont
+  réfutées sur matériel.
+- NOUVELLES PISTES (à départager, PAS testées) :
+  A. **Le flag authenticated-root n'est pas transmis au kernel HV** → il faut le convoyer autrement (boot-arg / modif ADT
+     `/chosen` que run_guest/HV applique), OU booter en mode qui n'exige pas le root hash.
+  B. **Mauvais volume racine** : `/chosen` boot-uuid = `968EE273…` = le **startup disk par défaut** vu par iBoot au boot
+     proxy. Il y a DEUX installs (13.7.8 vs 27.2.1) ; si le défaut = 27.2.1 (Macintosh HD), l'HV tente d'authentifier la
+     racine 27.2.1 avec le kernelcache 13.7.8 → mismatch → not authenticated. **968EE273 n'est NI le Preboot-UUID 13.7.8
+     (93805A6E) NI le 27.2.1 (5E1E43A5)** — c'est un UUID de volume/racine, à mapper. → vérifier quel volume est 968EE273
+     et quel est le startup disk par défaut.
+- RECO : STOP hardware (on ne devine plus) → recherche doc PUBLIQUE Asahi (workflow « booter macOS sous l'hyperviseur
+  m1n1 » : gestion root/SSV, boot-args requis) + mapper 968EE273 (lecture seule) → UNE tentative propre ensuite. Mac sain,
+  en proxy (catcher permanent actif), aucune écriture SEP de toute la session.
+
+## 2026-12-05 ~16:55 — Claude (session PC) + documentaliste — CAUSE RACINE rootvp TROUVÉE : SSV dans la LocalPolicy, pas la version
+- Documentaliste (sources publiques, lecture seule ; ajouts cités dans `docs/sources.md` §« Boot macOS sous HV m1n1 ») +
+  dig repo. CONCLUSION (confiance élevée, sourcée xnu + code m1n1) :
+- **xnu `bsd_init.c` (tag xnu-8796.141.3 = 22.6.0)** : sur Apple Silicon macOS, `require_rootauth = !imageboot_desired()`
+  → l'auth du root APFS (ioctl `FSIOC_KERNEL_ROOTAUTH`) est **exigée sauf ramdisk/imageboot**. **AUCUN boot-arg** ne met
+  `require_rootauth=FALSE` (ni `authenticated-root`, ni `CSR_ALLOW_UNAUTHENTICATED_ROOT`). Le ioctl renvoie 0 **seulement
+  si le volume est non scellé (SSV OFF) dans sa LocalPolicy**. Source : apple-oss xnu bsd/kern/bsd_init.c @xnu-8796.141.3.
+- **Code m1n1** (`hv/__init__.py`) : chemin non-SPTM (13.x : `load_macho`→`load_raw`, l.1849-1905) **réutilise le `/chosen`
+  ADT + TrustCache + SEPFW de l'hôte vivant** (l'iBoot qui a chargé m1n1) ; il **ne reconstruit NI `lp-sip0` NI la
+  LocalPolicy** (ça n'existe que dans le chemin SPTM `load_macos_sptm` l.2210-2239, M4+). Donc l'état SSV + le root-hash
+  forwardé vus par l'invité viennent de **la LocalPolicy du volume dont l'iBoot a booté m1n1**, pas d'un réglage run_guest.
+- **POURQUOI nos essais ont échoué** : (1) Albert a fait `csrutil authenticated-root disable` mais **pas `bputil -nkcas`**
+  (le `-s` de bputil = SSV OFF au niveau LocalPolicy, c'est LE levier) ; (2) m1n1 est attrapé via la **backdoor Asahi** →
+  l'iBoot n'a pas booté le contexte du volume 13.7.8 → `/chosen`/root-hash ne viennent pas d'un volume macOS SSV-OFF.
+- **RECETTE (= l'ancienne méthode 13.5 qui bootait C1/C2/C3, appliquée au 13.7.8 ; Albert, boot policy = ligne rouge)** :
+  1TR sur le volume **13.7.8** (« Untitled » vol7, PAS « Macintosh HD »=27.2.1) : `bputil -nkcas <UUID-13.7.8>` (Permissive
+  + SSV OFF) + `csrutil disable` + `nvram boot-args=-v` ; puis depuis macOS `kmutil configure-boot -c
+  m1n1/build/m1n1.bin --raw --entry-point 2048 --lowest-virtual-address 0 -v /Volumes/<13.7.8>` (m1n1 = boot object du
+  13.7.8) ; ce volume = **startup disk**. Alors iBoot boote le contexte 13.7.8 SSV-OFF → `run_guest` (kernelcache 13.7.8
+  déjà en place) → `FSIOC_KERNEL_ROOTAUTH`=0 → plus de panic. Vigilance : SSV OFF doit être sur LE MÊME volume que le
+  kernelcache ET le startup disk ; re-extraire le kernelcache si la LocalPolicy change le boot env.
+- **Alternative B (non retenue)** : `rp=file://<dmg>`/`rd=md0` (imageboot) saute la garde mais ne boote PAS le vrai root
+  APFS → inutile pour tracer. **Version/réinstall 13.5 = inutile** (réfuté 3×).
+- Mac sain, en proxy (catcher actif), 0 écriture SEP de toute la session. Prochaine action = Albert fait la recette, puis retry HV.
+
+## 2026-12-06 — analyste — 1re capture d'une CRÉATION de keybag + d'un ENRÔLEMENT Touch ID sous HV (13.7.8)
+- Trace : `traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll/` (capture encore en cours ; analysé les fenêtres marquées,
+  complètes, pas la fin du fichier). Outil : `analysis/sks_tags.py` (neuf, EP 0x12 par TAG=opération + appariement req/resp).
+  Lecture seule ; 0 écriture SEP, 0 hardware.
+- Rappel format (corrige l'ancienne lecture « TYPE=opcode ») : EP 0x12, **TAG = opération** (table kext,
+  `applekeystored_identity.md` §2 / `sks_ipc_negotiation.md`), **TYPE = compteur de transaction**, **DATA bits 16-31 = longueur**,
+  réponse = `TAG|0x80` même TYPE, **PARAM = code d'erreur** (0x00 = OK ; 0xff/0xfd/0xf3… = −1/−3/−13).
+- **VU — CRÉATION de keybag enfin réussie (fenêtre 03, 1re connexion au nouveau compte local « anjali ») :**
+  - L3136 `> 0x12 TAG=0x01 (create_keybag) TYPE=0x61 DATA=0x00780000` (req 0x78 o) → L3139 `< TAG=0x81 PARAM=0x00 DATA=0x005c0000`
+    = **PARAM=0x00 OK**, handle 0x5c o rendu. **PAS de −0xb ni −0xd.** (macOS lui-même crée le keybag ; c'est la
+    référence qui manquait face à nos essais natifs J10 −0xd / J13 −0xb.)
+  - Enchaîne L3142 `copy_keybag` (0x02, OK, rend 0x5dc o puis 0x654 o) = l'AP lit le keybag FRAIS pour le persister ;
+    L3146 `make_system_keybag` (0x0d, OK, 0x58 o) ; `set_configuration` (0x24), `unload_keybag` (0x05), plus tard
+    `create_signing_key` (0x27) / `sign_remote_signing_key` (0x28) / `copy_keybag_uuid` (0x06) — tous PARAM=0x00.
+  - **Contraste fenêtre 01 (login admin = keybag EXISTANT)** : PAS de `create_keybag` ; à la place L924 `load_keybag`
+    (0x03, req 0x678 o = le blob keybag stocké relu depuis le disque) → OK 0x5c, puis `make_system_keybag`, `unload_keybag`.
+    ⇒ **création ⇔ `create_keybag`(0x01)+`copy_keybag`(0x02) ; ouverture d'un existant ⇔ `load_keybag`(0x03)**. Les deux
+    finissent par `make_system_keybag`(0x0d). Le 0x678 du LOAD ≈ ce que le CREATE+copy a produit (0x654) → persistance disque.
+  - OOL de la requête create_keybag (`sep.log.ool/001759_12_A.bin`, 0x78 o) : en-tête IPC u32=0x50, un champ 0xffffffff,
+    puis un blob {len=6,"anjali"} (short name du compte). Forme = corps versionné (cf. `applekeystored_identity.md` §8,
+    variante 4) ; non ré-décodé octet-à-octet ici.
+- **VU — ENRÔLEMENT Touch ID (fenêtre 04, 299 msg EP 0x08 + 62 EP 0x12 ; le capteur a répondu sous HV) :**
+  - EP 0x08 = transactions mailbox `TAG=0xfc`, **TYPE = opcode sbio** (réponse TAG 0xfc/0xfe/0xfd/0xff). Séquence ordonnée :
+    1. **Capture (7×)** `23 06 65×2 07 28 08 22` — opcode **0x08 = `handleEnrollment`** (kext §12c), **1re fois capturé**
+       (la table messages.md le notait « non vu »). Req OOL ~2 o, réponse OOL ~690 o (feedback/qualité d'image). 7 passes
+       = les placements de doigt.
+    2. **Store/finalize** `2b 39 22 54 6b 79 6c 37 33 36 6c 37 70 6c 27 7d …` — dont **0x6c = export du gabarit** : réponse
+       OOL **8102 o** (le template enrôlé FRAIS, exporté vers l'AP pour persistance disque, cf. 0x6c/0x6d HO).
+    3. **Vérif (6×)** `23 06 65×2 07 28 09 1f 22 70` — opcode **0x09 = `handleMatch`** (le système revalide le doigt
+       fraîchement enrôlé), réponse OOL ~729 o.
+  - EP 0x12 pendant l'enrôlement = **le lien keybag↔biométrie** : `copy_keybag_uuid`(0x06) au début, puis rafale
+    `kc_wrap`(0x08)×7 + `kc_unwrap`(0x45)×6 (tous PARAM=0x00) pendant le store/finalize — interprété : la clé protégée
+    par biométrie est (dé)emballée dans/depuis le keybag.
+- **INTERPRÉTÉ (reste `hypothèse`)** : les NOMS d'op (create_keybag, handleEnrollment…) viennent du kext (`source: kext`),
+  pas d'une XP ; « copy_keybag = persistance du bag frais », « kc_wrap = lien Touch ID↔keybag », « les 7 passes 0x08 =
+  placements de doigt » sont des lectures de log. VU = les TAG/TYPE/PARAM/longueurs et l'ordre, et que **create_keybag et
+  make_system_keybag répondent PARAM=0x00** dans cette capture. Détail dans `docs/messages.md` (section 2026-12-06).
+- **VU — VERDICT du match (fen.06 déverrouillage RÉUSSI vs fen.07 REFUSÉ, doigt non enrôlé) :** l'en-tête mailbox du
+  match `0x09` est IDENTIQUE dans les deux cas (`fc 09 PARAM=0x00 DATA=0x00000000`). Le verdict est dans l'OOL de réponse
+  (buf B, `match_info_t` 0xca2 o), au **début de la charge (fichier offset 0x1c, après l'en-tête gt_packet 0x1c o)** :
+  succès = `0x000001f6` (uid 502 « anjali ») + id gabarit `6013adda f73f4aca 8f8ef4ac 38b968d5` (16 o), nz~738 ;
+  refus = `0xffffffff` + zéros, nz~85 (5/5 tentatives). L'id `6013adda…` est **identique** en enrôlement (fen.04 seq
+  3567) et en déverrouillage (fen.06 seq 4415) → gabarit du doigt enrôlé. Côté keybag : succès → notif SEP `< 0x12
+  TAG=0x00 DATA=0xfffffe0a` (handle −502) = keybag ouvert + `fv_unwrap_vek`×6/`kc_unwrap`×2 ; refus → **0 notif**, keybag
+  verrouillé. **Confirme le format verdict c6/c8/c11 sur un enrôlement FRAIS (nouvel uid + nouvel id).** Bins :
+  `sep.log.ool/004415_08_B.bin` (succès) vs `004900_08_B.bin` (refus). Reste `hypothèse` (lecture de trace, non XP).
+
+## 2026-12-06 — analyste — run-2 (2ᵉ doigt) : MULTI-TEMPLATE, persistance au reboot, ouverture panneau Touch ID
+- Trace : `traces/20261206-015145_hv-13_7_8-2nd-finger/` (reboot invité → reconnexion MÊME compte uid 502 → enrôlement
+  doigt #2 → unlock doigt #2). Lecture seule ; 0 hardware/SEP. Marks run2 : 00_at_login_run2 … 03_unlock_finger2_done.
+- **VU — 2 gabarits distincts sous le même uid 502** : `match_info_t` (buf B 0xca2 o) du doigt #2 = verdict +0x1c=0x1f6 +
+  id +0x20 = `21565f1a ed4a4d5a 855e832d 82c972d5` (unlock `002791_08_B.bin` ; = 6/6 des 0x09 de l'enrôlement #2).
+  **DIFFÉRENT** de l'id #1 `6013adda f73f4aca 8f8ef4ac 38b968d5` (run-1), **même uid**. Unlock #2 ouvre le keybag (notif
+  `< EP=0x12 TAG=0x00 DATA=0xfffffe0a`, handle −502). → le SEP distingue bien 2 gabarits ; l'id +0x20 = identifiant par-doigt.
+- **VU — persistance au reboot** (`hv_uart.log` « no-effaceable-storage is ON ») : l'id #1 ne traverse le fil, dans tout
+  run-2, QUE au boot pré-login : `> EP=0x08 TYPE=0x54` (`000418_08_A.bin`) + `< 0x6e`/`< 0x7a`. Jamais pendant enroll#2/
+  unlock#2 (doigt #2 seul). **INTERPRÉTÉ (hyp.)** : gabarit stocké côté AP (disque), re-poussé au SEP au boot via 0x54 ;
+  anti-rejeu persisté via xART (6× `EP=0x13 < TYPE=0x01 PARAM=0x35` / `> TYPE=0x00` pendant l'enrôlement #2). Explique la
+  survie au reboot indépendamment de l'effaceable-storage SEP.
+- **VU — ouverture panneau Réglages→Touch ID (fen.01→02) = PAS une énumération de gabarits sur le fil** : 52 msg EP 0x08
+  dominés par `GetBioDeviceList`(0x7c)×7, `IsXARTAvailable`(0x40)×5, `cacheProtectedConfig`(0x2b)×4,
+  `updateOperationDeviceList`(0x7d) ; **0 id de gabarit sur le fil** dans toute la fenêtre (scan OOL). La réponse 0x7c =
+  charge 0x2c o (liste de devices, pas d'ids). **INTERPRÉTÉ** : ré-init de session bio + état device/xART ; la liste des
+  doigts du panneau est une métadonnée AP. (Corrige « enumerate enrolled templates » de la consigne.)
+- **Opcode 0x7c** = `GetBioDeviceList` (source: kext) : énumère les devices/capteurs, pas les slots de gabarits (charge =
+  compteurs, pas d'ids). Hyp. « gestion multi-slot » NON soutenue par la charge. Reste `hypothèse`.
+- Enroll#2 (fen.02) VU : 427 msg EP 0x08 (handleEnrollment 0x08 `>`×10, export gabarit 0x6c `>`×13, 0x7c `>`×9, verif 0x09
+  `>`×6) + 12 msg EP 0x13 (6 SAVE xART). Détail dans `docs/messages.md` (sections D–G, 2026-12-06 run-2).

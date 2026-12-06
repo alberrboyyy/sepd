@@ -118,3 +118,55 @@ Témoins = **membres du board Asahi** (gouvernance, page asahilinux.org/communit
   pas priorisé** → terrain largement ouvert, pas de duplication d'un effort fini ; (3) **tracer le SEP est LE
   time-sink** (valide la priorité « filtrer le tracer par endpoint » du CLAUDE.md) ; (4) **casser le gigalocker
   = DFU restore** (recoupe chaos_princess + Michael : classe through-SEP = récupérable, pas de brick définitif).
+
+## Boot macOS sous HV m1n1 — panic « rootvp not authenticated » (lu le 2026-12-05)
+
+### xnu bsd_init.c (apple-oss-distributions, tag xnu-8796.141.3 = Darwin 22.6.0 / macOS 13.7.x)
+Source : https://raw.githubusercontent.com/apple-oss-distributions/xnu/xnu-8796.141.3/bsd/kern/bsd_init.c
+- La panic `panic("rootvp not authenticated after mounting")` (dans `bsd_init()`, après `set_rootvnode()`)
+  est gardée par : `if (!bsd_rooted_ramdisk()) { boolean_t require_rootauth = FALSE; ... require_rootauth =
+  !imageboot_desired(); if (require_rootauth) { int autherr = VNOP_IOCTL(rootvnode, FSIOC_KERNEL_ROOTAUTH, ...);
+  if (autherr) panic("rootvp not authenticated after mounting"); } }`.
+- Donc sur Apple Silicon macOS, l'auth du root est **exigée sauf si** (a) le root est un ramdisk (`bsd_rooted_ramdisk()`,
+  boot-arg `rd=md0`) **ou** (b) `imageboot_desired()` est vrai. **Aucun boot-arg ne met directement `require_rootauth=FALSE`.**
+- `CSR_ALLOW_UNAUTHENTICATED_ROOT`, `authenticated-root`, `apfs_get_root_hash` **n'apparaissent pas** dans cette garde ;
+  la seule décision est le code de retour du ioctl `FSIOC_KERNEL_ROOTAUTH` (implémenté dans APFS, closed-source).
+
+### xnu imageboot.c (même tag)
+Source : https://raw.githubusercontent.com/apple-oss-distributions/xnu/xnu-8796.141.3/bsd/kern/imageboot.c
+- `imageboot_desired()` renvoie vrai **seulement** si un des boot-args `rp0` / `arp0` (si `CONFIG_IMAGEBOOT_IMG4`) /
+  `rp` / `IMAGEBOOT_ROOT_ARG` (root-dmg) / `IMAGEBOOT_AUTHROOT_ARG` (auth-root-dmg) est présent **ET** sa valeur commence
+  par `file://` (`imageboot_format_is_valid` vs `kIBFilePrefix = "file://"`).
+- ⇒ contourner la garde par boot-arg impose de **rerouter le root vers une image disque** (dmg `file://…`) ou un ramdisk,
+  pas de « désactiver l'auth » du volume APFS réel. Pour booter le vrai root APFS sans panic, il faut que le volume soit
+  **non scellé** (SSV/authenticated-root désactivé dans sa LocalPolicy).
+
+### Asahi doc « m1n1 hypervisor » (asahilinux.org/docs/sw/m1n1-hypervisor/, lu le 2026-12-05)
+- Préparation du volume cible (section « Installing m1n1 as the macOS kernel ») : depuis **1TR**, « downgrade the security
+  model for that APFS volume to allow running unsigned code » via **`bputil -nkcas <volume-UUID>`** ; « Running `bputil`
+  resets SIP, so explicitly disable it by running `csrutil disable` » ; verbose via `nvram boot-args=-v` ; m1n1 installé
+  comme boot object custom par `kmutil configure-boot ... -c build/m1n1.bin --raw --entry-point 2048 --lowest-virtual-address 0`.
+  Recommande un **second volume APFS** (« Don't make this a system role »).
+- Noyau cible (section « Retrieving a kernel ») : copier le `kernelcache` depuis
+  `/System/Volumes/Preboot/[UUID]/boot/[hash]/System/Library/Caches/com.apple.kernelcaches/`, puis extraire le Mach-O
+  (`img4tool -ep out.im4p kernelcache` puis `img4tool -eo kernelcache.macho out.im4p`).
+- Versions supportées : macOS **13.5** (M1/M2) et **14.8.3** (M1–M3).
+
+### bputil (man page Xcode, keith.github.io/xcode-man-pages/bputil.1.html, lu le 2026-12-05)
+- `-s --disable-ssv` = désactive l'« intégrité Signed System Volume » (**= authenticated-root / SSV**) ; `-n` = Permissive
+  Security (recrée la LocalPolicy à zéro) ; `-k` = kexts tiers ; `-c` = désactive CTRR ; `-a` = lève la restriction boot-args.
+  ⇒ dans `bputil -nkcas`, c'est le **`-s`** qui désactive l'auth du root exigée par la garde xnu ci-dessus.
+
+### m1n1 proxyclient (clone local, lu le 2026-12-05) — chemin NON-SPTM (macOS 13.x)
+- `run_guest.py` sans `--sptm` → `hv.load_macho()` → `hv.load_raw()` (`hv/__init__.py` l.1849+) : **réutilise l'ADT `/chosen`
+  de l'hôte vivant** (l'iBoot qui a chargé m1n1) ; recopie TrustCache/SEPFW de l'hôte et repointe l'ADT invité dessus
+  (l.1850-1905). **Le chemin non-SPTM ne touche NI `lp-sip0` NI `manifest-properties.love` (LocalPolicy)** ; ces
+  reconstructions n'existent que dans le chemin **SPTM** (`load_macos_sptm`, l.2210-2239, pour M4/SPTM).
+  ⇒ Sous HV 13.x, l'état SSV / le root-hash forwardé vus par le noyau invité **viennent de la LocalPolicy du volume dont
+  l'iBoot a booté m1n1** — pas d'un réglage posé par run_guest. `--strip-node` (run_guest) retire des *nœuds* ADT par
+  sous-chaîne, pas une *propriété* comme un root-hash → pas un levier propre.
+
+### NON TROUVÉ dans les sources publiques lues
+- Aucun post/issue/chat public nommant la panic exacte `rootvp not authenticated ... @bsd_init.c` sous HV m1n1
+  (moteurs bloqués par challenge anti-bot le 2026-12-05 ; recherche non concluante, pas « absent »).
+- Aucune option de run_guest.py / m1n1 documentée pour désactiver l'auth du root volume côté HV.
