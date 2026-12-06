@@ -1,0 +1,3 @@
+# trace_sep_filtered start 1796484021.557527 node=/arm-io/sep base=0x396400000 mode=SYNC(forcé par SEP_OOL_EPS) eps=0x00,0x12,0x13 shmem=off ool=on(eps=0x12,0x13,bytes=0x2000,full_types=0x5b,0x5f,0x65,0x6d,split_dir=1,revalidate_n=64,max_mb=64) ts=host_time_time
+# format: <ts> <dir> EP=0x.. TAG=0x.. TYPE=0x.. PARAM=0x.. DATA=0x.. [ool=...] ; '>' AP->SEP (INBOX), '<' SEP->AP (OUTBOX)
+# epname 1796484024.344036 EP=0x14 NAME='hibe'

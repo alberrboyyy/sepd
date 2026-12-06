@@ -1,0 +1,1509 @@
+Darwin Kernel Version 22.6.0: Wed Jul  5 22:22:05 PDT 2023; root:xnu-8796.141.3~6/RELEASE_ARM64_T6000
+pmap_startup() init/release time: 33614 microsec
+pmap_startup() delayed init/release of 0 pages
+vm_page_bootstrap: 2014691 free pages, 17300 wired pages, (up to 0 of which are delayed free)
+VM boostrap: 97 maps, 204 entries and 512 holes available
+Maximum number of VM swap files: 100
+"vm_compressor_mode" is 4
+VM bootstrap done: 84 maps, 165 entries and 501 holes left
+Long logs support configured: size: 16384
+OSLog stream configured: stream: 8192 bytes, cache: 2112 bytes
+Firehose configured: 16 chunks, 8 io pages
+Log queues configured: slot count: 80, per-slot size: 32768, total size: 2621440
+standard timeslicing quantum is 10000 us
+standard background quantum is 2500 us
+mig_table_max_displ = 54 mach_kobj_count = 375
+kdp_core zlib memory 0x8000
+Serial requested, consistent debug disabled or debug boot arg not present, configuring debugging over serial
+iBoot version: iBoot-8422.141.2
+Darwin Image4 Validator Version 5.0.0: Mon Jul 10 22:18:56 PDT 2023; root:AppleImage4-202.120.2~861/AppleImage4/RELEASE_ARM64E
+calling mpo_policy_init for AppleImage4
+Security policy loaded: AppleImage4 sysctl hook (AppleImage4)
+AppleImage4: failed to read nvram property: oblit-inprogress: 2
+AMFI: UDID enforcement enabled
+calling mpo_policy_init for AMFI
+Security policy loaded: Apple Mobile File Integrity (AMFI)
+calling mpo_policy_init for Sandbox
+Security policy loaded: Seatbelt sandbox policy (Sandbox)
+calling mpo_policy_init for Quarantine
+Security policy loaded: Quarantine policy (Quarantine)
+initialized XNU provisioning profile data
+initialized PPL provisioning profile data
+attempting to load 2 external trust cache modules
+loaded external trust cache module: 0
+loaded external trust cache module: 1
+completed loading external trust cache modules
+IOG flags 0x3 (0x51)
+AppleCredentialManager: init: inited KE[1] (ready=NO, AVP=NO) -> true.
+AppleCredentialManager: probe: probed KE[1] (ready=NO) -> true (score=0).
+Couldn't alloc class "AppleKeyStoreTest"
+Warning: arc4random not implemented
+Warning: arc4random not implemented
+Warning: arc4random not implemented
+logIosaActivity: log activity queue is null
+logIosaActivity: log activity queue is null
+AppleARMBootPerf: Warning: profile->magic (0x42545244) != 'BTRC'
+AppleCredentialManager: start: starting KE[1] (ready=NO) -> true.
+AppleCredentialManager: initImpl: called, KE[1].
+ACMFirstResponderKernelService: init: called, .
+ACMTRM-S: init: called, starting PersistentStore service.
+ACMTRM-A: init: called, starting TRM Analytics service.
+ACMTRM-C: init: called, starting AccessoryCache service.
+ACMKernelService: initValueFromBootArgAliasesUInt32: acc-cache size = 48 (default).
+ACMKernelService: initValueFromBootArgAliasesUInt32: acc-cache expiration = 2592000 (default).
+ACM: TRMAccCache_SetupEmpty: called, cacheSize=48 expiration=2592000.
+ACMTRM: init: called, starting TRM service.
+ACMKernelService: initValueFromBootArgAliasesUInt32: policy supported in BaseSystem = 0 (default).
+ACMKernelService: initValueFromBootArgAliasesUInt32: config profile = 4294967295 (default).
+ACMTRM: _getDefaultConfigProfile: config profile: 2 (boot-arg=2 edt-prop=2*).
+ACMKernelService: initValueFromBootArgAliasesUInt32: policy mode timeout = 604800 (default).
+ACMKernelService: initValueFromBootArgAliasesUInt32: grace period (bounded) timeout = 259200 (default).
+ACMKernelService: initValueFromBootArgAliasesUInt32: unlocked period timeout = 86400 (default).
+ACMKernelService: initValueFromBootArgAliasesUInt32: enabled by default = 1 (default).
+ACMTRM: _disableBy: [TRM ENABLED=YES] (mask=0, DISABLED BY: Def=NO* BtArg=NO HW=NO DevT=NO OSEnv=NO ExBt=NO | MgCo=NO DwOS=NO ChBd=NO GSw=NO CPro=NO BSys=NO MBud=NO SmCrd=NO ApSet=NO).
+ACMTRM: _disableBy: [TRM ENABLED=YES] (mask=0, DISABLED BY: Def=NO BtArg=NO* HW=NO DevT=NO OSEnv=NO ExBt=NO | MgCo=NO DwOS=NO ChBd=NO GSw=NO CPro=NO BSys=NO MBud=NO SmCrd=NO ApSet=NO).
+ACMTRM: _disableBy: [TRM ENABLED=YES] (mask=0, DISABLED BY: Def=NO BtArg=NO HW=NO* DevT=NO OSEnv=NO ExBt=NO | MgCo=NO DwOS=NO ChBd=NO GSw=NO CPro=NO BSys=NO MBud=NO SmCrd=NO ApSet=NO).
+ACMKernelService: initValueFromBootArgAliasesUInt32: enabled by device type = 4294967295 (default).
+ACMTRM: _loadEnabledByDeviceType: enabled by device type: YES (boot-arg=NO edt-prop=YES*).
+ACMTRM: _disableBy: [TRM ENABLED=YES] (mask=0, DISABLED BY: Def=NO BtArg=NO HW=NO DevT=NO* OSEnv=NO ExBt=NO | MgCo=NO DwOS=NO ChBd=NO GSw=NO CPro=NO BSys=NO MBud=NO SmCrd=NO ApSet=NO).
+ACMTRM: _loadDisabledByExternalBoot: disabled by ExternalBoot: NO.
+ACMTRM: _disableBy: [TRM ENABLED=YES] (mask=0, DISABLED BY: Def=NO BtArg=NO HW=NO DevT=NO OSEnv=NO ExBt=NO* | MgCo=NO DwOS=NO ChBd=NO GSw=NO CPro=NO BSys=NO MBud=NO SmCrd=NO ApSet=NO).
+ACMTRM: _loadDisabledByOSEnvironment: disabled by OSEnvironment: NO.
+ACMTRM: _disableBy: [TRM ENABLED=YES] (mask=0, DISABLED BY: Def=NO BtArg=NO HW=NO DevT=NO OSEnv=NO* ExBt=NO | MgCo=NO DwOS=NO ChBd=NO GSw=NO CPro=NO BSys=NO MBud=NO SmCrd=NO ApSet=NO).
+ACMTRM: _mapAndPublishTRM: set TRM_PolicyTimeout = 604800.
+ACMTRM: _mapAndPublishTRM: set TRM_UnlockedPeriodTimeout = 86400.
+ACMTRM: _mapAndPublishTRM: sending kIOMessageServicePropertyChange(#changes=2) while LOCKED(1), TRM: 604800/-(255) 4294967295/-(255) M=255/4294967295/4294967295 ---(255)/---(255) L=255 BS=255 R=255 UP=86400/255, CUR: -(255) -(255).
+AppleCredentialManager: initImpl: KE[1] INITED.
+AppleCredentialManager: initImpl: returning, KE[1] -> true.
+AppleCredentialManager: startImpl: called, KE[1].
+ACMTRM: start: security.mac.acm.root_pivot_occurred sysctl registered.
+AppleCredentialManager: startImpl: initializing power management.
+AppleCredentialManager: startImpl: will join SEPManager's PM tree in getSEPEndpoint().
+AppleCredentialManager: startImpl: registering notifications.
+AppleCredentialManager: startImpl: KE[1] STARTED.
+AppleCredentialManager: startImpl: returning, KE[1] -> true.
+AppleCredentialManager: start: started KE[1] (ready=YES) -> true.
+AppleSEPKeyStore:330:0: starting (BUILT: Jul 10 2023 22:11:57) (normal variant)
+AppleSEPKeyStore:533:0: _sep_enabled = 1
+AppleSSE::start called
+AppleSSE::start returning, result = 1
+virtual bool CoreAnalyticsHub::start(IOService *)::139:CoreAnalyticsHub start
+Registered CoreAnalyticsHub functions with xnu.virtual bool CoreAnalyticsHub::start(IOService *)::218:CoreAnalyticsHub start completed
+Couldn't alloc class "AppleKeyStoreTest"
+AppleS5L8940XI2CController::start: i2c3 this: <ptr> _i2cBaseAddress: <ptr>
+spi3 AppleSPIMCController::start:129: using CCLK 24000000
+spi4 AppleSPIMCController::start:129: using CCLK 24000000
+admac-aop-audio: Built on Jul  5 2023 at 22:14:03.           
+General panic behavior:
+          	debugFacility = 0x80000001
+          	chan debug    = 0x0000ffff
+          	Gen PanicMask = 0x000087fb
+          
+Test features:
+          	PseudoMem     = 0x00000000
+          	PeriphDisable = 0x00000000
+          	DMADisable    = 0x00000000
+          	AXIBurstSize  = 0x00000003
+          	TSC Mode      = 0x00000000
+          
+Jitter:
+          	Tx WA mask    = 0x0000ffff
+          	Rx WA mask    = 0x0000ffff
+          	HiJ panic msk = 0x00000000
+          	HiJ threshold = 0x00000960
+AppleOLYHAL::probe: score = 1000
+AppleBCMWLANBusInterfacePCIe::isIOKitEnvironment() WLAN Active Driver mode IOKit
+AppleOLYHAL::start: entry with provider 0x1b215db16d79
+Creating an object of AppleOLYHALPlatformFunctionEmbeddedAMFM class
+Couldn't alloc class "AppleKeyStoreTest"
+pci (build 22:14:13 Jul  5 2023), flags 0xc3008
+AppleEmbeddedPCIE::start this = <ptr>, _debugFlags = 0xfffffffe
+41582009us IOThunderboltFamily (build 22:14:27 Jul  5 2023)
+pci (build 22:14:13 Jul  5 2023), flags 0xc3008
+AppleTunneledPCIE::start(apciec1) this = <ptr>, _debugFlags = 0x80000001
+41587050us AppleThunderboltGenericHAL::probe
+41587068us AppleThunderboltGenericHAL(0)::start
+pci (build 22:14:13 Jul  5 2023), flags 0xc3008
+AppleTunneledPCIE::start(apciec2) this = <ptr>, _debugFlags = 0x80000001
+41592574us AppleThunderboltGenericHAL::probe
+41592590us AppleThunderboltGenericHAL(0)::start
+AppleInterruptControllerV2::start: Num Shared Timestamps == 16
+Couldn't find sioaesdisable-offset from DeviceTree to override
+Couldn't find sioaesdisableuid1-offset from DeviceTree to override
+Couldn't find sioaesdisablegid0-offset from DeviceTree to override
+Couldn't find sioaesdisablegid1-offset from DeviceTree to override
+AppleS8000AES::start: registers at phys:0x0x39b060000/0x0x2922d0000 virt:0x<ptr>/0x0x4000 / 0x<ptr>/0x0x8000
+AppleGPIOICController::start: this: <ptr>, _gpioicBaseAddress: <ptr>
+start: Found no-restore-gpio-pins in provider to skip restoring.
+AppleGPIOICController::start: this: <ptr>, _gpioicBaseAddress: <ptr>
+AppleGPIOICController::start: this: <ptr>, _gpioicBaseAddress: <ptr>
+AppleGPIOICController::start: this: <ptr>, _gpioicBaseAddress: <ptr>
+ApplePMGR: Starting AppleT6001PMGR
+Copyright (c) 1982, 1986, 1989, 1991, 1993
+	The Regents of the University of California. All rights reserved.
+
+MAC Framework successfully initialized
+using 16384 buffer headers and 10240 cluster IO buffer headers
+AMFI: developer mode is force enabled on this platform
+AMFI: finished: 1 1
+AppleEventLogHandler: started
+DP855 ok=1
+AppleTCON::publishMemoryDevicesBelow matched lcd-pmicwp
+AppleTCON::publishMemoryDevicesBelow matched lcd-pmic
+AppleTCON::publishMemoryDevicesBelow matched lcd-sswp
+AppleTCON::publishMemoryDevicesBelow matched lcd-ss
+AppleTCON::publishMemoryDevicesBelow matched tcon-registers
+AppleTCON::publishMemoryDevicesBelow matched lcd-eeprom
+spi2 AppleSPIMCController::start:129: using CCLK 24000000
+          
+_getExecutionPlatform: AudioDMAController::admac-aop-audio::492: Running on silicon.
+AppleA7IOPNub: withRegistryEntry, 47: allocated nub <ptr>
+
+RTBuddy(SIO): start(<ptr>) - (Jul  5 2023@22:21:21)
+RTBuddy(SIO): Boot args override: wdt = -1
+AppleARMBacklight::start: Using new Backlight Architecture 1
+AppleARMBacklight::start: no DBV offset data
+AppleARMBacklight::start: no DBV max data
+AppleARMBacklight::start: _calibratedMaxCurrent=13799
+AppleARMBacklight::start: _calibratedMidCurrent=3199
+AppleARMBacklight::start: mA2Nits2ndOrderCoef=-1
+AppleARMBacklight::start: mA2Nits1stOrderCoef=75
+AppleARMBacklight::start: mA2Nits0thOrderCoef=-2
+AppleARMBacklight::start: nits2mAmps2ndOrderCoef=628
+AppleARMBacklight::start: nits2mAmps1stOrderCoef=13279
+AppleARMBacklight::start: nits2mAmps0thOrderCoef=18
+AppleARMBacklight::start: _lMaxProduct=104857600
+AppleARMBacklight::start: _lMidProduct=9175040
+AppleA7IOPNub: withRegistryEntry, 47: allocated nub <ptr>
+
+virtual bool AppleSEPManager::start(IOService *): 
+virtual bool AppleSEPManager::start(IOService *): SEP memory IS coherent
+virtual bool AppleSEPManager::start(IOService *): control endpoints created
+AppleARMBacklight::start: _lMinProduct=262144
+AppleARMBacklight::start: No valid backlight cal data in syscfg.. Use defaults
+AppleARMBacklight::exportCalibration: _lMaxProduct=104857600, _lMidProduct=9175040, _lMinProduct=262144, _lMaxPanel=104857599, _lMidPanel=25021279, _lMinPanel=260799, _milliAmps2NitsScaleFactor=1611780
+AppleARMBacklight::start: no backlight enable function
+AppleARMBacklight::start: no backlight update function
+AppleARMBacklight::start: _minDACLevel=130 _maxDACLevel=1968
+AppleA7IOPNub: withRegistryEntry, 47: allocated nub <ptr>
+
+RTBuddy(ACIO2): start(<ptr>) - (Jul  5 2023@22:21:21)
+RTBuddy(ACIO2): Boot args override: wdt = -1
+AppleA7IOPNub: withRegistryEntry, 47: allocated nub <ptr>
+
+RTBuddy(ACIO1): start(<ptr>) - (Jul  5 2023@22:21:21)
+RTBuddy(ACIO1): Boot args override: wdt = -1
+AppleA7IOPNub: withRegistryEntry, 47: allocated nub <ptr>
+
+RTBuddy(PMP): start(<ptr>) - (Jul  5 2023@22:21:21)
+RTBuddy(PMP): Boot args override: wdt = -1
+AppleA7IOPNub: withRegistryEntry, 47: allocated nub <ptr>
+
+RTBuddy(ANS2): start(<ptr>) - (Jul  5 2023@22:21:21)
+RTBuddy(ANS2): Boot args override: wdt = -1
+virtual IOService *AppleANS2NVMeController::probe(IOService *, SInt32 *)::194:Found (ANS2) provider, returning score 100000
+virtual IOService *AppleANS3NVMeController::probe(IOService *, SInt32 *)::82:Found (ANS2) provider and linear-sq, returning score 300000
+AppleA7IOPNub: withRegistryEntry, 47: allocated nub <ptr>
+
+RTBuddy(DCPEXT3): start(<ptr>) - (Jul  5 2023@22:21:21)
+RTBuddy(DCPEXT3): Boot args override: wdt = -1
+AppleA7IOPNub: withRegistryEntry, 47: allocated nub <ptr>
+
+RTBuddy(DCPEXT2): start(<ptr>) - (Jul  5 2023@22:21:21)
+RTBuddy(DCPEXT2): Boot args override: wdt = -1
+AppleA7IOPNub: withRegistryEntry, 47: allocated nub <ptr>
+
+RTBuddy(DCPEXT0): start(<ptr>) - (Jul  5 2023@22:21:21)
+RTBuddy(DCPEXT0): Boot args override: wdt = -1
+IOMFB: service matched: AppleDCPExpert
+virtual bool AppleM2ScalerCSCDriver::start(IOService *): Name=scaler1 Lock=<ptr> id=1 max_msrs=8 msr_mask=0xff scaler_count=0
+virtual bool AppleM2ScalerCSCDriver::start(IOService *): MSR Driver Waiting for IOSurfaceRoot
+virtual void AppleM2ScalerCSCDriver::free(): Freeing Object
+setDirectionAndRole: APA0TX::admac-aop-audio::578: TX:Initialized.
+setDirectionAndRole: APA1TX::admac-aop-audio::578: TX:Initialized.
+setDirectionAndRole: APA2TX::admac-aop-audio::578: TX:Initialized.
+setDirectionAndRole: APA3TX::admac-aop-audio::578: TX:Initialized.
+setDirectionAndRole: APA4TX::admac-aop-audio::578: TX:Initialized.
+setDirectionAndRole: APA5TX::admac-aop-audio::578: TX:Initialized.
+setDirectionAndRole: APA6TX::admac-aop-audio::578: TX:Initialized.
+setDirectionAndRole: APA7TX::admac-aop-audio::578: TX:Initialized.
+setDirectionAndRole: APA8TX::admac-aop-audio::578: TX:Initialized.
+setDirectionAndRole: APA9TX::admac-aop-audio::578: TX:Initialized.
+AppleGen1SPMIController[clvr-spmi4]:61: Start
+AppleA7IOPNub: withRegistryEntry, 47: allocated nub <ptr>
+
+RTBuddy(AOP): start(<ptr>) - (Jul  5 2023@22:21:21)
+RTBuddy(AOP): Boot args override: wdt = -1
+AppleSPUFirmwareService: found node AOP
+RTBuddy(AOP): Resuming...
+
+setDirectionAndRole: APAATX::admac-aop-audio::578: TX:Initialized.
+setDirectionAndRole: APABTX::admac-aop-audio::578: TX:Initialized.
+setDirectionAndRole: APACTX::admac-aop-audio::578: TX:Initialized.
+setDirectionAndRole: APADTX::admac-aop-audio::578: TX:Initialized.
+setDirectionAndRole: APAETX::admac-aop-audio::578: TX:Initialized.
+setDirectionAndRole: APAFTX::admac-aop-audio::578: TX:Initialized.
+AppleGen1SPMIController[clvr-spmi2]:61: Start
+setDirectionAndRole: APA0RX::admac-aop-audio::578: RX:Initialized.
+setDirectionAndRole: APA1RX::admac-aop-audio::578: RX:Initialized.
+setDirectionAndRole: APA2RX::admac-aop-audio::578: RX:Initialized.
+setDirectionAndRole: APA3RX::admac-aop-audio::578: RX:Initialized.
+setDirectionAndRole: APA4RX::admac-aop-audio::578: RX:Initialized.
+setDirectionAndRole: APA5RX::admac-aop-audio::578: RX:Initialized.
+setDirectionAndRole: APA6RX::admac-aop-audio::578: RX:Initialized.
+setDirectionAndRole: APA7RX::admac-aop-audio::578: RX:Initialized.
+setDirectionAndRole: APA8RX::admac-aop-audio::578: RX:Initialized.
+AppleGen1SPMIController[clvr-spmi3]:61: Start
+setDirectionAndRole: APA9RX::admac-aop-audio::578: RX:Initialized.
+setDirectionAndRole: APAARX::admac-aop-audio::578: RX:Initialized.
+setDirectionAndRole: APABRX::admac-aop-audio::578: RX:Initialized.
+setDirectionAndRole: APACRX::admac-aop-audio::578: RX:Initialized.
+setDirectionAndRole: APADRX::admac-aop-audio::578: RX:Initialized.
+setDirectionAndRole: APAERX::admac-aop-audio::578: RX:Initialized.
+setDirectionAndRole: APAFRX::admac-aop-audio::578: RX:Initialized.
+AppleGen1SPMIController[clvr-spmi1]:61: Start
+[AOP:AOP_oslog_init.cpp:96] Start AOP OSLog init
+RTBuddy(AOP): OSLog endpoint registering to logd(uuid: 84016AA3-CD75-39F8-BF4F-E6A813656017, role: AOP, range_start: 0, range_end: 255, fw_type: 1)
+[AOP:P_os_log_support.cpp:60] AOP os log initialized
+AppleMCDP29XXGPIO::start: found: "function-force-dpfu-open-drain"AppleS5L8940XI2CController::start: i2c5 this: <ptr> _i2cBaseAddress: <ptr>
+[uart] Started AppleSerialShim.
+AppleA7IOPNub: withRegistryEntry, 47: allocated nub <ptr>
+
+RTBuddy(SMC): start(<ptr>) - (Jul  5 2023@22:21:21)
+RTBuddy(SMC): Boot args override: wdt = -1
+RTBuddy(SMC): Resuming...
+
+Starting AppleSMC kext(<ptr>) - (Jul  5 2023@22:22:53)
+AppleSMCEmbedded::setPowerState(): ENTER powerStateOrdinal=1, _activeKeyCommand=0 newState=1
+[AOP:ALSVD6286.cpp:80] [ALS1] VD6286 device found. Calibration Override:0
+IOMFB: service matched: AppleDCPExpert
+AppleS5L8940XI2CController::start: i2c1 this: <ptr> _i2cBaseAddress: <ptr>
+spi1 AppleSPIMCController::start:129: using CCLK 200000000
+AppleS5L8940XI2CController::start: i2c0 this: <ptr> _i2cBaseAddress: <ptr>
+[dockchannel] Started AppleSerialShim.
+AppleA7IOPNub: withRegistryEntry, 47: allocated nub <ptr>
+
+[AOP:ClientInfo.cpp:184] exp "inCallbackAction(it.key(), inRef)" fail, RunActionOnClientManagers(), ln 1...
+RTBuddy(DCPEXT1): start(<ptr>) - (Jul  5 2023@22:21:21)
+RTBuddy(DCPEXT1): Boot args override: wdt = -1
+IOMFB: service matched: AppleDCPExpert
+IOMFB: service matched: AppleDCPExpert
+HID: Legacy shim 2
+virtual bool AppleARMLightEmUp::start(IOService *): starting...
+HID: Legacy shim 2
+[AOP:iggerController.cpp:129] VoiceTrig ready!! <AppleAOPVoiceTriggerController v240.2 built: Jun 30 202317:4...
+[AOP:ClientInfo.cpp:184] exp "inCallbackAction(it.key(), inRef)" fail, RunActionOnClientManagers(), ln 1...
+[AOP:Controller.cpp:160] RTKitAudioFramework v240.4 (built Jun 30 2023 17:51:05) ready!! {12 nodes}
+[AOP:Controller.cpp:251] aop-audio v240.10 (built Jun 30 2023 17:56:19, debug 0x0) ready!!
+[AOP:SPU_init.cpp:320] ===( AOP IS READY )===
+AppleSPU::_handleReadyReport, serviceName (SPUApp) 
+AppleSPU::_handleReadyReport, serviceName (aop-voicetrigger) 
+AppleSPU::_handleReadyReport, serviceName (aop-audio) 
+Couldn't alloc class "AppleSPULogDriver"
+HID: Legacy shim 2
+AppleA7IOPNub: withRegistryEntry, 47: allocated nub <ptr>
+
+RTBuddy(GFX): start(<ptr>) - (Jul  5 2023@22:21:21)
+RTBuddy(GFX): Boot args override: wdt = -1
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+admac-sio: Built on Jul  5 2023 at 22:14:03.           
+General panic behavior:
+          	debugFacility = 0x80000001
+          	chan debug    = 0x0000ffff
+          	Gen PanicMask = 0x000087fb
+          
+Test features:
+          	PseudoMem     = 0x00000000
+          	PeriphDisable = 0x00000000
+          	DMADisable    = 0x00000000
+          	AXIBurstSize  = 0x00000003
+          	TSC Mode      = 0x00000000
+          
+Jitter:
+          	Tx WA mask    = 0x0000ffff
+          	Rx WA mask    = 0x0000ffff
+          	HiJ panic msk = 0x00000000
+          	HiJ threshold = 0x00000960
+          
+_getExecutionPlatform: AudioDMAController::admac-sio::492: Running on silicon.
+HID: Legacy shim 2
+setDirectionAndRole: SIO0TX::admac-sio::578: TX:Initialized.
+setDirectionAndRole: SIO1TX::admac-sio::578: TX:Initialized.
+setDirectionAndRole: SIO2TX::admac-sio::578: TX:Initialized.
+setDirectionAndRole: SIO3TX::admac-sio::578: TX:Initialized.
+setDirectionAndRole: SIO4TX::admac-sio::578: TX:Initialized.
+setDirectionAndRole: SIO5TX::admac-sio::578: TX:Initialized.
+setDirectionAndRole: SIO6TX::admac-sio::578: TX:Initialized.
+setDirectionAndRole: SIO7TX::admac-sio::578: TX:Initialized.
+setDirectionAndRole: SIO0RX::admac-sio::578: RX:Initialized.
+setDirectionAndRole: SIO1RX::admac-sio::578: RX:Initialized.
+setDirectionAndRole: SIO2RX::admac-sio::578: RX:Initialized.
+setDirectionAndRole: SIO3RX::admac-sio::578: RX:Initialized.
+setDirectionAndRole: SIO4RX::admac-sio::578: RX:Initialized.
+setDirectionAndRole: SIO5RX::admac-sio::578: RX:Initialized.
+setDirectionAndRole: SIO6RX::admac-sio::578: RX:Initialized.
+setDirectionAndRole: SIO7RX::admac-sio::578: RX:Initialized.
+HID: Legacy shim 2
+AppleA7IOPNub: withRegistryEntry, 47: allocated nub <ptr>
+
+RTBuddy(DCP): start(<ptr>) - (Jul  5 2023@22:21:21)
+RTBuddy(DCP): Boot args override: wdt = -1
+AppleTCControllerSingleTransport::start(@0x0) - Start
+HID: Legacy shim 2
+AppleGen1SPMIController[clvr-spmi0]:61: Start
+AppleGen1SPMIController[nub-spmi0]:61: Start
+HID: Legacy shim 2
+AppleS5L8940XI2CController::start: i2c4 this: <ptr> _i2cBaseAddress: <ptr>
+open by AppleSPUHIDDriver 0x100000476 (0x0)
+open by AppleSPUHIDDriver 0x100000479 (0x0)
+probe: manufacturer Redbird
+HID: Legacy shim 2
+open by AppleSPUHIDDriver 0x100000480 (0x0)
+AppleSPUHIDDriver: set cma kIOHIDEventServiceQueueSize to 81920 KB
+open by AppleSPUHIDDriver 0x100000488 (0x0)
+open by AppleSPUHIDDriver 0x10000048b (0x0)
+open by AppleSPUHIDDriver 0x10000048e (0x0)
+probe: manufacturer Redbird
+AppleGen1SPMIController[nub-spmi1]:61: Start
+open by AppleSPUHIDDriver 0x100000495 (0x0)
+probe: manufacturer Redbird
+HID: Legacy shim 2
+IOMFB: service matched: AppleDCPExpert
+probe: manufacturer Redbird
+[AOP:udioPDMNodeBase.cpp:115] PDMDev<pdm0> LPClkCfg=Src:pll ,Freq:2400000
+[AOP:udioPDMNodeBase.cpp:554] PDMDev<pdm0> off ->xi0 , 0->2400000 AP state 1
+probe: manufacturer Redbird
+AppleGen1SPMIController[aop-spmi1]:61: Start
+HID: Legacy shim 2
+AppleS5L8940XI2CController::start: i2c2 this: <ptr> _i2cBaseAddress: <ptr>
+probe: manufacturer Redbird
+AppleGen1SPMIController[aop-spmi0]:61: Start
+probe: manufacturer Redbird
+HID: Legacy shim 2
+probe: manufacturer Redbird
+AppleSPUVD6286 probe: manufacturer Redbird
+RedBird driver found
+pmu fault log: wdog,reset_in1 btn_rst,finger_reset force_off
+SOCD: BASE 0x8B00, COUNT 0x0400
+HID: Legacy shim 2
+AppleSPUVD6287 probe: device name Redbird
+open by AppleSPUVD6286 0x1000004b3 (0x0)
+SOCD: Magic value 49h 4Eh 49h 54h
+AppleDialogSPMIPMU::start: Primary PMU detected
+AppleARMRTC started!#####
+AppleDialogSPMIPMURTC started!******
+Couldn't alloc class "AppleKeyStoreTest"
+callPlatformFunction: IODMAController00000040::admac-aop-audio::1305: Allocated suspend ARMFunction <ptr>.
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+[AOPAudio](error) expression "getNamedProperty(inName, static_cast<void*>(outProperty), &sz)" failed, AppleAOPAudioLPMicInDevice::getNamedProperty(), line 300, status: 0xe00002f0
+HID: Legacy shim 2
+pmu fault log: wdog,reset_in1 btn_rst,finger_reset force_off sgpio,sgpio_shutdown
+SOCD: BASE 0x8B00, COUNT 0x0400
+HID: Legacy shim 2
+SOCD: Magic value D0h 05h 78h 35h
+AppleDialogSPMIPMU::start: Non-primary PMU detected
+AppleARMRTC started!#####
+AppleDialogSPMIPMURTC started!******
+HID: Legacy shim 2
+HID: Legacy shim 2
+[AOPAudio](error) expression "getNamedProperty(inName, static_cast<void*>(outProperty), &sz)" failed, AppleAOPAudioLPMicInDevice::getNamedProperty(), line 300, status: 0xe00002f0
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+AppleSPUVD6286 handleStart: Using FDR
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+HID: Legacy shim 2
+Couldn't alloc class "AppleKeyStoreTest"
+AppleSMCChargerUtil: AppleSMCChargerUtil Init
+AppleSMCSensorDispatcher::start: Found 1 sensors from the device tree
+AppleSMCSensorDispatcher::start: Start success
+
+SOCD container control key may not exist on this platform. SMCResult = (kSMCKeyNotFound)
+AppleSMCPMU::start
+HID: Legacy shim 2
+ApplePassthroughPPM::start (<ptr>)
+ApplePPM::start (<ptr>)
+ApplePPMCPMS::initLocal (<ptr>)
+Platform supports LPEM: 0ApplePPM::initLocal success
+ApplePPMCPMS::initLocal PTD enabled
+ApplePPMCPMS::initLocal success
+PMURTCHelper::initWithProviderrtc_write_helper isLegacy=0
+RTBuddy(ANS2): Resuming...
+
+RTBuddy(DCPEXT3): Resuming...
+
+RTBuddy(DCPEXT2): Resuming...
+
+RTBuddy(DCPEXT0): Resuming...
+
+RTBuddy(DCPEXT1): Resuming...
+
+RTBuddy(SIO): Resuming...
+
+RTBuddy(DCP): Resuming...
+
+RTBuddy(PMP): Resuming...
+
+virtual bool AppleANS2NVMeController::start(IOService *)::416:Found the ANS2Endpoint1
+callPlatformFunction: IODMAController000000CD::admac-sio::1305: Allocated suspend ARMFunction <ptr>.
+[DCP:dpointInterface.cpp:606] [AFK][AFKMailboxSharedMemoryEndpointInterface:#65] if:1 inCmd:0 inResp:0 outRepErr:0 outCmdErr:0 t:1033884873
+[DCP:dpointInterface.cpp:606] [AFK][AFKMailboxSharedMemoryEndpointInterface:#66] if:3 inCmd:0 inResp:0 outRepErr:0 outCmdErr:0 t:1034125746
+[DCP:ck_PCC2DBlm_v5.cpp:2611] IOMFB LACS_ERROR: DCP took too long to respond to LAS stats
+[DCP:ck_PCC2DBlm_v5.cpp:2646] IOMFB: BLM LTS data hasn't been read in more than 10 secs
+
+AppleDialogSPMIPMURTC tick read!&&&&&&&
+AppleDialogSPMIPMURTC ending!%%%
+IOMFB: AppleDCPLinkService heap size increment: 0x0
+IOMFB: service matched: AppleDCPLinkService (pipe:4)
+[DCPEXT3:ap_link.c:299] shared memory dva: 0x1f0013ac000 0xffffffff00071000
+
+[DCPEXT3:ap_link.c:276] ap_link: IOMFB: DCP heap size: 0x1030000 [iBoot:0x1030000] [LinkService:0x0]
+
+
+[DCP:dpointInterface.cpp:606] [AFK][AFKMailboxSharedMemoryEndpointInterface:#59] if:1 inCmd:0 inResp:0 outRepErr:0 outCmdErr:0 t:1034331515
+IOMFB: AP DRIVER START!
+IOMFB: driver commit: 
+[ PCI configuration begin ]
+IOPCIConfigurator::configure kIOPCIEnumerationWaitTime is 900
+callPlatformFunction: IODMAController000000CD::admac-sio::1305: Allocated suspend ARMFunction <ptr>.
+[DCP:ck_PCC2DBlm_v5.cpp:2611] IOMFB LACS_ERROR: DCP took too long to respond to LAS stats
+[DCP:dpointInterface.cpp:606] [AFK][AFKMailboxSharedMemoryEndpointInterface:#62] if:3 inCmd:0 inResp:0 outRepErr:0 outCmdErr:0 t:1034635661
+[ PCI configuration end, bridges 3, devices 0 ]
+[DCP:dpointInterface.cpp:606] [AFK][AFKMailboxSharedMemoryEndpointInterface:#63] if:1 inCmd:7 inResp:7 outRepErr:0 outCmdErr:0 t:1035529397
+CPMS: ASB has arrived
+ApplePPM::start success
+ApplePassthroughPPM::start success
+[ANS2:client1] power up done[0]: PMU=Ocarina, PWR=0
+[ANS2:client1] power up done[1]: PMU=Ocarina, PWR=0
+bool AppleEmbeddedNVMeController::SetNamespacesStruct()::194:Obtained 3 namespaces from DT
+virtual bool IONVMeController::start(IOService *)::793:IONVMeController::start
+virtual IOFilterInterruptEventSource *AppleANS2NVMeController::CreateDeviceInterrupt(IOInterruptEventSource::Action, IOFilterInterruptEventSource::Filter, IOService *)::2806:ANS2 NVMe interrupt index - 0x4
+virtual uint32_t AppleANS2CGNVMeController::GetNVMePPLQueueEntries()::420:NVMePPL Queue Entries=254
+virtual bool AppleANS2CGNVMeController::InitializePCI()::177:Successfully initialized NVMe CoastGuard
+AppleSmartIO (RTBuddy-based)::start (<ptr>) - (Jul  5 2023@22:14:30)
+[DCP:dpointInterface.cpp:606] [AFK][AFKMailboxSharedMemoryEndpointInterface:#64] if:1 inCmd:11 inResp:11 outRepErr:0 outCmdErr:0 t:1036365088
+IOReturn DCPAVSACController::_registerSACAggressor(DCPAVRemoteSACControllerProxy *, UInt32, UInt32, const UInt64 *, const UInt32 *) error: ret = invalid argument
+AppleARMRTC registering service!@@@@@@
+AppleARMRTC service registered!$$$$$
+AppleARMRTC publishing service!^^^^^^
+Couldn't alloc class "AppleKeyStoreTest"
+Couldn't alloc class "AppleKeyStoreTest"
+AppleBTM::start
+AppleMaverickBTM::start (<ptr>)
+AppleMaverickBTM::start success
+SPINORFlasherDriver::virtual bool AppleEmbeddedSimpleSPINORFlasherDriver::start(IOService *): service = IOPlatformDevice found.
+SPINORFlasherDriver::virtual bool AppleEmbeddedSimpleSPINORFlasherDriver::start(IOService *): dual-iboot-support = trueIOMFB: AppleDCPLinkService heap size increment: 0x0
+IOMFB: service matched: AppleDCPLinkService (pipe:1)
+[DCPEXT0:ap_link.c:299] shared memory dva: 0x1f001364000 0xffffffff00041000
+
+[DCPEXT0:ap_link.c:276] ap_link: IOMFB: DCP heap size: 0x1030000 [iBoot:0x1030000] [LinkService:0x0]
+
+
+IOMFB: AP DRIVER START!
+IOMFB: driver commit: 
+callPlatformFunction: IODMAController000000CD::admac-sio::1305: Allocated suspend ARMFunction <ptr>.
+
+SPINORFlasherDriver::virtual bool AppleEmbeddedSimpleSPINORFlasherDriver::start(IOService *): atomic-firmware-update-support = true
+IOMFB: AppleDCPLinkService heap size increment: 0x0
+IOMFB: service matched: AppleDCPLinkService (pipe:3)
+[DCPEXT2:ap_link.c:299] shared memory dva: 0x1f0013ac000 0xffffffff00079000
+
+[DCPEXT2:ap_link.c:276] ap_link: IOMFB: DCP heap size: 0x1030000 [iBoot:0x1030000] [LinkService:0x0]
+
+
+AppleARMNORNVRAM.cpp:start:48 - bank size=0x10000, bank count=0x10, current bank=0x6
+IOMFB: AP DRIVER START!
+IOMFB: driver commit: 
+virtual bool AppleSEPManager::start(IOService *): PM init done
+IOReturn AppleSEPManager::_setPowerState(unsigned long *): power state 0 -> 2
+static IOService *AppleSEPManager::getReadableNvram(): Waiting for IODTNVRAM
+static IOService *AppleSEPManager::getReadableNvram(): Got IODTNVRAM OK
+virtual bool AppleSEPManager::start(IOService *): registered
+Couldn't alloc class "AppleSEPARTService"
+AppleCredentialManager: sepManagerMatchedGated: AppleSEPManager matched.
+void AppleCS42L84Audio::_getPropertyT(const char *, T &, const bool) [T = unsigned char]:54 adc-pre-amp-gain is 1 from default values
+void AppleCS42L84Audio::_getPropertyT(const char *, T &, const bool) [T = unsigned char]:54 adc-pga-vol is 38 from default values
+void AppleCS42L84Audio::_getPropertyT(const char *, T &, const bool) [T = bool]:54 enable-ringsense is 1 from EDT
+void AppleCS42L84Audio::_getPropertyT(const char *, T &, const bool) [T = bool]:54 ringsense-inverted is 1 from EDT
+void AppleCS42L84Audio::_getPropertyT(const char *, T &, const bool) [T = L84ClkSrc]:54 internal-mclk-src is 1 from EDT
+void AppleCS42L84Audio::_getPropertyT(const char *, T &, const bool) [T = bool]:54 PowerOffAtSleep is 1 from EDT
+void AppleCS42L84Audio::_getPropertyT(const char *, T &, const bool) [T = unsigned char]:54 headphone-volume-boost is 0 from default values
+void AppleCS42L84Audio::_getPropertyT(const char *, T &, const bool) [T = unsigned char]:54 enable-dcid is 1 from EDT
+void AppleSEPManager::_loadFlagData(): Didn't find oblit-inprogress in NVRAM
+callPlatformFunction: IODMAController000000CD::admac-sio::1305: Allocated suspend ARMFunction <ptr>.
+
+void AppleSEPBooter::_bootAction(void *, void *): SEP status: 1
+void AppleSEPBooter::_bootAction(void *, void *): SEP accepted Tz0
+AppleHPMARMI2C::start - Unable to read hpmlog boot-arg
+AppleHPM runtime power conservation disabled.
+ApplePMPv2 started
+void AppleSEPBooter::_bootAction(void *, void *): SEP status: 2
+void AppleSEPBooter::_bootAction(void *, void *): SEP status: 2
+IOReturn AppleSEPBooter::bootSEP(AppleSEPFirmware *, bool, AppleSEPSharedMemoryBuffer *, bool): SEP booting
+IOMFB: AppleDCPLinkService heap size increment: 0x0
+IOMFB: service matched: AppleDCPLinkService (pipe:0)
+[DCP:ap_link.c:299] shared memory dva: 0x1f006fbc000 0xffffffff0060f000
+
+[DCP:ap_link.c:276] ap_link: IOMFB: DCP heap size: 0x1030000 [iBoot:0x1030000] [LinkService:0x0]
+
+
+IOMFB: AP DRIVER START!
+IOMFB: driver commit: 
+IOReturn AppleSEPBooter::bootSEP(AppleSEPFirmware *, bool, AppleSEPSharedMemoryBuffer *, bool): Shmbuf for SEP: { slave addr = 0x5b8000, size = 0x1c000 }
+IOMFB: AppleDCPLinkService heap size increment: 0x0
+IOMFB: service matched: AppleDCPLinkService (pipe:2)
+[DCPEXT1:ap_link.c:299] shared memory dva: 0x1f001398000 0xffffffff00089000
+
+[DCPEXT1:ap_link.c:276] ap_link: IOMFB: DCP heap size: 0x1030000 [iBoot:0x1030000] [LinkService:0x0]
+
+
+IOMFB: AP DRIVER START!
+IOMFB: driver commit: 
+[System Event] [1029062468] [INFO] [Subsystem: nvram] [Event: write] display-crossbar0 with data size 0x60
+AppleARMBacklight::start: No AAP function
+AppleARMBacklight::start: Pre-strobe iDAC=2046 default 
+ktriage_register_subsystem_strings: set subsystem 8 strings
+mcache: 10 CPU(s), 128 bytes CPU cache line size
+mbinit: done [512 MB total pool size, (341/170) split]
+Couldn't alloc class "AppleKeyStoreTest"
+dlil_init: Waiting for all the create dlil kernel threads to get scheduled at least once.
+dlil_init: All the created dlil kernel threads have been scheduled at least once. Proceeding.
+com.apple.AppleFSCompressionTypeDataless kmod start
+ifnet_attach: All kernel threads created for interface lo0 have been scheduled at least once. Proceeding.
+AppleHPMARMI2C::start - Unable to read hpmlog boot-arg
+ifnet_attach: Waiting for all kernel threads created for interface gif0 to get scheduled at least once.
+AppleHPM runtime power conservation disabled.
+ifnet_attach: All kernel threads created for interface gif0 have been scheduled at least once. Proceeding.
+skip attaching fsw to lo0 using legacy TX modelifnet_attach: Waiting for all kernel threads created for interface stf0 to get scheduled at least once.
+ifnet_attach: All kernel threads created for interface stf0 have been scheduled at least once. Proceeding.
+AppleTCControllerAssignableTransport::probe - failed!
+AppleTCControllerType10::start
+AppleTCController::genericStart(@0x0) - Start
+com.apple.AppleFSCompressionTypeZlib kmod start
+IOAccessoryManager::configureAccessoryPowerGated: atc3-hdmi: Configuring Accessory Power to (1)
+AppleTCControllerSingleTransport::configureAccessoryPowerGated: PowerModeOff
+AppleTCControllerSingleTransport::configureAccessoryPowerInternal: _powerState=1, _powerStateInternal=0, _sleeping=0, _accessoryPowerModeExtOffRequested 0
+AppleTCControllerSingleTransport::configureAccessoryPowerInternal: !getAccessoryPowerReady(); set PowerModeOff?
+AppleTCControllerSingleTransport::configureAccessoryPowerInternal: handleAccessoryPowerWillChange, confirm PowerModeOff
+IOAccessoryManager::configureAccessoryPowerGated: AppleHPMDevice: Configuring Accessory Power to (1)
+AppleTCControllerType10::configureAccessoryPowerGated: PowerModeOff
+AppleTCControllerType10::configureAccessoryPowerInternal: _powerState=1, _powerStateInternal=0, _sleeping=0, _accessoryPowerModeExtOffRequested 0
+AppleTCControllerType10::configureAccessoryPowerInternal: !getAccessoryPowerReady(); set PowerModeOff?
+apfs_module_start:3058: load: com.apple.filesystems.apfs, v2142.140.9, apfs-2142.140.9, 2023/07/10
+Speaker::_publishSpeakerId:2055 Found SpeakerID:function-speaker-id0 value:0
+Speaker::_publishSpeakerId:2055 Found SpeakerID:function-speaker-id1 value:0
+Speaker::_publishSpeakerId:2064 SpeakerID:0
+Speaker::_publishSpeakerId:2073 Valid SpeakerIDs: numIds:2
+Speaker::_publishSpeakerId:2096 setProperty speakerID value:0
+AppleTCControllerType10::configureAccessoryPowerInternal: handleAccessoryPowerWillChange, confirm PowerModeOff
+apfs_module_start:3084: setting max link-id cache size to: 10
+ktriage_register_subsystem_strings: set subsystem 7 strings
+nfs_kext_start: successfully loaded NFS kext
+void AppleSEPBooter::_bootAction(void *, void *): SEP accepted IMG4
+Couldn't alloc class "AppleKeyStoreTest"
+AppleHPMARMI2C::start - Unable to read hpmlog boot-arg
+com.apple.AppleFSCompressionTypeDataless load succeeded
+AppleHPM runtime power conservation disabled.
+com.apple.AppleFSCompressionTypeZlib load succeeded
+Setting up notifier for CoreAnalyticsHub
+calling mpo_policy_init for ASP
+calling mpo_policy_initbsd for ASP
+ASP: NVRAM pointer initialized
+ASP: No recovery key set
+AppleTCControllerAssignableTransport::probe - failed!
+AppleTCControllerType11::start
+AppleTCController::genericStart(@0x0) - Start
+AppleTCControllerAssignableTransport::probe - failed!
+AppleTCControllerType10::start
+AppleTCController::genericStart(@0x0) - Start
+IOHIDInterface(0x10000079d): matching deferred by IOHIDEventDriver
+Security policy loaded: Apple System Policy (ASP)
+IOAccessoryManager::configureAccessoryPowerGated: AppleHPMDevice: Configuring Accessory Power to (1)
+IOPCIConfigurator::configure kIOPCIEnumerationWaitTime is 900
+AppleTCControllerType11::configureAccessoryPowerGated: PowerModeOff
+AppleTCControllerType11::configureAccessoryPowerInternal: _powerState=1, _powerStateInternal=0, _sleeping=0, _accessoryPowerModeExtOffRequested 0
+[ERROR] IOPort::initPortType(): [AppleTCControllerSingleTransport@104] Cannot init port type - it is already set! (m_portType: 2, portType: 2)
+
+AppleTCControllerType11::configureAccessoryPowerInternal: !getAccessoryPowerReady(); set PowerModeOff?
+AppleTCControllerType11::configureAccessoryPowerInternal: handleAccessoryPowerWillChange, confirm PowerModeOff
+[ERROR] IOPort::initPortType(): [AppleTCControllerType10@103] Cannot init port type - it is already set! (m_portType: 2, portType: 2)
+
+[ERROR] IOPort::initPortType(): [AppleTCControllerType11@105] Cannot init port type - it is already set! (m_portType: 2, portType: 2)
+IOPort::registerService(): [Port-USB-C@3] Registering service Port-USB-C@3...
+
+
+AppleBiometricSensor: Found SandDollarFamily
+IOPort::registerService(): [Port-MagSafe 3@1] Registering service Port-MagSafe 3@1...
+
+IOPort::registerService(): [Port-MagSafe 3@1] Registering service Port-MagSafe 3@1...
+
+IOAccessoryTRM::start(): bootedFromRamDisk: NO, dockSupportsTRM: NO (m_mgrPrimaryPortID: 261)
+IOAccessoryTRM::_setPropertiesGated(): Setting USB Restricted Mode: NO... (m_mgrPrimaryPortID: 261)
+IOAccessoryTRM::_setPropertiesGated(): Could not set USB RM state - no reference to USB Connect Shim!
+IOPort::registerService(): [Port-HDMI@1] Registering service Port-HDMI@1...
+
+IOPort::registerService(): [Port-HDMI@1] Registering service Port-HDMI@1...
+
+IOAccessoryTRM::start(): bootedFromRamDisk: NO, dockSupportsTRM: NO (m_mgrPrimaryPortID: 260)
+IOAccessoryTRM::_setPropertiesGated(): Setting USB Restricted Mode: NO... (m_mgrPrimaryPortID: 260)
+IOAccessoryTRM::_setPropertiesGated(): Could not set USB RM state - no reference to USB Connect Shim!
+AppleTCControllerSingleTransport::Start(@0x0) - Interrupt added to workloop
+IOPortTransportState::start(): [Port-HDMI@1: DisplayPort] m_parentPort->isFeatureSupported(kIOPortFeatureTRM): NO, this->isTRMSupported(): NO, (transportType: 5, parentPortType: 6, parentPortNumber: 1)
+IOPortTransportState::registerService(): [Port-HDMI@1: DisplayPort] Registering service DisplayPort@... (transportType: 5, provider: Port-HDMI@1)
+IOPort::registerService(): [Port-HDMI@1] Registering service Port-HDMI@1...
+
+IOPortTransportState::start(): [Port-MagSafe 3@1: CC] m_parentPort->isFeatureSupported(kIOPortFeatureTRM): NO, this->isTRMSupported(): NO, (transportType: 1, parentPortType: 17, parentPortNumber: 1)
+IOAccessoryTRM::start(): Registering service IOAccessoryTRM... (m_mgrPrimaryPortID: 261)
+IOAccessoryTRM::start(): Registering service IOAccessoryTRM... (m_mgrPrimaryPortID: 260)
+apfs_sysctl_register:1562: done registering sysctls.
+com_apple_filesystems_nfs: successfully loaded NFS module
+IOPortTransportState::registerService(): [Port-MagSafe 3@1: CC] Registering service CC@... (transportType: 1, provider: Port-MagSafe 3@1)
+IOPort::registerService(): [Port-USB-C@3] Registering service Port-USB-C@3...
+
+IOPortTransportState::start(): [Port-USB-C@3: CC] m_parentPort->isFeatureSupported(kIOPortFeatureTRM): YES, this->isTRMSupported(): NO, (transportType: 1, parentPortType: 2, parentPortNumber: 3)
+IOPortTransportState::registerService(): [Port-USB-C@3: CC] Registering service CC@... (transportType: 1, provider: Port-USB-C@3)
+AppleTCControllerType10::poweredStart(@0x3b) - start
+AppleTCController::setCurrentModeFlags(@0x3b) - No plug detected, all flags cleared
+L2TP domain init
+L2TP domain init complete
+Load request for com.apple.nke.pptp failed: -603946991
+Couldn't alloc class "AppleKeyStoreTest"
+rooting via boot-uuid from /chosen: 968EE273-BB1E-471B-BEDE-C97CCBE05F93
+Waiting on <dict ID="0"><key>IOProviderClass</key><string ID="1">IOResources</string><key>IOResourceMatch</key><string ID="2">boot-uuid-media</string></dict>
+Couldn't alloc class "AppleKeyStoreTest"
+AppleFileSystemDriver: using apfs-preboot-uuid
+AppleSMCPMU::getVectorType(vn=14): ICFG 67503037 cmd=06000000, value=4 vt=Edge [0]
+IOAccessoryTRM::start(): bootedFromRamDisk: NO, dockSupportsTRM: NO (m_mgrPrimaryPortID: 259)
+IOAccessoryTRM::_setPropertiesGated(): Setting USB Restricted Mode: NO... (m_mgrPrimaryPortID: 259)
+IOAccessoryTRM::_setPropertiesGated(): Could not set USB RM state - no reference to USB Connect Shim!
+IOAccessoryTRM::start(): Registering service IOAccessoryTRM... (m_mgrPrimaryPortID: 259)
+virtual bool AppleM2ScalerCSCDriver::start(IOService *): DONE Waiting for IOSurfaceRoot
+void AppleM2ScalerCSCDriver::getPerfStatesByEDTValue(IOService *) mMaxPerfStateClock = 3
+start: AP instance name dispext0
+dart_allows_pte_remap = 1
+AppleSMCPMU::getVectorType(vn=14): ICFG 67503037 cmd=06000000, value=4 vt=Edge [0]
+AppleSMCPMU::initVector(vN=14):start: AP instance name dispext2
+dart_allows_pte_remap = 1
+static AppleNVMeRequestPoolTagReserve *AppleNVMeRequestPoolTagReserve::Create(AppleNVMeWorkLoop *, uint8_t, uint16_t, uint32_t, bool, NVMeBufferAllocator *, lck_mtx_t *, NVMeCGType_t, IOMapper *)::138:NVMe Request Pool Init (Tag Reservation Case). First pvirtual IOReturn IONVMeController::CreateSubmissionQueue(uint16_t, uint8_t)::3177:SQ index=0 entrysize=64
+virtual IOReturn IONVMeController::CreateSubmissionQueue(uint16_t, uint8_t)::3177:SQ index=1 entrysize=64
+virtual void AppleANS3NVMeController::EnableLinearSQ()::127:Enabling LSQ
+virtual void AppleANS2CGNVMeController::SetupAdminQueue()::216:Successfully enabled NVMe CoastGuard
+virtual void AppleANS2NVMeController::SetModeselRegister(uint32_t)::1214:Setting modesel to 0
+[ANS2:client1] Restarting rebuild from lba 0
+[ANS2:client1]  boot mode normal
+[ANS2:client1] Cxt Sync 0 Bands 1 2 FlowAccum 33 pendingBands 0
+[ANS2:client1] Push is skipping band:0068 flow:HST_DYN
+[ANS2:client1] Push abandoning non-blank band:0068 flow:HST_DYN Validity 00007fdc Age 0 uncleanReboot yes
+[ANS2:client1] Push is skipping band:0732 flow:INDIREC
+[ANS2:client1] Push abandoning non-blank band:0732 flow:INDIREC Validity 00000000 Age 0 uncleanReboot yes
+[ANS2:client1] Push is skipping band:0725 flow:CLOG   
+[ANS2:client1] Push abandoning non-blank band:0725 flow:CLOG    Validity 00000000 Age 0 uncleanReboot yes
+AppleTCController::resolvePHandle - failed after trying to get key property
+AppleTCController::createTunnelHandles(@0x3a) - metaCast failed!
+AppleTCController::createTunnelHandles(@0x3a) - failed to create tunnel manager!
+AppleTCController::createTunnelHandles(@0x3a) - Tunnel PCI client does not exist!
+AppleTCController::createTunnelHandles(@0x3a) - Tunnel DP1 client does not exist!
+AppleTCController::createTunnelHandles(@0x3a) - Tunnel DP2 client does not exist!
+AppleTCController::createTunnelHandles(@0x3a) - Tunnel USB client does not exist!
+IOPort::registerService(): [Port-MagSafe 3@1] Registering service Port-MagSafe 3@1...
+
+AppleTCControllerType11::poweredStart(@0x3a) - start
+start: AP instance name dispext1
+dart_allows_pte_remap = 1
+AppleTCController::setCurrentModeFlags(@0x3a) - No plug detected, all flags cleared
+start: AP instance name dispext3
+dart_allows_pte_remap = 1
+[ANS2:client1] band:0023 is partial
+IOPCIConfigurator::configure kIOPCIEnumerationWaitTime is 900
+43280059us AppleThunderboltNHIType5(2)::unpoweredStart - enabled-ring-mask: 0
+(mapper-apr1) IODARTMapper::_isMapperReady: mapper not initialized
+[ANS2:client1] Finished abort skip flow:CLOG    band:0725 boff 4984 abort_band0:0725 abort_band1:0000
+[ANS2:client1] Finished abort skip flow:INDIREC band:0732 boff 8256 abort_band0:0732 abort_band1:0000
+[ANS2:client1] Finished abort skip flow:HST_DYN band:0068 boff 48384 abort_band0:0068 abort_band1:0000
+[ANS2:client1] Unclean boot 1/3
+AppleBCMWLANBusInterfacePCIe::isIOKitEnvironment() WLAN Active Driver mode IOKit
+system-state-notify subtype 0x14 0x00 0x00
+IOAccessoryManager::configureAccessoryPowerGated: AppleHPMDevice: Configuring Accessory Power to (1)
+AppleTCControllerType10::configureAccessoryPowerGated: PowerModeOff
+AppleTCControllerType10::configureAccessoryPowerInternal: _powerState=1, _powerStateInternal=0, _sleeping=0, _accessoryPowerModeExtOffRequested 0
+AppleTCControllerType10::configureAccessoryPowerInternal: !getAccessoryPowerReady(); set PowerModeOff?
+AppleTCControllerType10::configureAccessoryPowerInternal: handleAccessoryPowerWillChange, confirm PowerModeOff
+[ERROR] IOPort::initPortType(): [AppleTCControllerType10@102] Cannot init port type - it is already set! (m_portType: 2, portType: 2)
+
+IOPort::registerService(): [Port-USB-C@2] Registering service Port-USB-C@2...
+
+IOPort::registerService(): [Port-USB-C@2] Registering service Port-USB-C@2...
+
+IOAccessoryTRM::start(): bootedFromRamDisk: NO, dockSupportsTRM: NO (m_mgrPrimaryPortID: 258)
+IOAccessoryTRM::_setPropertiesGated(): Setting USB Restricted Mode: NO... (m_mgrPrimaryPortID: 258)
+IOAccessoryTRM::_setPropertiesGated(): Could not set USB RM state - no reference to USB Connect Shim!
+IOPortTransportState::start(): [Port-USB-C@2: CC] m_parentPort->isFeatureSupported(kIOPortFeatureTRM): YES, this->isTRMSupported(): NO, (transportType: 1, parentPortType: 2, parentPortNumber: 2)
+IOPortTransportState::registerService(): [Port-USB-C@2: CC] Registering service CC@... (transportType: 1, provider: Port-USB-C@2)
+AppleTCControllerType10::poweredStart(@0x3f) - start
+[ANS2:client1] Still rebuilding the GC search regions bitmap (3% complete) - searching everything
+[ANS2:client1] Still rebuilding the GC search regions bitmap (3% complete) - searching everything
+[ANS2:client1] Still rebuilding the GC search regions bitmap (3% complete) - searching everything
+IOAccessoryTRM::start(): Registering service IOAccessoryTRM... (m_mgrPrimaryPortID: 258)
+AppleTCController::setCurrentModeFlags(@0x3f) - No plug detected, all flags cleared
+
+43416417us AppleThunderboltNHIType5(1)::unpoweredStart - enabled-ring-mask: 0
+[DCPEXT2:nifiedPipeline.cpp:4191] IOMFB: Could not find Backlight service
+
+start: AP instance name disp0
+dart_allows_pte_remap = 1
+AppleBCMWLANBusInterfacePCIe::isIOKitEnvironment() WLAN Active Driver mode IOKit
+IOThunderboltSwitch(2@0)::setupTRMPolicyForPort - trm_policy = <ptr>
+AppleSEP:WARNING: EP0 received unsolicited message 0x0000000000290000
+void AppleSEPManager::_notifyOSActiveGated(): SEP/OS is alive
+[DCPEXT2:nifiedPipeline.cpp:4199] IOMFB: Could not find nvram service
+
+[DCPEXT2:nifiedPipeline.cpp:1838] virtual bool UnifiedPipeline::start_ios_gated(): Created AP Services
+
+[DCPEXT3:nifiedPipeline.cpp:4191] IOMFB: Could not find Backlight service
+
+IOPort::registerService(): [Port-USB-C@3] Registering service Port-USB-C@3...
+
+APCIECPort::autoEnable(pcic2-bridge)
+[ PCI configuration begin ]
+IOPCIConfigurator::configure kIOPCIEnumerationWaitTime is 900
+[ PCI configuration end, bridges 2, devices 0 ]
+IOThunderboltSwitch(1@0)::setupTRMPolicyForPort - trm_policy = <ptr>
+SEP EP 24 enabled
+void AppleSEPManager::_updateDeviceTree(): updateDeviceTreeThread started
+static void AppleSEPManager::_updateDeviceTreeThread(void *): updateDeviceTree Success
+AppleSMCPMU::enableVector(vN=14): key=67503037 IENA=4000001 [0]
+IOPortTransportState::start(): [Port-SD Card@1: SD] m_parentPort->isFeatureSupported(kIOPortFeatureTRM): YES, this->isTRMSupported(): YES, (transportType: 12, parentPortType: 11, parentPortNumber: 1)
+IOPortTransportState::start(): [Port-SD Card@1: SD] Found ACM service during startup! (transportType: 12, parentPortType: 11, parentPortNumber: 1)
+IOPortTransportState::registerService(): [Port-SD Card@1: SD] Registering service SD@... (transportType: 12, provider: Port-SD Card@1)
+[ERROR] IOPortTransportState::_getACMTRMState(): [Port-SD Card@1: SD] Couldn't find ACM TRM state!
+AppleT6000USBXHCI@: AppleT8103USBXHCI::start: _powerControlInterrupt created
+SEP EP 14 enabled
+virtual IOReturn AppleNVMeRequestPoolTagReserve::Rebuild(uint8_t, uint32_t, bool, NVMeCGType_t, IOMapper *)::181:NVMe Request Pool Init (Tag Reservation Case). Second phase, RequestCount = 253
+IOPort::registerService(): [Port-SD Card@1] Registering service Port-SD Card@1...
+
+[DCPEXT3:nifiedPipeline.cpp:4199] IOMFB: Could not find nvram service
+
+[DCPEXT3:nifiedPipeline.cpp:1838] virtual bool UnifiedPipeline::start_ios_gated(): Created AP Services
+
+virtual IOReturn AppleANS2NVMeController::EnableCompletionQueue(uint16_t)::1948:nvme: Setting IOCQ base addr 0x100306b8000
+SEP EP 14 disabled
+virtual IOReturn AppleANS2NVMeController::EnableSubmissionQueue(uint16_t)::1918:nvme: Setting IOSQ base addr 0x10030700000
+bool AppleEmbeddedNVMeController::IdentifyNamespaces()::2009:nvme: Vendor ID     : 0x106b
+bool AppleEmbeddedNVMeController::IdentifyNamespaces()::2010:nvme: Model Number  : APPLE SSD AP0512R                       
+bool AppleEmbeddedNVMeController::IdentifyNamespaces()::2011:nvme: Serial Number : 0ba0171403510c1b    
+bool AppleEmbeddedNVMeController::IdentifyNamespaces()::2012:nvme: Firmware Rev  : 591.40.3
+bool AppleEmbeddedNVMeController::IdentifyNamespaces()::2080:nvme: S5E A0 Hynix <<Warning: Unknown value for k3DHynixLithographyStrings>> tlc 3D 4 plane 512GB NAND
+bool AppleEmbeddedNVMeController::IdentifyNamespaces()::2100:ECCVersion   : 1
+bool AppleEmbeddedNVMeController::IdentifyNamespaces()::2104:FTL Rev      : 34.0
+bool AppleEmbeddedNVMeController::IdentifyNamespaces()::2105:DM_Version   : 178
+bool AppleEmbeddedNVMeController::IdentifyNamespaces()::2106:=======================
+bool AppleEmbeddedNVMeController::IdentifyNamespaces()::2113:Found 3 namespaces in current NAND
+bool AppleEmbeddedNVMeController::DetermineNamespaces()::2538:Identified nsid[1] as nstype[1]
+bool AppleEmbeddedNVMeController::DetermineNamespaces()::2538:Identified nsid[2] as nstype[8]
+bool AppleEmbeddedNVMeController::DetermineNamespaces()::2538:Identified nsid[3] as nstype[13]
+[ANS2:client1]  setting walltime time 978328 --> 978450 and calendar 1654310593  --> 1796247971
+virtual bool HibernationService::start(IOService *): Starting HibernationService
+[DCPEXT1:nifiedPipeline.cpp:4191] IOMFB: Could not find Backlight service
+
+[DCPEXT0:nifiedPipeline.cpp:4191] IOMFB: Could not find Backlight service
+
+HID: Legacy shim 2
+virtual bool AppleEmbeddedNVMeController::AllocateNodes(bool)::1622:allocateAll 1
+(apciec2) AppleT8103PCIeC::setPowerState (<ptr>) 0
+[DCPEXT1:nifiedPipeline.cpp:4199] IOMFB: Could not find nvram service
+
+[DCPEXT1:nifiedPipeline.cpp:1838] virtual bool UnifiedPipeline::start_ios_gated(): Created AP Services
+
+[DCPEXT0:nifiedPipeline.cpp:4199] IOMFB: Could not find nvram service
+
+[DCPEXT0:nifiedPipeline.cpp:1838] virtual bool UnifiedPipeline::start_ios_gated(): Created AP Services
+
+APCIECPort::autoEnable(pcic1-bridge)
+[ PCI configuration begin ]
+IOPCIConfigurator::configure kIOPCIEnumerationWaitTime is 900
+[ PCI configuration end, bridges 2, devices 0 ]
+AppleBiometricSensor: Found SandDollarFamily
+(apciec1) AppleT8103PCIeC::setPowerState (<ptr>) 0
+AppleT8103USBXDCI@: IOUSBDeviceController::prepareDefaults: model MacBookPro version 18.4
+AppleT8103USBXDCI@2: IOUSBDeviceController::createUSBDevice: configuration: No Description Provided
+AppleT8103USBXDCI@2: IOUSBDeviceController::createUSBDevice:    interface: AppleUSBNCMControl
+AppleT8103USBXDCI@2: IOUSBDeviceController::createUSBDevice:    interface: AppleUSBNCMData
+AppleT8103USBXDCI@2: IOUSBDeviceController::createUSBDevice:    interface: AppleUSBNCMControlAux
+AppleT8103USBXDCI@2: IOUSBDeviceController::createUSBDevice:    interface: AppleUSBNCMDataAux
+IOUSBDeviceConfigurator: controller->createUSBDevice()=0x00000000
+AppleH13amIn::start - ISP SPMI0 register map physicl address = 0x386900000.
+AppleH13amIn::start - ISP SPMI register addresses = 0x<ptr> - 0x<ptr> - 0x<ptr> - 0x<ptr> - 0x00020000.
+AppleT8103USBXDCI@2: IOUSBDeviceController::gated_registerFunction: register function AppleUSBNCMControl
+AppleT8103USBXDCI@2: IOUSBDeviceController::gated_registerFunction: register function AppleUSBNCMControlAux
+ifnet_attach: Waiting for all kernel threads created for interface XHC2 to get scheduled at least once.
+ifnet_attach: All kernel threads created for interface XHC2 have been scheduled at least once. Proceeding.
+usb-drd2-port-ss@02200000: AppleUSB40XHCITypeCPort::cableChangeOccurred: cable disconnected, no action
+usb-drd2-port-hs@02100000: AppleUSB20XHCITypeCPort::cableChangeOccurred: cable disconnected, no action
+AppleBCMWLANCore::init IO80211_kexts-1132.54 "IO80211_kexts-1132.54" Jul 10 2023 22:11:48
+AppleBCMWLANV3_Drivers-1102.3 "AppleBCMWLANV3_Drivers-1102.3" Jul 10 2023 22:12:15 release  ([Debuggable - verbose] [Debuggable - socram] )
+IO80211Controller::createIOReporters 0x6fc22a5ddfd1
+AppleT8103USBXDCI@2: IOUSBDeviceController::gated_registerFunction: register function AppleUSBNCMData
+IO80211 LQM Logging configure: 3
+43789739us AppleThunderboltGenericHAL(2)::start - status = 0x0
+ CCFlags: 0x3, CCLevel: 5 ConsoleFlags: 0x0, ConsoleLevel: -1
+ CCFlags: 0x4, CCLevel: 5 ConsoleFlags: 0x0, ConsoleLevel: -1
+43798284us AppleThunderboltGenericHAL(1)::start - status = 0x0
+[ANS2:client1] Finished rebuilding GC Search BM
+AppleT6000USBXHCI@: AppleT8103USBXHCI::start: _powerControlInterrupt created
+Couldn't alloc class "AppleKeyStoreTest"
+AppleT8103USBXDCI@: IOUSBDeviceController::prepareDefaults: model MacBookPro version 18.4
+ifnet_attach: Waiting for all kernel threads created for interface XHC1 to get scheduled at least once.
+IO80211Controller::findAndAttachToFaultReporter found matching faultReporter
+IO80211Controller::start _controller is 0x6fc22a5ddfd1, provider is 0xffff9e1d766eb1f3
+ifnet_attach: All kernel threads created for interface XHC1 have been scheduled at least once. Proceeding.
+usb-drd1-port-hs@01100000: AppleUSB20XHCITypeCPort::cableChangeOccurred: cable disconnected, no action
+usb-drd1-port-ss@01200000: AppleUSB40XHCITypeCPort::cableChangeOccurred: cable disconnected, no action
+[DCP:nifiedPipeline.cpp:4191] IOMFB: Could not find Backlight service
+
+Couldn't alloc class "AppleKeyStoreTest"
+IOPort::registerService(): [Port-USB-C@2] Registering service Port-USB-C@2...
+
+[DCP:nifiedPipeline.cpp:4199] IOMFB: Could not find nvram service
+
+[DCP:nifiedPipeline.cpp:1838] virtual bool UnifiedPipeline::start_ios_gated(): Created AP Services
+
+[DCP:nifiedPipeline.cpp:1864] start_ios_gated: trigger pending HPD notification
+
+hotPlug_notify_gated: AP disp0 HPD notification not registered yet, hpdPending 1 hpdState 1
+AppleT8103USBXDCI@1: IOUSBDeviceController::createUSBDevice: configuration: No Description Provided
+AppleT8103USBXDCI@1: IOUSBDeviceController::createUSBDevice:    interface: AppleUSBNCMControl
+AppleT8103USBXDCI@1: IOUSBDeviceController::createUSBDevice:    interface: AppleUSBNCMData
+AppleT8103USBXDCI@1: IOUSBDeviceController::createUSBDevice:    interface: AppleUSBNCMControlAux
+AppleT8103USBXDCI@1: IOUSBDeviceController::createUSBDevice:    interface: AppleUSBNCMDataAux
+IOUSBDeviceConfigurator: controller->createUSBDevice()=0x00000000
+AppleT8103USBXDCI@1: IOUSBDeviceController::gated_registerFunction: register function AppleUSBNCMControl
+AppleT8103USBXDCI@1: IOUSBDeviceController::gated_registerFunction: register function AppleUSBNCMControlAux
+AppleT8103USBXDCI@1: IOUSBDeviceController::gated_registerFunction: register function AppleUSBNCMDataAux
+ifnet_attach: Waiting for all kernel threads created for interface anpi1 to get scheduled at least once.
+ifnet_attach: All kernel threads created for interface anpi1 have been scheduled at least once. Proceeding.
+Couldn't alloc class "AppleKeyStoreTest"
+
+AppleT8103USBXDCI@1: IOUSBDeviceController::gated_registerFunction: register function AppleUSBNCMData
+AppleT8103USBXDCI@1: IOUSBDeviceController::startUSBStack: starting usb stack
+AppleT8103USBXDCI@1: IOUSBDeviceController::startUSBStack: not connected
+AppleT8103USBXDCI@1: AppleUSBXDCI::goOnBus: not on bus
+AppleT8103USBXDCI@2: IOUSBDeviceController::gated_registerFunction: register function AppleUSBNCMDataAux
+AppleT8103USBXDCI@2: IOUSBDeviceController::startUSBStack: starting usb stack
+AppleT8103USBXDCI@2: IOUSBDeviceController::startUSBStack: not connected
+AppleT8103USBXDCI@2: AppleUSBXDCI::goOnBus: not on bus
+ifnet_attach: Waiting for all kernel threads created for interface anpi2 to get scheduled at least once.
+cryptoAlloc:650: Using 64 buffers with size 16384, 512 buffers size 65536
+cryptoAlloc:650: Using 64 buffers with size 16384, 512 buffers size 65536
+ifnet_attach: All kernel threads created for interface anpi2 have been scheduled at least once. Proceeding.
+ nameBSDInterface() [anpi 2] returning 0x00000000
+ enableBSDInterface() [anpi2], returning 0x00000000
+_dlil_get_flowswitch_buffer_size: anpi2 1500 1500
+cryptoAlloc:650: Using 64 buffers with size 16384, 512 buffers size 65536
+cryptoAlloc:650: Using 64 buffers with size 16384, 512 buffers size 65536
+[DCPEXT2:nifiedPipeline.cpp:1871] virtual bool UnifiedPipeline::start_ios_gated(): Flushed RTPs
+
+ nameBSDInterface() [anpi 1] returning 0x00000000
+ enableBSDInterface() [anpi1], returning 0x00000000
+_dlil_get_flowswitch_buffer_size: anpi1 1500 1500
+ configureIPv6LLOnBSDInterface() [anpi1], IPv6 enable returning 0x00000000
+ disableTrafficShapingOnBSDInterface() [anpi1], disable traffic shaping returning 0x00000000
+ configureIPv6LLOnBSDInterface() [anpi2], IPv6 enable returning 0x00000000
+ disableTrafficShapingOnBSDInterface() [anpi2], disable traffic shaping returning 0x00000000
+cryptoAlloc:650: Using 64 buffers with size 16384, 512 buffers size 65536
+swcrypto_threadpool_init:1504: Starting ThreadPool
+swcrypto_threadpool_init:1526: 4 threads would be used for the ThreadPool
+specread_work_queue_init:162: number of threads used for specread work queue 3
+dev_init:296: disk0s6 device accelerated crypto: 0 (compiled @ Jul 10 2023 22:11:39)
+dev_init:299: disk0s6 device_handle block size 4096 block count 610304 features 0 internal 
+nx_mount:1224: disk0s6 initializing cache w/hash_size 8192 and cache size 32768
+dev_init:296: disk0s1 device accelerated crypto: 0 (compiled @ Jul 10 2023 22:11:39)
+dev_init:299: disk0s1 device_handle block size 4096 block count 128000 features 0 internal 
+nx_mount:1224: disk0s1 initializing cache w/hash_size 8192 and cache size 32768
+[DCPEXT2:PPipeDCP_H13P.cpp:11122] IOMFB setup_video_limits called on secondary display with no timing set
+
+dev_init:296: disk0s3 device accelerated crypto: 0 (compiled @ Jul 10 2023 22:11:39)
+dev_init:299: disk0s3 device_handle block size 4096 block count 610304 features 0 internal 
+[DCPEXT3:nifiedPipeline.cpp:1871] virtual bool UnifiedPipeline::start_ios_gated(): Flushed RTPs
+
+dev_init:296: disk0s2 device accelerated crypto: 0 (compiled @ Jul 10 2023 22:11:39)
+dev_init:299: disk0s2 device_handle block size 4096 block count 24414208 features 0 internal 
+dev_init:296: disk0s10 device accelerated crypto: 0 (compiled @ Jul 10 2023 22:11:39)
+dev_init:299: disk0s10 device_handle block size 4096 block count 1310709 features 0 internal 
+nx_mount:1224: disk0s3 initializing cache w/hash_size 8192 and cache size 32768
+nx_mount:1224: disk0s2 initializing cache w/hash_size 8192 and cache size 32768
+nx_mount:1224: disk0s10 initializing cache w/hash_size 8192 and cache size 32768
+[DCPEXT0:nifiedPipeline.cpp:1871] virtual bool UnifiedPipeline::start_ios_gated(): Flushed RTPs
+
+[DCPEXT1:nifiedPipeline.cpp:1871] virtual bool UnifiedPipeline::start_ios_gated(): Flushed RTPs
+
+[DCPEXT3:PPipeDCP_H13P.cpp:11122] IOMFB setup_video_limits called on secondary display with no timing set
+
+IOMFB set_ffr_index: Disabling overdrive (missing EDT data)
+[DCPEXT2:nifiedPipeline.cpp:1356] set_device_enabled_gated: current state: 1, requested state: 1
+
+[DCPEXT2:ck_Config_H13P.cpp:1774] program_frame_size: timing not valid, can't set VidClkFreq/InVidClkFreq
+
+[DCPEXT0:PPipeDCP_H13P.cpp:11122] IOMFB setup_video_limits called on secondary display with no timing set
+
+[DCPEXT1:PPipeDCP_H13P.cpp:11122] IOMFB setup_video_limits called on secondary display with no timing set
+
+[DCPEXT2:PPipeDCP_H13P.cpp:11122] IOMFB setup_video_limits called on secondary display with no timing set
+
+function-mcc_dataset not found 
+IOMFB Ext RTBandwidth: using Dashboard
+IOMFB Ext RTBandwidth: Dashboard: 0x28e3d09a8
+IOMFB set_ffr_index: Disabling overdrive (missing EDT data)
+[DCPEXT3:nifiedPipeline.cpp:1356] set_device_enabled_gated: current state: 1, requested state: 1
+
+[DCPEXT3:ck_Config_H13P.cpp:1774] program_frame_size: timing not valid, can't set VidClkFreq/InVidClkFreq
+
+[DCPEXT3:PPipeDCP_H13P.cpp:11122] IOMFB setup_video_limits called on secondary display with no timing set
+
+IOMFB set_ffr_index: Disabling overdrive (missing EDT data)
+IOMFB set_ffr_index: Disabling overdrive (missing EDT data)
+[DCPEXT0:nifiedPipeline.cpp:1356] set_device_enabled_gated: current state: 1, requested state: 1
+
+[DCPEXT1:nifiedPipeline.cpp:1356] set_device_enabled_gated: current state: 1, requested state: 1
+
+[DCPEXT2:PPipeDCP_H13P.cpp:10468] set_run_mode_safe: no need to defer: 2 -> 1
+
+[DCPEXT2:PPipeDCP_H13P.cpp:10468] set_run_mode_safe: no need to defer: 1 -> 0
+
+function-mcc_dataset not found 
+[DCPEXT2:nifiedPipeline.cpp:1356] set_device_enabled_gated: current state: 1, requested state: 0
+IOMFB Ext RTBandwidth: using Dashboard
+IOMFB Ext RTBandwidth: Dashboard: 0x28e3d09b0
+nx_mount:1553: disk0s1 checkpoint search: largest xid 803, best xid 803 @ 5
+nx_mount:1580: disk0s1 stable checkpoint indices: desc 4 data 894
+probe:3995: disk0s1 Caching extended container info for container disk0s1
+import_iboot_forwarded_roothash:3317: importing root hash (basesystem ? 0)...
+[DCPEXT0:ck_Config_H13P.cpp:1774] program_frame_size: timing not valid, can't set VidClkFreq/InVidClkFreq
+
+[DCPEXT1:ck_Config_H13P.cpp:1774] program_frame_size: timing not valid, can't set VidClkFreq/InVidClkFreq
+
+[DCPEXT0:PPipeDCP_H13P.cpp:11122] IOMFB setup_video_limits called on secondary display with no timing set
+
+[DCPEXT1:PPipeDCP_H13P.cpp:11122] IOMFB setup_video_limits called on secondary display with no timing set
+
+function-mcc_dataset not found 
+function-mcc_dataset not found 
+IOMFB Ext RTBandwidth: using Dashboard
+IOMFB Ext RTBandwidth: Dashboard: 0x28e3d0990
+IOMFB Ext RTBandwidth: using Dashboard
+IOMFB Ext RTBandwidth: Dashboard: 0x28e3d0998
+[DCPEXT3:PPipeDCP_H13P.cpp:10468] set_run_mode_safe: no need to defer: 2 -> 1
+
+[DCPEXT3:PPipeDCP_H13P.cpp:10468] set_run_mode_safe: no need to defer: 1 -> 0
+
+nx_mount:1553: disk0s6 checkpoint search: largest xid 698, best xid 698 @ 23
+nx_mount:1580: disk0s6 stable checkpoint indices: desc 22 data 414
+nx_get_volume_group:8053: disk0s6 volume groups tree is not setup yet
+getVolumeGroupMountFrom:8529: disk0s6 nx_get_volume_group(94692B13-C364-472E-B80F-E2BCCCF3D5D9) failed with error 2
+nx_get_volume_group:8053: disk0s6 volume groups tree is not setup yet
+getVolumeGroupMountFrom:8529: disk0s6 nx_get_volume_group(94692B13-C364-472E-B80F-E2BCCCF3D5D9) failed with error 2
+probe:3995: disk0s6 Caching extended container info for container disk0s6
+[DCPEXT3:nifiedPipeline.cpp:1356] set_device_enabled_gated: current state: 1, requested state: 0
+
+[DCPEXT0:PPipeDCP_H13P.cpp:10468] set_run_mode_safe: no need to defer: 2 -> 1
+
+[DCPEXT0:PPipeDCP_H13P.cpp:10468] set_run_mode_safe: no need to defer: 1 -> 0
+
+[DCPEXT1:PPipeDCP_H13P.cpp:10468] set_run_mode_safe: no need to defer: 2 -> 1
+
+[DCPEXT1:PPipeDCP_H13P.cpp:10468] set_run_mode_safe: no need to defer: 1 -> 0
+
+[DCPEXT0:nifiedPipeline.cpp:1356] set_device_enabled_gated: current state: 1, requested state: 0
+
+AppleBiometricSensor: Looking for AOP driver...
+AppleBiometricSensor: start(): SensorStatus:    16B | 80 20 00 10 00 00 00 00 60 00 00 00 52 33 00 00 
+HID: Legacy shim 2
+[DCPEXT1:nifiedPipeline.cpp:1356] set_device_enabled_gated: current state: 1, requested state: 0
+
+nx_mount:1553: disk0s3 checkpoint search: largest xid 753, best xid 753 @ 21
+nx_mount:1580: disk0s3 stable checkpoint indices: desc 20 data 634
+nx_get_volume_group:8053: disk0s3 volume groups tree is not setup yet
+getVolumeGroupMountFrom:8529: disk0s3 nx_get_volume_group(968EE273-BB1E-471B-BEDE-C97CCBE05F93) failed with error 2
+nx_get_volume_group:8053: disk0s3 volume groups tree is not setup yet
+getVolumeGroupMountFrom:8529: disk0s3 nx_get_volume_group(968EE273-BB1E-471B-BEDE-C97CCBE05F93) failed with error 2
+probe:3995: disk0s3 Caching extended container info for container disk0s3
+AppleFileSystemDriver: publishing boot-uuid-media=disk3s2 (alarm)
+Couldn't alloc class "AppleKeyStoreTest"
+Got boot device = IOService:/AppleARMPE/arm-io/AppleT600xIO/ans@8F400000/AppleASCWrapV4/iop-ans-nub/RTBuddyV2/RTBuddyService/AppleANS3NVMeController/NS_01@1/IOBlockStorageDriver/APPLE SSD AP0512R Media/IOGUIDPartitionScheme/Untitled 3@3/AppleAPFSContainerBSD root: disk3s2, major 1, minor 24
+apfs_vfsop_mountroot:2745: apfs: mountroot called!
+dev_init:296: disk3 device accelerated crypto: 3 (compiled @ Jul 10 2023 22:11:39)
+dev_init:299: disk3 device_handle block size 4096 block count 610304 features 22 internal solidstate
+nx_mount:1224: disk3 initializing cache w/hash_size 16384 and cache size 40960
+[DCP:nifiedPipeline.cpp:1871] virtual bool UnifiedPipeline::start_ios_gated(): Flushed RTPs
+
+
+nx_mount:1553: disk3 checkpoint search: largest xid 753, best xid 753 @ 21
+nx_mount:1580: disk3 stable checkpoint indices: desc 20 data 634
+[DCP:ableCompensator.cpp:903] IOMFB setup_table: Could not find table 'display-backlight-compensation-v1' in registry. Using default table.
+
+[DCP:PPipeDCP_H13P.cpp:11092] IOMFB updateFrequencies: minimum-frequency property not found, using getClockFrequency(0) instead.
+
+er_state_obj_get_for_recovery:7551: disk3s2 No ER state object for volume alarm - rolling is not happening, nothing to recover.
+apfs_vfsop_mount:2408: disk3 Promoter has been locked 
+apfs_find_named_root_snapshot_xid:1925: disk3s2 failed to retrieve default root snapshot xid: No such file or directory (2)
+apfs_vfsop_mount:2447: disk3s2 failed to find named root snapshot: No such file or directory (2)
+apfs_log_mount_unmount:2039: disk3s2 mounting volume alarm, requested by: kernel_task (pid 0); parent: kernel_task (pid 0)
+handle_mount:765: disk3s2 vol-uuid: B654AD2D-91BB-4CAD-A26E-354CDE6183A9 block size: 4096 block count: 610304 (unencrypted; flags: 0x201; features: 1.0.12)
+[PMP:io.cpp:41] PMP started
+[DCP:PPipeDCP_H13P.cpp:11109] IOMFB updateFrequencies EDT ERROR: getClockFrequency(0) (237333328) < videoClock 402278400! Giving up on frequencies.
+
+handle_mount:778: disk3s2 setting dev block size to 4096 from 512
+handle_mount:819: disk3s2 ROSV: apfs mounted RO and is the system volume of a volume group and mounted as the root fs: creating the shadow fs_root
+fs_setup_shadow_fs_root_tree:2862: disk3s2 Created the shadow_fs_root tree <ptr>
+nx_volume_group_update:7978: disk3s2 Set volume (role 0x1) to 410 xid 0
+ioqueue_depth = 253,   ioscale = 8
+virtual bool AppleM2ScalerCSCHal::mapRegisterMemory(IOService *): Scaler 1 RegisterMemoryMap[<ptr>]: base=<ptr> physical address = 0x505000000 length = 163840
+virtual void Apnot enabling long period watchdog (cleared SoC watchdog if enabled prior), panic SoC watchdog disabled
+AppleSMC detected kPanicBegin
+panic(cpu 0 caller 0xfffffe00148acdb8): rootvp not authenticated after mounting @bsd_init.c:953
+Debugger message: panic
+Memory ID: 0x6
+OS release type: Not set yet
+OS version: Not set yet
+Kernel version: Darwin Kernel Version 22.6.0: Wed Jul  5 22:22:05 PDT 2023; root:xnu-8796.141.3~6/RELEASE_ARM64_T6000
+Fileset Kernelcache UUID: 2B1987A4F4C4DBE41241F23B69A1D0AD
+Kernel UUID: E88B0B04-7B4D-3E52-8980-A19ED82304F7
+Boot session UUID: 4169B03C-3660-4491-8471-2445F20EBF28
+iBoot version: iBoot-8422.141.2
+secure boot?: YES
+roots installed: 0
+Paniclog version: 14
+KernelCache slide: 0x000000000c02c000
+KernelCache base:  0xfffffe0013030000
+Kernel slide:      0x000000000c034000
+Kernel text base:  0xfffffe0013038000
+Kernel text exec slide: 0x000000000d40c000
+Kernel text exec base:  0xfffffe0014410000
+mach_absolute_time: 0x3fac335f
+Epoch Time:        sec       usec
+  Boot    : 0x6b1091a3 0x0003f5c1
+  Sleep   : 0x00000000 0x00000000
+  Wake    : 0x00000000 0x00000000
+  Calendar: 0x6b1091a4 0x000d2062
+
+Zone info:
+  Zone map: 0xfffffe1000490000 - 0xfffffe3000490000
+  . VM    : 0xfffffe1000490000 - 0xfffffe14cd15c000
+  . RO    : 0xfffffe14cd15c000 - 0xfffffe1666af4000
+  . GEN0  : 0xfffffe1666af4000 - 0xfffffe1b337c0000
+  . GEN1  : 0xfffffe1b337c0000 - 0xfffffe200048c000
+  . GEN2  : 0xfffffe200048c000 - 0xfffffe24cd158000
+  . GEN3  : 0xfffffe24cd158000 - 0xfffffe2999e24000
+  . DATA  : 0xfffffe2999e24000 - 0xfffffe3000490000
+  Metadata: 0xfffffe4f0cffc000 - 0xfffffe4f14ffc000
+  Bitmaps : 0xfffffe4f14ffc000 - 0xfffffe4f1ac94000
+  Extra   : 0 - 0
+
+TPIDRx_ELy = {1: 0xfffffe24cd1db010  0: 0x0000000000000000  0ro: 0x0000000000000000 }
+CORE 0 PVH locks held: None
+CORE 1 PVH locks held: None
+CORE 2 PVH locks held: None
+CORE 3 PVH locks held: None
+CORE 4 PVH locks held: None
+CORE 5 PVH locks held: None
+CORE 6 PVH locks held: None
+CORE 7 PVH locks held: None
+CORE 8 PVH locks held: None
+CORE 9 PVH locks held: None
+CORE 0 is the one that panicked. Check the full backtrace for details.
+CORE 1: PC=0xfffffe0014ab43c8, LR=0xfffffe00164dbe90, FP=0xfffffe83ec9fbba0
+CORE 2: PC=0xfffffe001449e308, LR=0xfffffe001449e308, FP=0xfffffe83ec737ef0
+CORE 3: PC=0xfffffe001449e308, LR=0xfffffe001449e308, FP=0xfffffe83eceffef0
+CORE 4: PC=0xfffffe001449e308, LR=0xfffffe001449e308, FP=0xfffffe83ed52fef0
+CORE 5: PC=0xfffffe001449e308, LR=0xfffffe001449e308, FP=0xfffffe83ecc0bef0
+CORE 6: PC=0xfffffe001449e308, LR=0xfffffe001449e308, FP=0xfffffe83ecb27ef0
+CORE 7: PC=0xfffffe001449e308, LR=0xfffffe001449e308, FP=0xfffffe83ed5bfef0
+CORE 8: PC=0xfffffe001449e308, LR=0xfffffe001449e308, FP=0xfffffe83ed5d7ef0
+CORE 9: PC=0xfffffe001449e308, LR=0xfffffe001449e308, FP=0xfffffe83ed5efef0
+Compressor Info: 0% of compressed pages limit (OK) and 0% of segments limit (OK) with 0 swapfiles and OK swap space
+Panicked task 0xfffffe1b3370e738: 0 pages, 503 threads: pid 0: kernel_task
+Panicked thread: 0xfffffe24cd1db010, backtrace: 0xfffffe83ec557390, tid: 101
+		  lr: 0xfffffe0014466620  fp: 0xfffffe83ec557410
+		  lr: 0xfffffe00145a7338  fp: 0xfffffe83ec557430
+		  lr: 0xfffffe00145985a4  fp: 0xfffffe83ec5574a0
+		  lr: 0xfffffe0014596c70  fp: 0xfffffe83ec557560
+		  lr: 0xfffffe00144177f8  fp: 0xfffffe83ec557570
+		  lr: 0xfffffe0014465f04  fp: 0xfffffe83ec557920
+		  lr: 0xfffffe0014be38a0  fp: 0xfffffe83ec557940
+		  lr: 0xfffffe00148acdb8  fp: 0xfffffe83ec557ea0
+		  lr: 0xfffffe00144a4730  fp: 0xfffffe83ec557f20
+		  lr: 0xfffffe0014420e98  fp: 0x0000000000000000
+
+last started kext at 1052545863: com.apple.driver.BCMWLANFirmware4387.Hashstore	1 (addr 0xfffffe00135d29b0, size 25218)
+loaded kexts:
+com.apple.driver.BCMWLANFirmware4387.Hashstore	1
+com.apple.driver.AppleThunderboltIP	4.0.3
+com.apple.driver.AppleUSBDeviceNCM	5.0.0
+com.apple.driver.SEPHibernation	1
+com.apple.driver.AppleFileSystemDriver	3.0.1
+com.apple.nke.l2tp	1.9
+com.apple.filesystems.tmpfs	1
+com.apple.filesystems.nfs	1
+com.apple.filesystems.lifs	1
+com.apple.filesystems.apfs	2142.140.9
+com.apple.IOTextEncryptionFamily	1.0.0
+com.apple.filesystems.hfs.kext	627.100.6
+com.apple.security.BootPolicy	1
+com.apple.BootCache	40
+com.apple.AppleFSCompression.AppleFSCompressionTypeZlib	1.0.0
+com.apple.AppleFSCompression.AppleFSCompressionTypeDataless	1.0.0d1
+com.apple.driver.AppleSN012776Amp	640.8
+com.apple.driver.ApplePMP	1
+com.apple.AppleEmbeddedSimpleSPINORFlasher	1
+com.apple.driver.AppleSmartIO2	1
+com.apple.driver.AppleCS42L84Audio	640.8
+com.apple.driver.AppleT6000SOCTuner	1
+com.apple.driver.AppleSmartBatteryManager	161.0.0
+com.apple.driver.AppleALSColorSensor	1.0.0d1
+com.apple.driver.AppleAVD	728.3.1
+com.apple.driver.usb.AppleSynopsysUSB40XHCI	1
+com.apple.AGXG13X	227.7.14
+com.apple.driver.AppleAOPVoiceTrigger	250.2
+com.apple.driver.AppleJPEGDriver	5.4.0
+com.apple.driver.AppleSamsungSerial	1.0.0d1
+com.apple.driver.AppleSerialShim	1
+com.apple.driver.AppleMCDP29XXUpdateSupport	1
+com.apple.driver.AppleSPMIPMU	1.0.1
+com.apple.driver.AppleProResHW	276.1.0
+com.apple.driver.AppleAVE2	670.13.2
+com.apple.driver.ApplePMPFirmware	1
+com.apple.driver.AppleMobileDispT600X-DCP	140.0
+com.apple.driver.AppleM68Buttons	1.0.0d1
+com.apple.driver.AppleSDXC	3.4.3
+com.apple.driver.AppleDPDisplayTCON	1
+com.apple.driver.AppleEventLogHandler	1
+com.apple.driver.AppleS5L8960XNCO	1
+com.apple.driver.AppleT6001PMGR	1
+com.apple.driver.AppleS8000AES	1
+com.apple.driver.AppleS8000DWI	1.0.0d1
+com.apple.driver.AppleInterruptControllerV2	1.0.0d1
+com.apple.driver.AppleT8110DART	1
+com.apple.driver.AppleBluetoothModule	1
+com.apple.driver.AppleBCMWLANBusInterfacePCIe	1
+com.apple.driver.AppleS5L8920XPWM	1.0.0d1
+com.apple.driver.AudioDMAController-T600x	240.2
+com.apple.driver.AppleT6000DART	1
+com.apple.driver.AppleSPIMC	1
+com.apple.driver.AppleS5L8940XI2C	1.0.0d2
+com.apple.driver.AppleT6000	1
+com.apple.iokit.IOUserEthernet	1.0.1
+com.apple.driver.usb.AppleUSBUserHCI	1
+com.apple.iokit.IOKitRegistryCompatibility	1
+com.apple.iokit.EndpointSecurity	1
+com.apple.driver.AppleDiskImages2	198.100.13
+com.apple.AppleSystemPolicy	2.0.0
+com.apple.nke.applicationfirewall	404
+com.apple.kec.InvalidateHmac	1
+com.apple.kec.Compression	1
+com.apple.kec.AppleEncryptedArchive	1
+com.apple.driver.usb.networking	5.0.0
+com.apple.driver.AppleXsanScheme	3
+com.apple.driver.AppleSEPHDCPManager	1.0.1
+com.apple.driver.AppleTrustedAccessory	1
+com.apple.iokit.AppleSEPGenericTransfer	1
+com.apple.driver.AppleThunderboltDPInAdapter	8.5.1
+com.apple.driver.AppleThunderboltDPAdapterFamily	8.5.1
+com.apple.driver.AppleThunderboltUSBDownAdapter	1.0.4
+com.apple.driver.AppleThunderboltPCIDownAdapter	4.1.1
+com.apple.nke.ppp	1.9
+com.apple.driver.AppleBSDKextStarter	3
+com.apple.kext.triggers	1.0
+com.apple.filesystems.hfs.encodings.kext	1
+com.apple.driver.AppleSyntheticGameController	10.7.1
+com.apple.driver.AppleHIDTransportSPI	6460.1
+com.apple.driver.AppleHIDTransport	6460.1
+com.apple.driver.AppleInputDeviceSupport	6460.1
+com.apple.driver.AppleConvergedIPCOLYBTControl	1
+com.apple.driver.AppleConvergedPCI	1
+com.apple.driver.AppleBluetoothDebug	1
+com.apple.driver.AppleDiagnosticDataAccessReadOnly	1.0.0
+com.apple.driver.AppleBTM	1.0.1
+com.apple.driver.IOHIDPowerSource	1
+com.apple.driver.AppleCallbackPowerSource	1
+com.apple.driver.AppleDCPDPTXProxy	1.0.0
+com.apple.driver.DCPDPFamilyProxy	1
+com.apple.driver.AppleCSEmbeddedAudio	640.8
+com.apple.driver.ApplePassthroughPPM	3.0
+com.apple.driver.AppleStockholmControl	1.0.0
+com.apple.driver.AppleHPM	3.4.4
+com.apple.driver.DCPAVFamilyProxy	1
+com.apple.driver.AppleT6000TypeCPhy	1
+com.apple.driver.AppleT8103TypeCPhy	1
+com.apple.driver.AppleUSBXDCIARM	1.0
+com.apple.driver.AppleUSBXDCI	1.0
+com.apple.iokit.IOUSBDeviceFamily	2.0.0
+com.apple.driver.usb.AppleSynopsysUSBXHCI	1
+com.apple.driver.usb.AppleUSBXHCI	1.2
+com.apple.driver.AppleEmbeddedUSBHost	1
+com.apple.driver.usb.AppleUSBHub	1.2
+com.apple.driver.usb.AppleUSBHostCompositeDevice	1.2
+com.apple.AGXFirmwareKextG13XRTBuddy	227.7.14
+com.apple.AGXFirmwareKextRTBuddy64	227.7.14
+com.apple.iokit.IOGPUFamily	65.60.1
+com.apple.driver.AppleAOPAudio	240.5
+com.apple.driver.AppleEmbeddedAudio	640.8
+com.apple.iokit.AppleARMIISAudio	240.2
+com.apple.driver.AppleSPU	1
+com.apple.driver.AppleDialogPMU	1.0.1
+com.apple.driver.AppleSPMI	1.0.1
+com.apple.driver.AppleMCA2-T600x	740.3
+com.apple.driver.AppleEmbeddedAudioLibs	240.1
+com.apple.iokit.IONVMeFamily	2.1.0
+com.apple.driver.AppleNANDConfigAccess	1.0.0
+com.apple.iokit.IOMobileGraphicsFamily-DCP	343.0.0
+com.apple.driver.AppleDCP	1
+com.apple.driver.AppleFirmwareKit	1
+com.apple.driver.AppleFirmwareUpdateKext	1
+com.apple.iokit.IOMobileGraphicsFamily	343.0.0
+com.apple.driver.AppleSART	1
+com.apple.driver.ApplePMGR	1
+com.apple.driver.AppleARMWatchdogTimer	1
+com.apple.driver.AppleDisplayCrossbar	1.0.0
+com.apple.iokit.IODisplayPortFamily	1.0.0
+com.apple.driver.AppleTypeCPhy	1
+com.apple.driver.AppleThunderboltNHI	7.2.81
+com.apple.driver.AppleT6000PCIeC	1
+com.apple.iokit.IOThunderboltFamily	9.3.3
+com.apple.driver.ApplePIODMA	1
+com.apple.driver.AppleT600xPCIe	1
+com.apple.driver.AppleMultiFunctionManager	1
+com.apple.driver.AppleBluetoothDebugService	1
+com.apple.driver.AppleBCMWLANCore	1.0.0
+com.apple.iokit.IO80211Family	1200.13.0
+com.apple.driver.IOImageLoader	1.0.0
+com.apple.driver.AppleOLYHAL	1
+com.apple.driver.corecapture	1.0.4
+com.apple.driver.AppleEmbeddedPCIE	1
+com.apple.driver.AppleH13CameraInterface	7.608.0
+com.apple.driver.AppleH10PearlCameraInterface	17.0.8
+com.apple.driver.AppleGPIOICController	1.0.2
+com.apple.driver.AppleFireStormErrorHandler	1
+com.apple.driver.AppleMobileApNonce	1
+com.apple.driver.usb.AppleUSBHostPacketFilter	1.0
+com.apple.iokit.IOTimeSyncFamily	1150.2
+com.apple.driver.DiskImages	493.0.0
+com.apple.iokit.IOGraphicsFamily	597
+com.apple.iokit.IOBluetoothSerialManager	9.0.0
+com.apple.iokit.IOBluetoothHostControllerUSBTransport	9.0.0
+com.apple.iokit.IOBluetoothHostControllerUARTTransport	9.0.0
+com.apple.iokit.IOBluetoothHostControllerTransport	9.0.0
+com.apple.driver.IOBluetoothHostControllerPCIeTransport	9.0.0
+com.apple.iokit.IOBluetoothFamily	9.0.0
+com.apple.iokit.CSRBluetoothHostControllerUSBTransport	9.0.0
+com.apple.iokit.BroadcomBluetoothHostControllerUSBTransport	9.0.0
+com.apple.driver.AppleSSE	1.0
+com.apple.driver.AppleSEPKeyStore	2
+com.apple.driver.AppleUSBTDM	554
+com.apple.iokit.IOUSBMassStorageDriver	235.140.2
+com.apple.iokit.IOPCIFamily	2.9
+com.apple.iokit.IOSCSIBlockCommandsDevice	482.120.2
+com.apple.iokit.IOSCSIArchitectureModelFamily	482.120.2
+com.apple.driver.AppleRSMChannel	1
+com.apple.iokit.IORSMFamily	1
+com.apple.driver.AppleIPAppender	1.0
+com.apple.driver.AppleFDEKeyStore	28.30
+com.apple.driver.AppleEffaceableStorage	1.0
+com.apple.driver.AppleCredentialManager	1.0
+com.apple.driver.KernelRelayHost	1
+com.apple.iokit.IOUSBHostFamily	1.2
+com.apple.driver.AppleUSBHostMergeProperties	1.2
+com.apple.driver.usb.AppleUSBCommon	1.0
+com.apple.driver.AppleSMC	3.1.9
+com.apple.driver.RTBuddy	1.0.0
+com.apple.driver.AppleEmbeddedTempSensor	1.0.0
+com.apple.driver.AppleARMPMU	1.0
+com.apple.iokit.IOAccessoryManager	1.0.0
+com.apple.driver.AppleOnboardSerial	1.0
+com.apple.iokit.IOSkywalkFamily	1.0
+com.apple.driver.mDNSOffloadUserClient	1.0.1b8
+com.apple.iokit.IONetworkingFamily	3.4
+com.apple.iokit.IOSerialFamily	11
+com.apple.driver.AppleSEPManager	1.0.1
+com.apple.driver.AppleA7IOP	1.0.2
+com.apple.driver.IOSlaveProcessor	1
+com.apple.driver.AppleBiometricSensor	2
+com.apple.iokit.IOHIDFamily	2.0.0
+com.apple.driver.AppleANELoadBalancer	6.602.2
+com.apple.driver.AppleH11ANEInterface	6.602.1
+com.apple.AUC	1.0
+com.apple.iokit.IOAVFamily	1.0.0
+com.apple.iokit.IOHDCPFamily	1.0.0
+com.apple.iokit.IOCECFamily	1
+com.apple.iokit.IOAudio2Family	1.0
+com.apple.driver.AppleIISController	240.1
+com.apple.driver.AppleAudioClockLibs	240.1
+com.apple.driver.AppleM2ScalerCSCDriver	265.0.0
+com.apple.iokit.IOSurface	336.60.1
+com.apple.driver.IODARTFamily	1
+com.apple.driver.FairPlayIOKit	71.1.0
+com.apple.driver.AppleARMPlatform	1.0.2
+com.apple.iokit.IOSlowAdaptiveClockingFamily	1.0.0
+com.apple.iokit.IOReportFamily	47
+com.apple.security.quarantine	4
+com.apple.security.sandbox	300.0
+com.apple.iokit.IOStorageFamily	2.1
+com.apple.kext.AppleMatch	1.0.0d1
+com.apple.driver.AppleMobileFileIntegrity	1.0.5
+com.apple.iokit.CoreAnalyticsFamily	1
+com.apple.security.AppleImage4	5.0.0
+com.apple.kext.CoreTrust	1
+com.apple.iokit.IOCryptoAcceleratorFamily	1.0.1
+com.apple.kec.pthread	1
+com.apple.kec.Libm	1
+com.apple.kec.corecrypto	12.0
+
+
+** Stackshot Succeeded ** Bytes Traced 45231 (Uncompressed 164112) **
+
+Please go to https://panic.apple.com to report this panic

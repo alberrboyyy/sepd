@@ -1,0 +1,16 @@
+date: 20261202-221103
+name: keybag-ool-skipcl
+mode: auto
+timeout_s: 600
+end_action: none
+m1n1_commit: 70757dc7
+trace_script: /home/albert/Desktop/sep-touchid/hv/trace_sep_filtered.py
+kernel: /home/albert/Desktop/sep-touchid/macos/kernel.macho
+bootargs: debug=0x14e serial=3 apcie=0xfffffffe -enable-kprintf-spam wdt=-1 clpc=0
+proxy_port: /dev/serial/by-id/usb-Asahi_Linux_m1n1_uartproxy_v2.0.0-92-g7075_WHFWP7FYXF-if00
+hv_uart_port: /dev/serial/by-id/usb-Asahi_Linux_m1n1_uartproxy_v2.0.0-92-g7075_WHFWP7FYXF-if02
+end_reason: client_exited
+lines: 933
+live_eps: all
+sep_eps: 0x00,0x08,0x12
+sep_lines: 23

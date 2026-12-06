@@ -1,0 +1,69 @@
+TTY> HV: User interrupt
+Proxy callback without handler: 3, 3
+TTY> Heap limit: 0x1000f4d0000 (128 MiB)
+Fetching ADT (0x0007C000 bytes)...
+Disable iodev 4
+Disable iodev 6
+Disable iodev 7
+Disable iodev 8
+Disable iodev 9
+Disable iodev 10
+Disable iodev 11
+Initializing hypervisor over iodev 5
+TTY> HV: SPTM mode 0
+TTY> Starting secondary CPUs...
+TTY> Error getting cpu-uttdbg-reg property
+TTY> HV: Initializing for 42-bit PA range
+TTY> Exception: SYNC
+TTY> Exception taken from EL2h
+TTY> Running in EL2
+TTY> MPIDR: 0x80000000
+TTY> Registers: (@0x10004a37690)
+TTY>   x0-x3: 0000000000000096 0000000000000080 000000000000b500 0000010005444000
+TTY>   x4-x7: 0000010005440000 0000010005030000 00000100049faac0 0000000000000800
+TTY>  x8-x11: 000001000505ca20 0000000001577fc0 00000100049faac0 00000000002aeff8
+TTY> x12-x15: 000001000543c000 0000000000000000 0000000000000000 00000100045e5e40
+TTY> x16-x19: 0000000000000000 0000000000000000 0000000000000000 000000000003b596
+TTY> x20-x23: 00000100049f6c88 00000100049f6000 0000000000aa55ff 0000010004a37a98
+TTY> x24-x27: 0000010004a379d0 0000000000000000 0000000000000001 0000000000000005
+TTY> x28-x30: 0000000000000000 0000010004a37890 00000100045b3404
+TTY> PC:       0x100045b3430 (rel: 0x4b430)
+TTY> SP:       0x10004a37790
+TTY> SPSR:     0x200002c9
+TTY> FAR:      0xfffffe6376a0c3c0
+TTY> ESR:      0x2000000 (unknown)
+TTY> L2C_ERR_STS: 0x11000ffc00000000
+TTY> L2C_ERR_ADR: 0x0
+TTY> L2C_ERR_INF: 0x0
+TTY> E_LSU_ERR_STS: 0x0
+TTY> E_FED_ERR_STS: 0x0
+TTY> E_MMU_ERR_STS: 0x0
+TTY> Unhandled exception, rebooting...
+Traceback (most recent call last):
+  File "/home/albert/Desktop/sep-touchid/m1n1/proxyclient/tools/run_guest.py", line 97, in <module>
+    hv.init()
+    ~~~~~~~^^
+  File "/home/albert/Desktop/sep-touchid/m1n1/proxyclient/m1n1/hv/__init__.py", line 1439, in init
+    self.p.hv_init()
+    ~~~~~~~~~~~~~~^^
+  File "/home/albert/Desktop/sep-touchid/m1n1/proxyclient/m1n1/proxy.py", line 1130, in hv_init
+    return self.request(self.P_HV_INIT)
+           ~~~~~~~~~~~~^^^^^^^^^^^^^^^^
+  File "/home/albert/Desktop/sep-touchid/m1n1/proxyclient/m1n1/proxy.py", line 758, in request
+    return self._request(opcode, *args2, **kwargs)
+           ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/albert/Desktop/sep-touchid/m1n1/proxyclient/m1n1/proxy.py", line 722, in _request
+    reply = self.iface.proxyreq(req, reboot=reboot, no_reply=no_reply, pre_reply=None)
+  File "/home/albert/Desktop/sep-touchid/m1n1/proxyclient/m1n1/proxy.py", line 401, in proxyreq
+    return self.reply(self.REQ_PROXY)
+           ~~~~~~~~~~^^^^^^^^^^^^^^^^
+  File "/home/albert/Desktop/sep-touchid/m1n1/proxyclient/m1n1/proxy.py", line 272, in reply
+    reply += self.readfull(1)
+             ~~~~~~~~~~~~~^^^
+  File "/home/albert/Desktop/sep-touchid/m1n1/proxyclient/m1n1/proxy.py", line 204, in readfull
+    block = self.dev.read(size - len(d))
+  File "/usr/lib/python3.14/site-packages/serial/serialposix.py", line 595, in read
+    raise SerialException(
+        'device reports readiness to read but returned no data '
+        '(device disconnected or multiple access on port?)')
+serial.serialutil.SerialException: device reports readiness to read but returned no data (device disconnected or multiple access on port?)
