@@ -596,5 +596,155 @@ cas, 0xd n'est **pas** un secret scellé minté par une clé SEP — il est AP-l
 *Reverseur, 2026-12-06. Forme/sélecteurs/labels uniquement. Aucun octet de seed/clé/credential/entropie/contexte ACM
 extrait. `source: kext` = `macos/kernel.macho` (bundle `com.apple.driver.AppleCredentialManager`, macOS 13.7.8 /
 xnu-8796.141.3).*
+
+---
+
+## 11. (2026-12-06) scrd (EP 0x0a) : payload octet de ContextCreate (0x24) + GetData (0x29)
+
+2026-12-06 — reverseur (Opus 4.8, capstone). **Cible** : la forme OCTET-PAR-OCTET des 2 commandes scrd que le kmod doit
+émettre pour créer puis peupler/lire un contexte ACM. Reverse 100 % hors-ligne sur `macos/kernel.macho` (bundle
+`com.apple.driver.AppleCredentialManager`, 13.7.8). **Portée FORME/octets uniquement. Aucun octet de credential/clé/
+seed/entropie extrait** (les champs « credential » et « seed » sont des zones de données variables, jamais lues).
+Convention **VU** (lu au désassemblage) / **INTERPRÉTÉ** (déduit, cohérent) / **INCONNU** (pas tranchable ici).
+`source: kext` = `macos/kernel.macho`. Rien n'est `vérifié` (lecture binaire).
+
+### 11.0 Architecture tranchée : le cadre 'SCRD' est bâti par `ACMKernelTransport`, catégorie = sélecteur RMIO (VU, décisif)
+
+Point corrigé vs §8/§10 : les `_LibCall_ACMContext*` ne construisent **pas** eux-mêmes le cadre 'SCRD' ; ils font un
+appel RMIO générique `transport(x0=session, w1=sélecteur, w2=flags, x3=inBuf, x4=inLen, x5=outBuf, x6=&outLen)` (PAC
+disc `0xc82`). Ce `transport` est **`ACMKernelTransport` @`0xfffffe00092fa444`** (VU). Son corps (VU) :
+
+- il appelle **`_LibCall_BuildCommand` @`0xfffffe00092fa9c0`** avec `x0 = sélecteur` (le w1 reçu), **`w1 (command) = 0`**,
+  **`w2 (subcommand) = 0`**, `x3 = inBuf`, `x4 = inLen` (`0xfffffe00092fa594`: `mov x0,x24 ; mov w1,#0 ; mov w2,#0 ; mov x3,x23 ; mov x4,x20`).
+- `_LibCall_BuildCommand` (VU) alloue `inLen + 8` et écrit l'en-tête **8 octets** puis recopie le payload :
+  `str w8,[x19]` avec `w8 = 0x53435244` ('SCRD'), `strb category,[x19,#4]`, `strb command,[x19,#5]`,
+  `strb subcommand,[x19,#6]`, `strb #1,[x19,#7]` (version), puis `memmove(x19+8, inBuf, inLen)`.
+
+⇒ **catégorie (octet +4) = le sélecteur RMIO**, et **command = subcommand = 0 pour TOUTES les commandes passées par
+ce transport** (câblés en dur). **VU.** Côté SEP, **`_ProcessRawCommand` @`0xfffffe00092ad604`** (VU) valide
+`len > 7`, `*(u32)buf == 0x53435244`, puis **dispatch par la catégorie `buf[4]`** (`sub w16,cat,#1 ; cmp #0x2e ;
+table @`0xfffffe00092ae954`), payload à `buf+8`, `payloadLen = len-8`. **VU.**
+
+> En-tête 8 o (VU, `_LibCall_BuildCommand` + `_ProcessRawCommand`) :
+> | off | taille | champ | valeur |
+> |---|---|---|---|
+> | +0x00 | u32 | magic | **`0x53435244`** écrit en u32 little-endian → octets sur le fil **`44 52 43 53`** (le symbole Apple est `'SCRD'` ; en ASCII brut les 4 octets se lisent « DRCS ». Un driver natif doit écrire le **u32 LE 0x53435244**). VU |
+> | +0x04 | u8 | catégorie | = **sélecteur RMIO** (0x24 / 0x29 / 5 …). VU |
+> | +0x05 | u8 | command | **0** (câblé par `ACMKernelTransport`). VU |
+> | +0x06 | u8 | subcommand | **0** (câblé). VU |
+> | +0x07 | u8 | version | **1**. VU |
+> | +0x08.. | | payload sérialisé | (selon l'op). VU |
+
+### 11.1 Grille octet — ContextCreate (catégorie 0x24, fallback 0x01)
+
+`_LibCall_ACMContextCreate` @`0xfffffe00092fabc8` (VU). **Aucun sérialiseur, aucun payload** : l'appel RMIO est fait
+avec `x3 (inBuf) = 0` et `x4 (inLen) = 0` (`0xfffffe00092facb4`: `mov x3,#0 ; mov x4,#0`). Il n'existe ni `_Exec_ACMContextCreate`
+ni `_LibSer_*ContextCreate` dans le binaire (cohérent : rien à sérialiser). **VU.**
+
+**Commande à émettre (8 octets, pas de payload) — VU :**
+```
+44 52 43 53   ; magic 'SCRD' (u32 LE 0x53435244)
+24            ; catégorie = 0x24  (ContextCreate)
+00            ; command    = 0
+00            ; subcommand = 0
+01            ; version    = 1
+              ; (aucun octet de payload)
+```
+- **Entrée (flags/scope) ?** **NON — payload vide. VU.** (La seule « entrée » du `_LibCall` est l'arg `w23` qui choisit
+  entre sélecteur **0x24** et le **fallback**, cf. ci-dessous ; elle ne produit aucun octet sur le fil.)
+- **Fallback** : si la réponse 0x24 rend `kACMErrorBadParameter` (ou si `w23==0` à l'entrée), le code refait l'appel avec
+  **sélecteur 1** (`0xfffffe00092fadd8`: `mov w1,#1`) → **catégorie 0x01**, reste identique, réponse attendue **17 o**.
+  **VU.** → **correction de §10.4** qui notait « fallback = 0x14 » : l'instruction réelle est `mov w1,#1`, donc **la
+  catégorie de repli est 0x01**, pas 0x14. (Les §8.1/§9 disaient déjà 1 ; §10.4 s'était trompé.)
+
+**Réponse — `ACMCmdResponse_ContextCreate`, 21 octets (0x15) pour 0x24 / 17 o (0x11) pour le fallback — VU :**
+```
++0x00 : 16 o  handle de contexte (ACMHandle)          ; ldr q0,[resp] ; str q0,[handle]
++0x10 :  1 o  octet d'état/status                      ; ldrb [resp+0x10] -> arg optionnel séparé
++0x11 :  4 o  u32 "payload"                            ; ldur w8,[resp+0x11] -> handle+0x10   (présent seulement dans la réponse 21 o ; = 0 pour le fallback 17 o)
+```
+- L'AP range le résultat en **structure handle de 20 octets** : `{16 o handle}{u32 payload}` (l'octet d'état est
+  renvoyé à part, pas stocké dans la structure handle). **VU** (`0xfffffe00092fae00..fae20`).
+- **Où lire le handle à réutiliser** : les **16 premiers octets** de la réponse = l'`ACMHandle` que GetData/
+  AddCredentialWithScope renvoient dans leur payload (cf. 11.2 / 11.3). **VU** pour les 16 o ; le fait que le u32 +0x11
+  soit une annotation AP non renvoyée sur le fil = **INTERPRÉTÉ** (GetData ne sérialise que 16 o du handle).
+
+**Confiance ContextCreate : codable tel quel, sans rien inventer.** 8 octets fixes, 0 payload, réponse 21 o dont on
+extrait un handle de 16 o. Aucun champ INCONNU.
+
+### 11.2 Grille octet — ContextGetData (catégorie 0x29) : le « seed » prop 0xd
+
+`_LibCall_ACMContextGetData` @`0xfffffe00092fff30` (VU) : sérialise une requête via **`_LibSer_StorageGetData_Serialize`
+@`0xfffffe00092e51f8`**, puis RMIO **sélecteur 0x29** (`0xfffffe0009300044`: `mov w1,#0x29`) avec `x3 = payload`,
+`x4 = payloadLen`, `x5 = outBuf` du caller, `x6 = &outLen`. → **catégorie 0x29**, payload = requête StorageGetData.
+
+**Layout du payload (requête StorageGetData) — VU** (recoupé serializer `0x92e51f8`, getsize `0x92e5130`, et le
+désérialiseur SEP `_LibSer_StorageGetData_Deserialize` @`0xfffffe00092e5410` qui vérifie
+`size >= sizeof(ACMHandle)+sizeof(ACMContextDataType)+sizeof(uint8_t)` = 16+4+1) :
+
+| off | taille | champ | notes |
+|---|---|---|---|
+| +0x00 | 16 | **ACMHandle** (les 16 o du handle rendu par ContextCreate) | VU (`ldr q0,[handle] ; str q0,[buf]`) |
+| +0x10 | u32 | **dataType** (ACMContextDataType) ; doit être **≠ 0** (`!= kACMContextDataTypeUnknown`) | VU (contrainte) ; **valeur `0xd` pour le seed = INTERPRÉTÉ** (lu côté dyld §9.3/§10, pas en dur dans ce binaire) |
+| +0x14 | u8 | **getSizeOnly** (bool : 0 = renvoie les données ; ≠0 = renvoie seulement la taille) | VU (assert `handle && dataType && getSizeOnly`, `cset ne`) |
+| +0x15 | u32 | **count** = nombre de paramètres optionnels | VU (primitive `serializeParameters` @`0x92dfa4c`) |
+| +0x19 | … | **paramètres** : pour chaque, `{u32 type, u32 len, octets[len]}` | VU (format plat) |
+
+- Pour lire le seed : **dataType = 0xd, getSizeOnly = 0, count = 0** → payload = **25 octets (0x19)** exactement, pas de
+  paramètre. Les valeurs `0xd` et `count=0` sont **INTERPRÉTÉES** (dataType=0xd vient du reverse dyld §9.3 ; count=0 =
+  cas « lecture simple sans qualificateur », cohérent avec le handler `_Exec_ACMContextGetData` = lecture de storage §10.1).
+
+**Commande à émettre (seed, hypothèse dataType=0xd / getSizeOnly=0 / count=0) — en-tête VU, valeur dataType INTERPRÉTÉE :**
+```
+44 52 43 53            ; 'SCRD'
+29 00 00 01            ; cat=0x29, cmd=0, sub=0, ver=1
+<16 o>                 ; ACMHandle (de ContextCreate)
+0D 00 00 00            ; dataType = 0x0d  (INTERPRÉTÉ : le "seed" §9.3)
+00                     ; getSizeOnly = 0
+00 00 00 00            ; count = 0
+```
+Total = 8 (en-tête) + 25 (payload) = **33 octets**.
+
+**Réponse — structure INCONNUE en wrapping exact ici.** Le `_LibCall` renvoie le `outBuf` du caller **brut** (il
+n'appelle PAS de désérialiseur) ; côté SEP, `_Exec_ACMContextGetData` (§10.1) est une **lecture de storage pure**
+(`_Storage_GetDataProperty` → `memmove` des octets stockés) dont le log est `'… get data[%u|prop=%u] len=%u <%s>'`.
+→ **VU** : la réponse contient **une longueur + les octets stockés** (le seed) ; **INCONNU** : l'encapsulation octet
+exacte de la réponse (offset de la longueur, padding) — elle demanderait le désérialiseur de réponse côté userland
+LACS (cache dyld) ou une capture OOL. **Aucun octet de seed n'est lu ici** (portée forme).
+
+**Confiance GetData : en-tête + layout de requête = codables sans rien inventer.** Restent **1 valeur INTERPRÉTÉE**
+(dataType = 0xd, à confirmer sur 13.7.8 / capture) et **1 zone INCONNUE** (le wrapping octet exact de la *réponse*, pas
+bloquant pour construire/envoyer la requête).
+
+### 11.3 (bonus) AddCredentialWithScope (catégorie 5) — layout payload (VU)
+
+`_LibCall_ACMContexAddCredentialWithScope` @`0xfffffe00092fb578` (VU) : RMIO **sélecteur 5** (→ catégorie 5),
+`x5=x6=0` (pas de buffer de sortie). Payload sérialisé par `0x92e3164` (getsize `0x92e303c`) — **VU** :
+
+| off | taille | champ | notes |
+|---|---|---|---|
+| +0x00 | 16 | **ACMHandle** (contexte) ; **16 o à zéro** si `scope == kACMScopeGlobal (=2)` et contexte nul | VU (`ldr q0,[ctx];str` sinon `memset 0,0x10`) |
+| +0x10 | L | **credential sérialisé** (blob imbriqué type+valeur, produit par `0x92e2350`) | VU pour l'emplacement ; contenu = zone variable **non extraite** (c'est la valeur 16 o §8.1, posée par l'AP) |
+| +0x10+L | u32 | **scope** (kACMScopeGlobal = 2 ; autres valeurs non énumérées ici) | VU |
+
+Total = 16 + L + 4 (= `credSize + 0x14`). **VU.** Contrainte d'entrée : `context || scope == kACMScopeGlobal` et
+`credential != 0` (asserts VU). **INCONNU** : la grille interne du blob credential (sérialiseur `0x92e2350` non
+dépiauté — et hors-périmètre, c'est la zone « valeur credential »).
+
+### 11.4 Niveau de confiance global
+
+- **ContextCreate (0x24)** : **codable à 100 % sans rien inventer** — 8 octets, payload vide, réponse 21 o → handle 16 o.
+  Fallback catégorie **0x01** (correction de §10.4). Tout **VU**.
+- **GetData (0x29)** : **en-tête + requête codables** (layout VU). Deux réserves honnêtes : `dataType = 0x0d`
+  (**INTERPRÉTÉ**, source dyld §9/§10, à revérifier) et **le wrapping octet de la réponse = INCONNU** (non bloquant
+  pour émettre ; bloquant pour *parser* le retour sans tâtonner — il faudra soit lire le désérialiseur LACS côté dyld,
+  soit faire une capture).
+- **AddCredentialWithScope (5)** : layout externe **VU** (handle 16 o + blob credential + scope u32=2) ; blob credential
+  interne **INCONNU** (hors-périmètre).
+- **Écart de version** : tout ci-dessus est lu sur **13.7.8** (`macos/kernel.macho`) sauf la constante `dataType=0xd`
+  (dyld 26B131). Rien n'est `vérifié` (hors-ligne).
+
+*Reverseur, 2026-12-06. Forme/octets uniquement. Aucun octet de credential/clé/seed/entropie extrait.
+`source: kext` = `macos/kernel.macho` (bundle `com.apple.driver.AppleCredentialManager`, macOS 13.7.8 / xnu-8796.141.3).*
 </content>
 </invoke>

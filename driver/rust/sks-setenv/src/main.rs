@@ -8,7 +8,7 @@
 //!   sks_setenv build-loadkeybag LKB [CHAMPS] [--out FILE]  builds the 0x74-byte load_keybag request (J12, offline)
 //!   sks_setenv check-getcap|check-setenv|check-nulldkey|check-createkeybag|check-loadkeybag|check-mskb [--mskb] FILE  applies the kernel gate (offline)
 //!   sks_setenv decode [--mskb|--loadkeybag] FILE    decodes a combined outcome record from /dev/sep_sks (offline)
-//!   sks_setenv run [CHAMPS] [--cpx N] [--nulldkey | --keybag KB | --mskb MKB | --loadkeybag LKB | --sweep | --identity | --unlock | --unlock-secret] [--dev P] [--wait-s N] [--out-dir DIR]
+//!   sks_setenv run [CHAMPS] [--cpx N] [--nulldkey | --keybag KB | --mskb MKB | --loadkeybag LKB | --sweep | --identity | --unlock | --unlock-secret | --acm-context] [--dev P] [--wait-s N] [--out-dir DIR]
 //!       waits for /dev/sep_sks, writes get_capabilities, then set_env, then (with --nulldkey, sep_native allow_sks=4)
 //!       null_d_key, OR (with --keybag, allow_sks=5) create_keybag then make_system_keybag, OR (with --mskb,
 //!       allow_sks=6) a STANDALONE make_system_keybag, OR (with --loadkeybag, allow_sks=7) load_keybag then a
@@ -24,6 +24,10 @@
 //!       `--unlock-handle N` overrides the u64 handle_y (wire 0x58); the keybag handle = neg_uid (wire 0x60) from --uid.
 //!       NB: change_secret (0x07) is never captured on the wire → its layout is INTERPRÉTÉ; A2 is secondary (if A1 needs a secret).
 //!       The unlock bodies are USERLAND-free; the kernel gate checks only their FORM/length, not content.
+//!   sks_setenv run … --acm-context (J20-A, allow_sks=12) = the SAME run as --unlock (A1 identity chain + change_lock_state),
+//!       then the kernel sends ONE scrd ContextCreate (EP 0x0a; 8 VU bytes `44 52 43 53 24 00 00 01`, provided by the kernel,
+//!       NO userland body) and the tool reads the extra ContextCreate verdict (handle / REFUS / SILENCE). The scrd mailbox
+//!       envelope (TAG 0x01, TYPE 7, DATA 8<<16) is INTERPRÉTÉ — silence just means the hypothesis was wrong (benign).
 //! LKB (the J12 load_keybag userland values): REQUIRED --uuid HEX32 and --uid N. NOTE: the real load_keybag blob is a
 //!     serialized keybag (~0x678 bytes, reverse 2026-12-06), not a 16-byte uuid — this J12 frame is the old skeleton.
 //! CHAMPS: --clock monotonic|boottime|realtime (default monotonic) | --ts-us N ; --uniqueid N (default 0) ;
@@ -38,7 +42,8 @@
 //! Exit code: run without --nulldkey/--keybag/--mskb/--loadkeybag/--sweep/--identity → 0 = set_env ACCEPTÉ ; --nulldkey →
 //!            0 = null_d_key RÉPONDU ; --keybag / --mskb / --loadkeybag / --identity → 0 = make_system_keybag marqué
 //!            system ; --sweep → 0 = one create_keybag returned a handle (PARAM 0), 1 = all names failed ; --unlock /
-//!            --unlock-secret → 0 = keybag DÉVERROUILLÉ (NOTIF < TAG 0x00) ; 1 = any other final verdict ; 2 = usage/file/device.
+//!            --unlock-secret → 0 = keybag DÉVERROUILLÉ (NOTIF < TAG 0x00) ; --acm-context → 0 = scrd ContextCreate
+//!            RÉPONDU with a handle ; 1 = any other final verdict ; 2 = usage/file/device.
 use sep_proto::sks_ipc;
 use sep_proto::sks_keybag::{self as proto_kb, UUID_LEN};
 use sep_proto::sks_nulldkey as proto_nd;
@@ -48,10 +53,11 @@ use sks_setenv::{
     describe_change_lock_state, describe_change_lock_state_verdict, describe_change_secret, describe_change_secret_verdict,
     describe_copykeybag, describe_copykeybag_verdict, describe_createkeybag, describe_createkeybag_verdict, describe_getcap,
     describe_getcap_verdict, describe_loadkeybag, describe_loadkeybag_verdict, describe_mskb, describe_mskb_standalone,
-    describe_mskb_std_verdict, describe_mskb_verdict, describe_nulldkey, describe_nulldkey_verdict, describe_setenv,
-    describe_setenv_verdict, getcap_fields, getcap_verdict, keybag_fields, loadkeybag_verdict, mskb_after_copy_verdict,
-    mskb_std_verdict, mskb_verdict, nulldkey_fields, nulldkey_verdict, setenv_fields, setenv_verdict, CdhashMode,
-    ChangeLockStateVerdict, KeybagUserland, MskbVerdict, NulldkeyVerdict, SetenvVerdict,
+    describe_mskb_std_verdict, describe_mskb_verdict, describe_nulldkey, describe_nulldkey_verdict, describe_scrd_context_verdict,
+    describe_setenv, describe_setenv_verdict, getcap_fields, getcap_verdict, keybag_fields, loadkeybag_verdict,
+    mskb_after_copy_verdict, mskb_std_verdict, mskb_verdict, nulldkey_fields, nulldkey_verdict, scrd_context_verdict,
+    setenv_fields, setenv_verdict, CdhashMode, ChangeLockStateVerdict, KeybagUserland, MskbVerdict, NulldkeyVerdict,
+    ScrdContextVerdict, SetenvVerdict,
 };
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
@@ -128,6 +134,10 @@ struct Opts {
     unlock: bool,
     /// J19-A2 (allow_sks=11): the identity chain, then change_secret(S), then change_lock_state (short name).
     unlock_secret: bool,
+    /// J20-A (allow_sks=12): the J19-A1 chain (identity + change_lock_state A1), then ONE scrd ContextCreate on
+    /// EP 0x0a. The 8 scrd bytes are sent by the KERNEL (no userland body), so the tool only orchestrates the run as
+    /// for --unlock and reads the extra ContextCreate verdict.
+    acm_context: bool,
     /// J19-A2: the new secret S (change_secret blob#2), USERLAND bytes. Default = `DEFAULT_SECRET` (an example, flagged).
     secret: Option<Vec<u8>>,
     /// J19: override for the u64 handle_y (wire 0x58) of change_lock_state / change_secret. Default = the identity
@@ -207,6 +217,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         identity: false,
         unlock: false,
         unlock_secret: false,
+        acm_context: false,
         secret: None,
         unlock_handle: None,
         uuid: None,
@@ -249,6 +260,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--identity" => o.identity = true,
             "--unlock" => o.unlock = true,
             "--unlock-secret" => o.unlock_secret = true,
+            "--acm-context" => o.acm_context = true,
             "--secret" => o.secret = Some(parse_hex(&val()?)?),
             "--unlock-handle" => o.unlock_handle = Some(num(&val()?)?),
             "--uuid" => o.uuid = Some(parse_uuid(&val()?)?),
@@ -484,11 +496,12 @@ fn write_request(
 
 /// `run`: returns the exit code.
 fn run(o: &Opts) -> Result<i32, String> {
-    if [o.keybag, o.nulldkey, o.mskb, o.loadkeybag, o.sweep, o.identity, o.unlock, o.unlock_secret].iter().filter(|x| **x).count() > 1 {
-        return Err("--keybag, --nulldkey, --mskb, --loadkeybag, --sweep, --identity, --unlock et --unlock-secret sont exclusifs".into());
+    if [o.keybag, o.nulldkey, o.mskb, o.loadkeybag, o.sweep, o.identity, o.unlock, o.unlock_secret, o.acm_context].iter().filter(|x| **x).count() > 1 {
+        return Err("--keybag, --nulldkey, --mskb, --loadkeybag, --sweep, --identity, --unlock, --unlock-secret et --acm-context sont exclusifs".into());
     }
-    // J19 (--unlock A1, --unlock-secret A2) runs the SAME identity chain as --identity first, then the native unlock.
-    let do_identity = o.identity || o.unlock || o.unlock_secret;
+    // J19 (--unlock A1, --unlock-secret A2) and J20-A (--acm-context) all run the SAME identity chain as --identity
+    // first; --unlock/--acm-context then add the A1 change_lock_state, --unlock-secret adds change_secret + A1.
+    let do_identity = o.identity || o.unlock || o.unlock_secret || o.acm_context;
     // Fail fast: the required userland values must all be present BEFORE touching the device.
     if o.keybag {
         keybag_userland(o)?;
@@ -502,7 +515,7 @@ fn run(o: &Opts) -> Result<i32, String> {
         if o.unlock_secret {
             build_change_secret(o)?;
         }
-        if o.unlock || o.unlock_secret {
+        if o.unlock || o.unlock_secret || o.acm_context {
             build_change_lock_state(o)?;
         }
     }
@@ -671,12 +684,12 @@ fn run(o: &Opts) -> Result<i32, String> {
     // 3sexies) J19 native unlock (--unlock A1, --unlock-secret A2): after the identity chain (only if make_system was
     //       marqué system, which the kernel enforces). A2 first posts a secret S (change_secret), then both A1/A2 emit a
     //       change_lock_state(target 0 = UNLOCK). Variable-length bodies written on the same /dev/sep_sks, lockstep.
-    if (o.unlock || o.unlock_secret) && se_accepted {
+    if (o.unlock || o.unlock_secret || o.acm_context) && se_accepted {
         log(&format!(
             "déverrouillage natif : keybag neg_uid {:#010x}, handle_y {:#018x}{}",
             proto_kb::neg_uid(identity_uid(o)),
             o.unlock_handle.unwrap_or_else(|| identity_handle_y(o)),
-            if o.unlock_secret { format!(" ; A2 : change_secret S {} o (blob#2) AVANT l'unlock", unlock_secret_bytes(o).len()) } else { " ; A1 : short name seul, sans secret (replay VU 001769)".into() }
+            if o.unlock_secret { format!(" ; A2 : change_secret S {} o (blob#2) AVANT l'unlock", unlock_secret_bytes(o).len()) } else if o.acm_context { " ; J20-A : A1 (short name, sans secret) PUIS scrd ContextCreate (8 o fournis par le noyau)".into() } else { " ; A1 : short name seul, sans secret (replay VU 001769)".into() }
         ));
         if o.unlock_secret {
             let cs_accepted = write_request(&mut f, &mut || build_change_secret(o), deadline, "change_secret")?;
@@ -697,7 +710,8 @@ fn run(o: &Opts) -> Result<i32, String> {
     // 4) Read the combined outcome record. allow_sks=9 → 5 records (getcap, set_env, create_keybag, copy_keybag,
     //    make_system_keybag); allow_sks=5/7 → 4; allow_sks=4/6 → 3; allow_sks=3 → 2.
     // J19: --unlock (A1) → 6 records (identity 5 + change_lock_state) ; --unlock-secret (A2) → 7 (+ change_secret).
-    let records = if o.unlock_secret {
+    // J20-A: --acm-context → 7 records (identity 5 + change_lock_state A1 + scrd ContextCreate).
+    let records = if o.unlock_secret || o.acm_context {
         7
     } else if o.unlock {
         6
@@ -713,7 +727,9 @@ fn run(o: &Opts) -> Result<i32, String> {
     let need = sks_ipc::OUT_SIZE * records;
     let mut rec = vec![0u8; need];
     let n = f.read(&mut rec).map_err(|e| format!("lecture du verdict : {e}"))?;
-    let outname = if o.unlock || o.unlock_secret {
+    let outname = if o.acm_context {
+        "sks_acm_context_outcome.bin"
+    } else if o.unlock || o.unlock_secret {
         "sks_unlock_outcome.bin"
     } else if o.identity {
         "sks_identity_outcome.bin"
@@ -730,7 +746,7 @@ fn run(o: &Opts) -> Result<i32, String> {
     };
     save(&o.out_dir, outname, &rec[..n]);
     if n < need {
-        let mode = if o.unlock_secret { 11 } else if o.unlock { 10 } else if o.identity { 9 } else if o.keybag { 5 } else if o.loadkeybag { 7 } else if o.nulldkey { 4 } else if o.mskb { 6 } else { 3 };
+        let mode = if o.acm_context { 12 } else if o.unlock_secret { 11 } else if o.unlock { 10 } else if o.identity { 9 } else if o.keybag { 5 } else if o.loadkeybag { 7 } else if o.nulldkey { 4 } else if o.mskb { 6 } else { 3 };
         return Err(format!("enregistrement trop court ({n} o < {need} o) : /dev/sep_sks n'est pas dans le bon mode (allow_sks={mode})"));
     }
     let (gcv, gcraw) = getcap_verdict(&rec[..sks_ipc::OUT_SIZE])?;
@@ -745,16 +761,24 @@ fn run(o: &Opts) -> Result<i32, String> {
         print!("{}", describe_createkeybag_verdict(&ckbv, craw, &csnap));
         print!("{}", describe_copykeybag_verdict(&cpv, cpraw, &cpsnap));
         print!("{}", describe_mskb_verdict(&mskbv, mraw, &msnap));
-        // J19 (--unlock A1 / --unlock-secret A2): change_secret (rec 5, A2 only) then change_lock_state (last). Exit 0
-        // iff the keybag was UNLOCKED (NOTIF < TAG 0x00).
-        if o.unlock || o.unlock_secret {
-            let cls_i = records - 1;
+        // J19 (--unlock A1 / --unlock-secret A2) and J20-A (--acm-context): change_secret (rec 5, A2 only) then
+        // change_lock_state, then — for J20-A — the scrd ContextCreate (last record).
+        //   --unlock       (6 rec): change_lock_state @5.                        exit 0 iff keybag UNLOCKED.
+        //   --unlock-secret(7 rec): change_secret @5, change_lock_state @6.      exit 0 iff keybag UNLOCKED.
+        //   --acm-context  (7 rec): change_lock_state @5, scrd ContextCreate @6. exit 0 iff ContextCreate RÉPONDU.
+        if o.unlock || o.unlock_secret || o.acm_context {
             if o.unlock_secret {
                 let (csv, csraw, cssnap) = change_secret_verdict(&rec[sks_ipc::OUT_SIZE * 5..sks_ipc::OUT_SIZE * 6])?;
                 print!("{}", describe_change_secret_verdict(&csv, csraw, &cssnap));
             }
+            let cls_i = if o.unlock_secret { 6 } else { 5 };
             let (clsv, clsraw, clssnap) = change_lock_state_verdict(&rec[sks_ipc::OUT_SIZE * cls_i..sks_ipc::OUT_SIZE * (cls_i + 1)])?;
             print!("{}", describe_change_lock_state_verdict(&clsv, clsraw, &clssnap));
+            if o.acm_context {
+                let (scv, scraw, scsnap) = scrd_context_verdict(&rec[sks_ipc::OUT_SIZE * 6..sks_ipc::OUT_SIZE * 7])?;
+                print!("{}", describe_scrd_context_verdict(&scv, scraw, &scsnap));
+                return Ok(if matches!(scv, ScrdContextVerdict::Handle(_)) { 0 } else { 1 });
+            }
             return Ok(if matches!(clsv, ChangeLockStateVerdict::Unlocked { .. }) { 0 } else { 1 });
         }
         return Ok(if matches!(mskbv, MskbVerdict::MarkedSystem) { 0 } else { 1 });

@@ -1017,6 +1017,110 @@ pub fn is_change_secret_reply(w: &Word) -> bool {
     w.ep == EP_SKS && w.tag & 0x80 != 0 && w.ty == CS_TXN
 }
 
+// --- verify_secret (TAG fil 0x21) — enregistre le credential 16 o + vérifie un secret 6 o sur NOTRE keybag ---------
+// Grille VU trace enroll seq 3319 (`acm_token.md` §7.3), corps 0x8c après l'en-tête IPC v2 0x54 : op 1 @0x54, handle_y
+// u64 @0x58, neg_uid u32 @0x60, blob#1 {len,secret 6 o} @0x64/0x68, blob#2 {len,credential 16 o} @0x70/0x74, 2× u32 0
+// @0x84. Pour NOTRE keybag natif, le secret 6 o = celui qu'on a posé (nos octets), PAS une dérivation passcode macOS
+// (algorithme inconnu) — INTERPRÉTÉ qu'un secret 6 o auto-choisi est accepté. credential 16 o = notre nonce AP (§8.1).
+/// IPC op code = wire TAG (VU §7.3). Fixed frame 0x8c.
+pub const OP_VERIFY_SECRET: u8 = 0x21;
+/// Op field @0x54 = 1 (op-propre, PAS l'état 0 des autres ops). VU §7.3.
+pub const VS_OP: u32 = 1;
+pub const VS_SECRET_LEN: usize = 6;
+pub const VS_CRED_LEN: usize = 16;
+pub const OFF_VS_OP: usize = OFF_STATE; // 0x54
+pub const OFF_VS_HANDLE_Y: usize = OFF_ARG; // 0x58 (u64)
+pub const OFF_VS_NEGUID: usize = 0x60; // u32 keybag handle = neg_uid
+pub const OFF_VS_B1LEN: usize = 0x64;
+pub const OFF_VS_SECRET: usize = 0x68;
+pub const OFF_VS_B2LEN: usize = 0x70;
+pub const OFF_VS_CRED: usize = 0x74;
+pub const OFF_VS_TAIL: usize = 0x84; // two u32 zeros @0x84/0x88
+pub const VS_LEN: usize = 0x8c;
+pub const VS_DATA: u32 = (VS_LEN as u32) << 16;
+pub const VS_REPLY_TAG: u8 = OP_VERIFY_SECRET | 0x80; // 0xa1
+
+const _: () = assert!(OFF_VS_SECRET + 8 == OFF_VS_B2LEN); // 6-byte secret padded to 8
+const _: () = assert!(OFF_VS_CRED + VS_CRED_LEN == OFF_VS_TAIL);
+const _: () = assert!(OFF_VS_TAIL + 8 == VS_LEN);
+
+/// The verify_secret request word for a given transaction counter. Fixed DATA 0x008c0000.
+pub const fn verify_secret_word(txn: u8) -> Word {
+    Word::new(EP_SKS, OP_VERIFY_SECRET, txn, 0, VS_DATA)
+}
+
+/// Builds the 0x8c-byte verify_secret body (VU §7.3). `secret` = the 6-byte secret bound to OUR keybag (our bytes);
+/// `credential` = the 16-byte AP nonce. Digest last over the v2 base.
+pub fn encode_verify_secret(f: &KeybagFields, handle_y: u64, neg_uid: u32, secret: &[u8], credential: &[u8]) -> Result<[u8; VS_LEN]> {
+    if secret.len() != VS_SECRET_LEN {
+        return Err(Error::OutOfRange("verify_secret secret length (want 6)", secret.len() as u64));
+    }
+    if credential.len() != VS_CRED_LEN {
+        return Err(Error::OutOfRange("verify_secret credential length (want 16)", credential.len() as u64));
+    }
+    let mut b = [0u8; VS_LEN];
+    write_header(&mut b, f);
+    b[OFF_VS_OP..OFF_VS_OP + 4].copy_from_slice(&VS_OP.to_le_bytes());
+    b[OFF_VS_HANDLE_Y..OFF_VS_HANDLE_Y + 8].copy_from_slice(&handle_y.to_le_bytes());
+    b[OFF_VS_NEGUID..OFF_VS_NEGUID + 4].copy_from_slice(&neg_uid.to_le_bytes());
+    b[OFF_VS_B1LEN..OFF_VS_B1LEN + 4].copy_from_slice(&(VS_SECRET_LEN as u32).to_le_bytes());
+    b[OFF_VS_SECRET..OFF_VS_SECRET + VS_SECRET_LEN].copy_from_slice(secret);
+    b[OFF_VS_B2LEN..OFF_VS_B2LEN + 4].copy_from_slice(&(VS_CRED_LEN as u32).to_le_bytes());
+    b[OFF_VS_CRED..OFF_VS_CRED + VS_CRED_LEN].copy_from_slice(credential);
+    let d = frame_digest(&b, HDR_VERSION_V2, OFF_STATE, VS_LEN).unwrap_or([0; DIGEST_LEN]);
+    b[OFF_DIGEST..OFF_DIGEST + DIGEST_LEN].copy_from_slice(&d);
+    Ok(b)
+}
+
+/// What the kernel gate reads back from a verify_secret request (journal only).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VerifySecretReq {
+    pub fields: KeybagFields,
+    pub handle_y: u64,
+    pub neg_uid: u32,
+    pub secret: [u8; VS_SECRET_LEN],
+    pub credential: [u8; VS_CRED_LEN],
+}
+
+/// Kernel gate on the 0x8c bytes (VU §7.3): exact length, op field 1, blob#1 len 6, blob#2 len 16, tail zeros, v2
+/// digest, cdhash form. NOT constrained: handle_y, neg_uid, the secret and the credential bytes (free userland).
+pub fn check_verify_secret(b: &[u8]) -> Result<VerifySecretReq> {
+    if b.len() != VS_LEN {
+        return Err(Error::OutOfRange("verify_secret request length", b.len() as u64));
+    }
+    check_header_constants(b)?;
+    if le32(b, OFF_VS_OP)? != VS_OP {
+        return Err(Error::OutOfRange("verify_secret op field (0x54) != 1 (VU §7.3)", u64::from(le32(b, OFF_VS_OP)?)));
+    }
+    if le32(b, OFF_VS_B1LEN)? != VS_SECRET_LEN as u32 {
+        return Err(Error::OutOfRange("verify_secret blob#1 len (0x64) != 6", u64::from(le32(b, OFF_VS_B1LEN)?)));
+    }
+    if le32(b, OFF_VS_B2LEN)? != VS_CRED_LEN as u32 {
+        return Err(Error::OutOfRange("verify_secret blob#2 len (0x70) != 16", u64::from(le32(b, OFF_VS_B2LEN)?)));
+    }
+    if le32(b, OFF_VS_TAIL)? != 0 || le32(b, OFF_VS_TAIL + 4)? != 0 {
+        return Err(Error::Unexpected("verify_secret tail (0x84/0x88) != 0"));
+    }
+    let d = frame_digest(b, HDR_VERSION_V2, OFF_STATE, VS_LEN)?;
+    if b[OFF_DIGEST..OFF_DIGEST + DIGEST_LEN] != d {
+        return Err(Error::Unexpected("verify_secret digest (0x04) != SHA-256/16 of the v2 base"));
+    }
+    let fields = KeybagFields { ts_us: le64(b, OFF_TS)?, uniqueid: le64(b, OFF_UNIQUEID)?, uid: le32(b, OFF_UID)?, cdhash: read_cdhash(b) };
+    if cdhash_kind(&fields.header()) == CdhashKind::Other {
+        return Err(Error::Unexpected("verify_secret cdhash (0x38) neither zeros nor SHA-1 of the unique id"));
+    }
+    let mut secret = [0u8; VS_SECRET_LEN];
+    secret.copy_from_slice(&b[OFF_VS_SECRET..OFF_VS_SECRET + VS_SECRET_LEN]);
+    let mut credential = [0u8; VS_CRED_LEN];
+    credential.copy_from_slice(&b[OFF_VS_CRED..OFF_VS_CRED + VS_CRED_LEN]);
+    Ok(VerifySecretReq { fields, handle_y: le64(b, OFF_VS_HANDLE_Y)?, neg_uid: le32(b, OFF_VS_NEGUID)?, secret, credential })
+}
+
+/// `true` iff `w` is a paired reply to verify_secret (EP 0x12, TAG bit 7, TYPE = txn).
+pub fn is_verify_secret_reply(w: &Word, txn: u8) -> bool {
+    w.ep == EP_SKS && w.tag & 0x80 != 0 && w.ty == txn
+}
+
 /// A send gate that admits EXACTLY one word set at arm time (change_lock_state / change_secret bodies are
 /// userland-sized, so the exact DATA = len<<16 is only known once submitted). Same anti-replay as `one_word_gate!`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1633,5 +1737,44 @@ mod tests {
         assert!(g.admit(&w));
         assert!(g.used());
         assert!(!g.admit(&w), "twice");
+    }
+
+    #[test]
+    fn verify_secret_layout_and_gate() {
+        // VU §7.3 (seq 3319): op 1 @0x54, handle_y u64 @0x58, neg_uid u32 @0x60, {len 6, secret} @0x64/0x68,
+        // {len 0x10, credential 16} @0x70/0x74, two u32 zeros @0x84. Frame 0x8c, DATA 0x008c0000.
+        assert_eq!(VS_LEN, 0x8c);
+        assert_eq!(verify_secret_word(6), Word::new(0x12, 0x21, 0x06, 0x00, 0x008c_0000));
+        assert_eq!(VS_REPLY_TAG, 0xa1);
+        let f = fields();
+        let secret = *b"s3cr3t"; // 6 bytes, OUR secret
+        let cred = [0xABu8; 16]; // 16-byte AP nonce
+        let b = encode_verify_secret(&f, EX_HANDLE64, 0xffff_fc18, &secret, &cred).unwrap();
+        assert_eq!(b.len(), 0x8c);
+        assert_eq!(le32(&b, 0x54).unwrap(), 1); // op field = 1
+        assert_eq!(le64(&b, 0x58).unwrap(), EX_HANDLE64); // handle_y
+        assert_eq!(le32(&b, 0x60).unwrap(), 0xffff_fc18); // neg_uid
+        assert_eq!(le32(&b, 0x64).unwrap(), 6); // blob#1 len
+        assert_eq!(&b[0x68..0x6e], &secret); // secret 6 o
+        assert_eq!(le32(&b, 0x70).unwrap(), 16); // blob#2 len
+        assert_eq!(&b[0x74..0x84], &cred); // credential 16 o
+        assert_eq!(le32(&b, 0x84).unwrap(), 0);
+        assert_eq!(le32(&b, 0x88).unwrap(), 0);
+        assert_eq!(&b[0x04..0x14], &sha256(&b[0x14..0x8c])[..16]); // v2 digest base
+        let r = check_verify_secret(&b).unwrap();
+        assert_eq!((r.fields, r.handle_y, r.neg_uid), (f, EX_HANDLE64, 0xffff_fc18));
+        assert_eq!((&r.secret[..], &r.credential[..]), (&secret[..], &cred[..]));
+        // Wrong secret/credential lengths refused by the builder.
+        assert!(encode_verify_secret(&f, EX_HANDLE64, 0, b"short", &cred).is_err());
+        assert!(encode_verify_secret(&f, EX_HANDLE64, 0, &secret, &[0u8; 15]).is_err());
+        // Gate: op field (0x54), blob lengths and header constants are checked (+ digest).
+        for &o in &[0x00usize, 0x14, 0x54, 0x64, 0x70, 0x84] {
+            let mut bad = b.to_vec();
+            bad[o] ^= 0x01;
+            assert!(check_verify_secret(&bad).is_err(), "vs offset {o:#x}");
+        }
+        // secret/credential bytes are free: a different pair (re-digested) is accepted.
+        let other = encode_verify_secret(&f, EX_HANDLE64, 0xffff_fc18, b"abcdef", &[0u8; 16]).unwrap();
+        assert_eq!(&check_verify_secret(&other).unwrap().secret[..], b"abcdef");
     }
 }

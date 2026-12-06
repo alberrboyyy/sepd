@@ -26,6 +26,7 @@ pub mod gt;
 pub mod hash;
 pub mod ks_gate;
 pub mod sbio_gate;
+pub mod scrd;
 pub mod sensor;
 pub mod sks_ipc;
 pub mod sks_keybag;
