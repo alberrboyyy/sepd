@@ -46,12 +46,12 @@
 #   [ACCOUNT=albert] [UID_VAL=1000] [HANDLE_Y=1] pending/j17_identity_plus_sensor.sh [STORE]
 #   Défauts J15/J16 gagnants : compte « albert » (5..8 o), uid 1000, handle_y 1. PAS de --uuid.
 #   STORE = store chaîné d'un seal frais réussi (défaut /var/lib/sepd-run-20261122-230441).
-# Binaires attendus ($J17 = /home/albert/kbuild/j17) — À RECOMPILER sur ALARM depuis les sources J17 (sep_native.ko :
+# Binaires attendus ($J17 = /home/albert/kbuild/j18, dossier de build de cette session) — recompilés sur ALARM (sep_native.ko :
 #   garde J17 levée = allow_sks=9 + allow_sbio_relay=1 + allow_sbio_params=3 autorisés ensemble ; sks_setenv `run
 #   --identity` ; sbiod `run --upto pass2` ; mesa_ovl.ko + mesa-spi2.dtbo pour le capteur ; calib_0x5b.bin fabriqué par
 #   `sbiod calib-prepare`), puis REMPLIR les sha256 ci-dessous (REMPLIR_APRES_BUILD_ALARM = ce script REFUSE de tourner) :
 set -euo pipefail
-J17=${J17:-/home/albert/kbuild/j17}
+J17=${J17:-/home/albert/kbuild/j18}
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 SERVICE_STORE=/var/lib/sepd
 BIOSENSOR=spi@39b108000/biosensor@0
