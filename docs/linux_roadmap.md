@@ -224,6 +224,20 @@ Ordre = dépendances réelles. Pour chaque jalon : **À FAIRE**, **Public/faisab
   **Inconnu** : mapping multi-uid, enrôlement sous Linux.
 - **RISQUE** : faible (userland). **LIGNES ROUGES** : aucune nouvelle ; dépend de J2-J5 franchis.
 
+### État des expériences natives ALARM (numérotation Jn des runs, distincte des jalons J0-J6 ci-dessus)
+Mise à jour 2026-12-06. Les runs matériels sous Linux natif sont numérotés séparément (J2 boot … J16, J17) ; voici où
+ils en sont par rapport aux jalons :
+- **Boot SEPOS + xART + sbio 0x73** (jalon J2/J3) : vérifié natif.
+- **Init capteur complète** (jalon J5, init seule — patch 0x5f, params, calibration 0x5b, 2e passe) : run **J8** vérifié
+  n=2, **mais sur noyau 7.2.12 uniquement** ; jamais rejoué depuis le portage ABI 7.3.7. Pas encore de match (DMA image).
+- **Identité keystore** (partie du mur J4) : run **J16** réussi matériel (create_keybag → copy_keybag →
+  make_system_keybag, keybag « marqué system », tous PARAM 0 ; `docs/sks_native_plan.md` J16).
+- **J17 = « prêt pour l'enrôlement »** (pré-requis commun de l'enrôlement, en amont du jalon J6) : identité (J16) **+**
+  init capteur (J8) dans **un seul run**, sans doigt. Garde kmod levée pour la combinaison `allow_sks=9` +
+  `allow_sbio_relay=1` + `allow_sbio_params=3` (identité PUIS capteur, EP disjoints). Script
+  `pending/j17_identity_plus_sensor.sh`, **jamais lancé** (go Albert ; init capteur à reconfirmer sur 7.3.7).
+  `docs/sks_native_plan.md` §J17. L'**enrôlement** lui-même (`0x03` + doigt) reste une EXPÉRIENCE HUMAINE (jalon J6).
+
 ### Chemin critique (déduit)
 J0 ✅ → **J4 (mur xART/SE, le vrai verrou, matériel + Albert)** conditionne J3 (sbio muet tant que xART non scellé) ;
 J5 ajoute l'écart **DMA 22 Ko à coder** (spi-apple client dmaengine + apple-sio cyclique→one-shot). J1 est hors-ligne et

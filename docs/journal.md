@@ -3874,3 +3874,26 @@ Vu / fait :
 - **INTERPRÉTÉ** : la voie d'identité d'appareil du keystore (create → copy → make_system) fonctionne **entièrement en natif sous Linux**, sans macOS. C'était LE verrou du projet (mur J4/keybag, bloquant depuis J10). Les octets copy/make_system étaient corrects dans sep-proto (vérifiés au hexdump 001763/001765, pas d'inversion cette fois). handle_y=1 réutilisé pour les 3 ops (OK).
 - **0 SAVE ⇒ identité NON persistée** ce run (pas scellée xART) : elle vit dans l'état SEP courant, perdue au reboot. La persistance viendra avec l'enrôlement (qui, lui, déclenche des SAVE, cf. capture 12-06 / handler_0x13.md §6).
 - SUITE (phase enrôlement, nécessite session humaine) : init capteur complète (chemin J8, sbio déjà vivant) → `handleEnrollment` (0x08) avec doigt → export gabarit (0x6c) → match (0x09). Puis persistance + intégration libfprint/PAM. Chaque classe neuve = go Albert ; le match = doigt = EXPÉRIENCE HUMAINE.
+
+## 2026-12-06 — J17 (préparation HORS-LIGNE, aucun matériel) — « prêt pour l'enrôlement » = identité + capteur en un run
+- Trace : — (préparation code/script/docs ; aucun insmod, aucun SEP, aucun hardware, aucun `.ko` compilé ici).
+- **BUT** : amener le SEP, dans le même boot, à l'état keybag ouvert/system (J16) **ET** capteur entièrement initialisé
+  (J8 : patch 0x5f, params, calib 0x5b, 2e passe), SANS enrôler (aucun `0x03`, aucun doigt).
+- **Fait** : (1) constaté que `run_sbio` (kmod) sépare DÉJÀ les deux chemins — `run_keystore` (identité, EP 0x12)
+  s'exécute AVANT le `0x73`, puis la phase Relay (capteur, EP 0x08) ; aiguillage par EP, compteur GT du relais remis à
+  zéro → identité PUIS capteur, sans concurrence. (2) **Garde du probe levée** (`kmod/sep_native.rs`) : exception unique
+  `allow_sks==9 && allow_sbio_relay==1 && allow_sbio_params==3` (`j17_identity_plus_sensor`) ; autres invariants
+  fail-closed conservés ; ajout `allow_sbio_bio` INTERDIT avec `allow_sks` (enrôlement jamais combiné à l'identité par
+  la garde → « aucun doigt » garanti). (3) **Aucun changement userland nécessaire** : `sks_setenv run --identity` (J16)
+  et `sbiod run --upto pass2 --calib` (J8) existent ; le script J17 les orchestre.
+- **Tests hors matériel** : `sks-setenv` 4/4, `sbiod` 18/18 verts (non-régression identité + trames capteur/pass2) ;
+  clippy `sks-setenv`/`sbiod` propres. `sep-proto` 21/22 (replay `step5_57_commands_on_all_captures` échoue aussi sur
+  l'arbre PROPRE = préexistant, sans rapport) + 1 warning `manual_range_contains` préexistant. **Pas de `.ko` compilé**
+  (rebuild ALARM = Albert).
+- **Script** : `pending/j17_identity_plus_sensor.sh` (JAMAIS LANCÉ ; WANT_* = `REMPLIR_APRES_BUILD_ALARM`). insmod :
+  `allow_boot=1 allow_xart=1 allow_xart_save_ack=1 allow_sbio=1 allow_sbio_relay=1 allow_sbio_params=3 sbio_open=1
+  allow_sks=9`. Binaires capteur requis : `mesa_ovl.ko`, `mesa-spi2.dtbo`, `calib_0x5b.bin` (sha256 `d5a6117d…ddda`).
+- **INCONNUS / go Albert** : (a) l'init capteur J8 (vérifiée **7.2.12 uniquement**) refait-elle surface sur **7.3.7** ?
+  (jamais rejouée depuis le portage ABI). (b) interférence identité↔relais — aucune attendue (EP disjoints, relais armé
+  après l'identité), mais jamais observée ensemble. (c) `make_system` peut déclencher un SAVE xART (persistance) → store
+  sauvegardé avant, macOS sacrifiable. Classe combinée jamais testée → **1er run = go d'Albert**.

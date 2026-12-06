@@ -74,6 +74,14 @@
 //! qu'elle soit) et tout mot sbio ultérieur sont remis tels quels (mot + instantané de B8) à /dev/sep_sbio, sans
 //! jamais répondre, sans Halted ; plus aucune commande n'est admise. Silence de 6 s après le 0x03 → écoute aussi.
 //!
+//! J17 (`docs/sks_native_plan.md` §J17, « prêt pour l'enrôlement ») : SEULE combinaison autorisée de l'identité et du
+//! relais capteur — `allow_sks=9` + `allow_sbio_relay=1` + `allow_sbio_params=3` (+ `allow_sbio_bio=0`). `run_sbio`
+//! ouvre 0x08, exécute la chaîne d'identité (`run_keystore` : getcap, set_env, create_keybag, copy_keybag,
+//! make_system_keybag, EP 0x12) PUIS envoie le 0x73 et sert le relais d'init capteur (EP 0x08, liste blanche
+//! `allow_sbio_params=3`) : identité d'abord, capteur ensuite, deux EP disjoints dans le même boot. Aucun `0x03`,
+//! aucun doigt : on s'arrête au repos final de macOS. `allow_sbio_bio` reste INTERDIT avec `allow_sks` (classe
+//! enrôlement distincte). make_system peut déclencher un SAVE xART (persistance de l'identité, classe `xart_gate`).
+//!
 //! Une fois le premier mot envoyé au SEP, le module garde une référence sur lui-même (rmmod → EBUSY) et
 //! un unbind fuit volontairement mailbox, shmem et mapping firmware (le SEP peut encore faire du DMA ;
 //! seul un power-cycle le remet à zéro).
@@ -5007,10 +5015,21 @@ mod drv {
             pdev: &'bound platform::Device<device::Core<'_>>,
             _info: Option<&'bound Self::IdInfo>,
         ) -> impl PinInit<Self::Data<'bound>, Error> + 'bound {
+            // Normalement allow_sks (identité, EP 0x12) et le relais capteur (allow_sbio_relay, EP 0x08) s'excluent :
+            // les niveaux 1..8 ont été vérifiés relais coupé. SEULE EXCEPTION, le mode J17 « prêt pour l'enrôlement » :
+            // allow_sks=9 (chaîne d'identité complète) + allow_sbio_relay=1 + allow_sbio_params=3 (init capteur
+            // complète). run_sbio fait alors l'identité (run_keystore, EP 0x12) PUIS, après le 0x73, le relais capteur
+            // (EP 0x08) — deux EP disjoints, dans cet ordre, aucune concurrence d'état. L'enrôlement
+            // (allow_sbio_bio, UN 0x03 + doigt) reste une classe distincte INTERDITE avec sks : aucun doigt en J17.
+            let j17_identity_plus_sensor = param_allow_sks() == 9 && param_allow_relay() && param_sbio_params() == 3;
             if param_allow_sks() > 9
-                || (param_allow_sks() != 0 && (!param_allow_sbio() || param_sbio_open() != 1 || param_allow_relay()))
+                || (param_allow_sks() != 0
+                    && (!param_allow_sbio()
+                        || param_sbio_open() != 1
+                        || param_sbio_bio() != 0
+                        || (param_allow_relay() && !j17_identity_plus_sensor)))
             {
-                dev_err!(pdev, "allow_sks vaut 0..9 ; allow_sks>=1 exige allow_sbio=1, sbio_open=1 et allow_sbio_relay=0 : refus\n");
+                dev_err!(pdev, "allow_sks vaut 0..9 ; allow_sks>=1 exige allow_sbio=1, sbio_open=1, allow_sbio_bio=0 et allow_sbio_relay=0 (sauf J17 : allow_sks=9 + allow_sbio_relay=1 + allow_sbio_params=3, sans enrôlement) : refus\n");
                 return Err(EINVAL);
             }
             if (param_allow_xart() && param_allow_boot() == 0)

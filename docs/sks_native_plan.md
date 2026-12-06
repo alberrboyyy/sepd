@@ -824,3 +824,50 @@ ici** : rebuild sur ALARM (J18) — un test replay (`step5_57_commands_on_all_ca
 ### J16.5 Script
 `pending/j16_sks_make_system.sh` (copie de `j15`, `allow_sks=9`, `run --identity`, WANT_KO/WANT_TOOL à remplir après
 build ALARM, backup du store + `BAK` avant run). Classe neuve (copy + persistance d'identité) → **1er run = go d'Albert**.
+
+## J17 — « prêt pour l'enrôlement » : identité (J16) + init capteur (J8) en UN run, sans doigt
+
+Objectif : amener le SEP, dans le même boot, à l'état keybag **ouvert/system** (J16) **ET** capteur **entièrement
+initialisé** (patch 0x5f, params, calibration 0x5b, 2e passe = J8/`sep-touchid-boot.sh`, UPTO=pass2), SANS enrôler
+(aucun `0x03`, aucun doigt). C'est l'intégration des deux moitiés, pas une classe de message neuve vers le SEP.
+
+### J17.1 Ordre et séparation (pourquoi c'est sûr par construction)
+`run_sbio` (kmod) sépare déjà les deux chemins sur **deux EP disjoints** et **dans le bon ordre** :
+1. ouvre 0x08 (CNTL), puis si `allow_sks!=0` exécute `run_keystore` (EP **0x12**) = toute la chaîne d'identité
+   (getcap, set_env, create_keybag, copy_keybag, make_system_keybag) pendant sa fenêtre d'écoute, verdicts pris ;
+2. envoie ensuite le `0x73` (poignée sbio), écoute, puis entre en phase **Relay** (EP **0x08**) = init capteur.
+Donc **identité d'abord, capteur ensuite**, jamais en même temps ; l'aiguillage `handle_running` est par EP
+(0x12 → `on_keystore`, 0x08 → `on_sbio`/`on_relay`). Le compteur GT du relais est remis à zéro à l'entrée en Relay.
+Côté userland : `sks_setenv run --identity` (identité) puis `sbiod run --upto pass2 --calib` (capteur), lancés par le
+script ; `/dev/sep_sks` existe AVANT `run_sbio`, `/dev/sep_sbio` seulement APRÈS (donc après l'identité).
+
+### J17.2 Garde levée (kmod, probe)
+Avant J17, la garde du probe refusait `allow_sks!=0 && allow_sbio_relay` (les niveaux 1..8 ont été vérifiés relais
+coupé). J17 ajoute **une seule exception** : `allow_sks==9 && allow_sbio_relay==1 && allow_sbio_params==3`
+(`j17_identity_plus_sensor`). Les autres invariants restent fail-closed : `allow_sbio=1`, `sbio_open=1`, niveaux 1..8
+toujours relais interdit, `allow_sks>9` refusé. **`allow_sbio_bio` est désormais INTERDIT avec `allow_sks`** (l'enrôlement
+reste une classe distincte, jamais combinée à l'identité par cette garde) — garantit « aucun doigt » en J17.
+
+### J17.3 Tests hors matériel
+`cargo test` : `sks-setenv` (4 tests, dont la non-régression de la chaîne d'identité) et `sbiod` (18 tests, dont
+`pass2_patch_is_pushed_like_the_first`, `full_run_relays_the_right_bytes`) **verts**. Clippy `sks-setenv`/`sbiod`
+propres. `sep-proto` : 21/22 (le replay `step5_57_commands_on_all_captures` échoue aussi sur l'arbre PROPRE —
+préexistant) + 1 warning `manual_range_contains` préexistant. **Pas de `.ko` compilé ici** (rebuild ALARM).
+
+### J17.4 Inconnus / risques (INCONNU → go Albert)
+- **Init capteur sur 7.3.7** : J8 vérifié n=2 sur **7.2.12 seulement** (2026-11-22), jamais rejoué depuis que le kmod a
+  été reporté à l'ABI 7.3.7. Une régression de l'init capteur (push patch PIO spi-apple, IRQ, 0x5b) se verrait en
+  Halted ou sbiod « arrêt (fail-closed) ». À reconfirmer ce run.
+- **Interférence identité↔relais** : aucune attendue (EP disjoints, relais armé après l'identité, compteur GT remis à
+  zéro), mais **jamais observée ensemble** — à surveiller (timing de `run_keystore` pendant que `sbiod` attend).
+- **SAVE xART** : `make_system` peut persister l'identité (SAVE, classe `xart_gate`) ; store sauvegardé avant ; macOS
+  sacrifiable.
+
+### J17.5 Script et binaires capteur
+`pending/j17_identity_plus_sensor.sh` (modèle : garde-fous service/store/backup de `j16` + init capteur de
+`j5_sensor_run.sh`/`j8`). insmod : `allow_boot=1 allow_xart=1 allow_xart_save_ack=1 allow_sbio=1 allow_sbio_relay=1
+allow_sbio_params=3 sbio_open=1 allow_sks=9`. WANT_* = `REMPLIR_APRES_BUILD_ALARM` (refuse tant que non rempli).
+**Binaires capteur requis au run** (en plus de sep_native.ko/sks_setenv/sepd/sbiod/ovl/dtbo) : `mesa_ovl.ko` +
+`mesa-spi2.dtbo` (nœud SPI2/mesa, `driver/linux/`) et `calib_0x5b.bin` (calibration capturée c12, sha256
+`d5a6117d…ddda`, fabriquée par `sbiod calib-prepare --from traces/20261108-032454_c12-boot-ho/sep.log.ool` si absent).
+**1er run = go d'Albert** (classe combinée jamais testée + init capteur jamais rejouée sur 7.3.7).
