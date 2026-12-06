@@ -1,0 +1,446 @@
+Dec 06 23:02:23 alarm kernel: sep_native_ovl: loading out-of-tree module taints kernel.
+Dec 06 23:02:23 alarm kernel: sep_native_ovl: sepfw = /reserved-memory/sep-firmware [mem 0x10006350000-0x100068fffff], phandle 0x127 ; manifestes présents
+Dec 06 23:02:23 alarm kernel: sep_native_ovl: mboxes = 0x35 -> /soc/mbox@396408000
+Dec 06 23:02:23 alarm kernel: sep_native_ovl: iommus = 0x36 -> /soc/iommu@3952c0000
+Dec 06 23:02:23 alarm kernel: sep_native_ovl: power-domains = 0x37 -> /soc/power-management@28e580000/power-controller@c00
+Dec 06 23:02:23 alarm kernel: sep_native_ovl: stream id DART = 0
+Dec 06 23:02:23 alarm kernel: sep_native_ovl: phandle 0x131 donné (en mémoire) à /soc/sep@396400000
+Dec 06 23:02:23 alarm kernel: sep_native_ovl: overlay appliqué, ret=0 id=1
+Dec 06 23:02:23 alarm kernel: sep_native soc:sep-native: trouvé : sepfw phys 0x10006350000 taille 0x5b0000, local-policy-manifest 0xb7c o, iboot-manifest 0x15cc o
+Dec 06 23:02:23 alarm kernel: sep_native soc:sep-native: shmem 0x30000 o allouée, IOVA 0xfffc0000 (magic panique [67, 73, 78, 80])
+Dec 06 23:02:23 alarm kernel: sep_native soc:sep-native: OOL 0x13 alloués : A IOVA 0xfffb8000, B IOVA 0xfffb0000
+Dec 06 23:02:23 alarm kernel: sep_native soc:sep-native: OOL 0x08 alloués : A8 IOVA 0xfffac000, B8 IOVA 0xfffa8000
+Dec 06 23:02:23 alarm kernel: sep_native soc:sep-native: OOL 'skdl' alloués : A IOVA 0xfffa4000, B IOVA 0xfffa0000, 0x4000 o chacun
+Dec 06 23:02:23 alarm kernel: sep_native soc:sep-native: OOL 'sks' alloués : A IOVA 0xfff98000, B IOVA 0xfff90000, 0x8000 o chacun
+Dec 06 23:02:23 alarm kernel: sep_native soc:sep-native: OOL 'scrd' alloués : A IOVA 0xfff8c000, B IOVA 0xfff88000, 0x4000 o chacun
+Dec 06 23:02:23 alarm kernel: sep_native soc:sep-native: mailbox 'mbox' prise (réception active, rien envoyé)
+Dec 06 23:02:23 alarm kernel: sep_native soc:sep-native: allow_boot=1 : séquence de boot m1n1 (GET_STATUS/TZ0/GET_STATUS/IMG4+SET_SHMEM)
+Dec 06 23:02:23 alarm kernel: sep_native soc:sep-native: > GET_STATUS : 0x00000000000200ff
+Dec 06 23:02:23 alarm kernel: sep_native soc:sep-native: GET_STATUS #1 : TAG 0x00 TYPE 0x66 DATA 0x1 (OK)
+Dec 06 23:02:23 alarm kernel: sep_native soc:sep-native: > BOOT_TZ0 : 0x00000000000500ff
+Dec 06 23:02:23 alarm kernel: sep_native soc:sep-native: BOOT_TZ0 ack 0x69 : TAG 0x00 TYPE 0x69 DATA 0x0 (OK)
+Dec 06 23:02:23 alarm kernel: sep_native soc:sep-native: BOOT_TZ0 ack 0xD2 : TAG 0x00 TYPE 0xd2 DATA 0x2 (OK)
+Dec 06 23:02:23 alarm kernel: sep_native soc:sep-native: > GET_STATUS : 0x00000000000200ff
+Dec 06 23:02:23 alarm kernel: sep_native soc:sep-native: GET_STATUS #2 : TAG 0x00 TYPE 0x66 DATA 0x2 (OK)
+Dec 06 23:02:23 alarm kernel: sep_native soc:sep-native: firmware mappé : phys 0x10006350000 taille 0x5b0000 → IOVA 0xff800000
+Dec 06 23:02:23 alarm kernel: sep_native soc:sep-native: > BOOT_IMG4 : 0x000ff800000600ff
+Dec 06 23:02:23 alarm kernel: sep_native soc:sep-native: > SET_SHMEM : 0x000fffc0001800fe
+Dec 06 23:02:24 alarm kernel: sep_native soc:sep-native: BOOT_IMG4 ack 0x6A : TAG 0x00 TYPE 0x6a DATA 0x0 (OK)
+Dec 06 23:02:24 alarm kernel: sep_native soc:sep-native: firmware démappé après 0x6A (comme m1n1)
+Dec 06 23:02:24 alarm kernel: sep_native soc:sep-native: SEPOS lancé
+Dec 06 23:02:24 alarm kernel: sep_native soc:sep-native: découverte : EP 0x14 = 'hibe'
+Dec 06 23:02:24 alarm kernel: sep_native soc:sep-native: découverte : EP 0x14 tailles 0x01010101
+Dec 06 23:02:24 alarm kernel: sep_native soc:sep-native: découverte : EP 0x18 = 'stac'
+Dec 06 23:02:24 alarm kernel: sep_native soc:sep-native: découverte : EP 0x18 tailles 0x02020202
+Dec 06 23:02:24 alarm kernel: sep_native soc:sep-native: découverte : EP 0x00 = 'cntl'
+Dec 06 23:02:24 alarm kernel: sep_native soc:sep-native: découverte : EP 0x00 tailles 0x00000000
+Dec 06 23:02:24 alarm kernel: sep_native soc:sep-native: découverte : EP 0x10 = 'xars'
+Dec 06 23:02:24 alarm kernel: sep_native soc:sep-native: découverte : EP 0x10 tailles 0x02020202
+Dec 06 23:02:24 alarm kernel: sep_native soc:sep-native: découverte : EP 0x13 = 'xarm'
+Dec 06 23:02:24 alarm kernel: sep_native soc:sep-native: découverte : EP 0x13 tailles 0x02020202
+Dec 06 23:02:24 alarm kernel: sep_native soc:sep-native: xarm < seq 1 TAG 0x02 TYPE 0x0e PARAM 0x00 DATA 0x00000000 (B 0 o)
+Dec 06 23:02:24 alarm kernel: sep_native soc:sep-native: découverte : EP 0x15 = 'pnon'
+Dec 06 23:02:24 alarm kernel: sep_native soc:sep-native: découverte : EP 0x15 tailles 0x05050707
+Dec 06 23:02:24 alarm kernel: sep_native soc:sep-native: CNTL spontané connu TYPE 0x0d (rien envoyé)
+Dec 06 23:02:24 alarm kernel: sep_native soc:sep-native: CNTL spontané connu TYPE 0x29 (rien envoyé)
+Dec 06 23:02:24 alarm kernel: sep_native soc:sep-native: découverte : EP 0x0e = 'hdcp'
+Dec 06 23:02:24 alarm kernel: sep_native soc:sep-native: découverte : EP 0x0e tailles 0x01010101
+Dec 06 23:02:24 alarm kernel: sep_native soc:sep-native: CNTL spontané connu TYPE 0x10 (rien envoyé)
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: ouverture 0x13 : A IOVA 0xfffb8000, B IOVA 0xfffb0000, 0x8000 o chacun
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: > CNTL SECMODE : 0x0000000000140100
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x01 DATA 0x3
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: > CNTL A taille : 0x0000800013040200
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x02 DATA 0x8000
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: > CNTL A adresse : 0x000fffb813020300
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x03 DATA 0xfffb8
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: > CNTL B taille : 0x0000800013050400
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x04 DATA 0x8000
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: > CNTL B adresse : 0x000fffb013030500
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x05 DATA 0xfffb0
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: 0x13 ouvert ; requêtes en attente : 1
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: /dev/sep_native prêt (lancer sepd) ; ACK des SAVE : AUTORISÉ
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: /dev/sep_sks prêt (lancer sks_setenv run --unlock (J19-A1 : identité + change_lock_state(cible 0), sans secret))
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: /dev/sep_sks ouvert
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: /dev/sep_native ouvert (1 requête(s) en attente)
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: > réponse xarm : 0x0000010000000213
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: xarm > seq 1 TYPE 0x00 PARAM 0x00 DATA 0x00000100 (A 0 o)
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: xarm < seq 2 TAG 0x01 TYPE 0x13 PARAM 0x00 DATA 0x00000000 (B 0 o)
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: > réponse xarm : 0x0000000000000113
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: xarm > seq 2 TYPE 0x00 PARAM 0x00 DATA 0x00000000 (A 16 o)
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: xarm < seq 3 TAG 0x03 TYPE 0x00 PARAM 0x00 DATA 0x00000100 (B 0 o)
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: > réponse xarm : 0x00000101b5000313
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: xarm > seq 3 TYPE 0x00 PARAM 0xb5 DATA 0x00000101 (A 437 o)
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: xarm < seq 4 TAG 0x04 TYPE 0x00 PARAM 0x00 DATA 0x00000000 (B 0 o)
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: > réponse xarm : 0x0000000011000413
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: xarm > seq 4 TYPE 0x00 PARAM 0x11 DATA 0x00000000 (A 17 o)
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: xarm < seq 5 TAG 0x00 TYPE 0x1d PARAM 0x6f DATA 0x00736269 (B 0 o)
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: > réponse xarm : 0x0073620000160013
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: xarm > seq 5 TYPE 0x16 PARAM 0x00 DATA 0x00736200 (A 0 o)
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: annonce 0x1d 'sbio' acquittée (déclencheur de l'ouverture précoce)
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: découverte : EP 0x08 = 'sbio'
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: sbio annoncé (EP 0x08) ; ouverture quand le xART sera calme
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: découverte : EP 0x08 tailles 0x01010101
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: sbio : ouverture PRÉCOCE (ack 0x1d 'sbio' envoyé) (0 requête(s) 0x13 en attente) ; 0x08 : A8 IOVA 0xfffac000, B8 IOVA 0xfffa8000, 0x4000 o chacun
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: > CNTL A8 taille : 0x0000400008040600
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x06 DATA 0x4000
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: > CNTL A8 adresse : 0x000fffac08020700
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x07 DATA 0xfffac
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: > CNTL B8 taille : 0x0000400008050800
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x08 DATA 0x4000
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: > CNTL B8 adresse : 0x000fffa808030100
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x01 DATA 0xfffa8
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: 0x08 ouvert ; mots sbio reçus jusqu'ici : 0
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: xarm < seq 6 TAG 0x00 TYPE 0x1d PARAM 0x6c DATA 0x00736b64 (B 0 o)
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: découverte : EP 0x17 = 'skdl'
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: découverte : EP 0x17 tailles 0x01010101
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: > réponse xarm : 0x00736b0000160013
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: xarm > seq 6 TYPE 0x16 PARAM 0x00 DATA 0x00736b00 (A 0 o)
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: annonce 0x1d 'skdl' acquittée
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: keystore : ouverture de 'skdl' (EP 0x17) : A IOVA 0xfffa4000, B IOVA 0xfffa0000, 0x4000 o chacun ; 0 requête(s) 0x13 en attente
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: > CNTL A17 taille : 0x0000400017040200
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x02 DATA 0x4000
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: > CNTL A17 adresse : 0x000fffa417020300
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x03 DATA 0xfffa4
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: > CNTL B17 taille : 0x0000400017050400
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x04 DATA 0x4000
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: > CNTL B17 adresse : 0x000fffa017030500
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x05 DATA 0xfffa0
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: keystore : 'skdl' ouvert (4 acks) ; mots reçus sur cet EP jusqu'ici : 0
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: xarm < seq 7 TAG 0x00 TYPE 0x1d PARAM 0x20 DATA 0x00737365 (B 0 o)
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: découverte : EP 0x0c = 'sse'
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: découverte : EP 0x0c tailles 0x01010101
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: > réponse xarm : 0x0073730000160013
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: xarm > seq 7 TYPE 0x16 PARAM 0x00 DATA 0x00737300 (A 0 o)
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: xarm < seq 8 TAG 0x00 TYPE 0x1d PARAM 0x20 DATA 0x00736b73 (B 0 o)
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: > réponse xarm : 0x00736b0000160013
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: xarm > seq 8 TYPE 0x16 PARAM 0x00 DATA 0x00736b00 (A 0 o)
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: annonce 0x1d 'sks' acquittée
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: xarm < seq 9 TAG 0x00 TYPE 0x1d PARAM 0x64 DATA 0x00736372 (B 0 o)
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: > réponse xarm : 0x0073630000160013
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: xarm > seq 9 TYPE 0x16 PARAM 0x00 DATA 0x00736300 (A 0 o)
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: annonce 0x1d 'scrd' acquittée
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: découverte : EP 0x0a = 'scrd'
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: découverte : EP 0x0a tailles 0x01010101
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: xarm < seq 10 TAG 0x05 TYPE 0x01 PARAM 0x7f DATA 0xee7a0100 (B 127 o)
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: > réponse xarm : 0xee7a010000000513
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: xarm > seq 10 TYPE 0x00 PARAM 0x00 DATA 0xee7a0100 (A 0 o)
+Dec 06 23:02:27 alarm kernel: sep_native soc:sep-native: SAVE acquitté #1/48 (compteur scellé avancé)
+Dec 06 23:02:28 alarm kernel: sep_native soc:sep-native: xarm < seq 11 TAG 0x06 TYPE 0x06 PARAM 0x6a DATA 0x981e0100 (B 106 o)
+Dec 06 23:02:28 alarm kernel: sep_native soc:sep-native: > réponse xarm : 0x981e010000000613
+Dec 06 23:02:28 alarm kernel: sep_native soc:sep-native: xarm > seq 11 TYPE 0x00 PARAM 0x00 DATA 0x981e0100 (A 0 o)
+Dec 06 23:02:28 alarm kernel: sep_native soc:sep-native: SAVE acquitté #2/48 (compteur scellé avancé)
+Dec 06 23:02:28 alarm kernel: sep_native soc:sep-native: xarm < seq 12 TAG 0x07 TYPE 0x01 PARAM 0x7f DATA 0xfd9e0100 (B 127 o)
+Dec 06 23:02:28 alarm kernel: sep_native soc:sep-native: > réponse xarm : 0xfd9e010000000713
+Dec 06 23:02:28 alarm kernel: sep_native soc:sep-native: xarm > seq 12 TYPE 0x00 PARAM 0x00 DATA 0xfd9e0100 (A 0 o)
+Dec 06 23:02:28 alarm kernel: sep_native soc:sep-native: SAVE acquitté #3/48 (compteur scellé avancé)
+Dec 06 23:02:28 alarm kernel: sep_native soc:sep-native: xarm < seq 13 TAG 0x08 TYPE 0x01 PARAM 0xe1 DATA 0x22880100 (B 225 o)
+Dec 06 23:02:28 alarm kernel: sep_native soc:sep-native: > réponse xarm : 0x2288010000000813
+Dec 06 23:02:28 alarm kernel: sep_native soc:sep-native: xarm > seq 13 TYPE 0x00 PARAM 0x00 DATA 0x22880100 (A 0 o)
+Dec 06 23:02:28 alarm kernel: sep_native soc:sep-native: SAVE acquitté #4/48 (compteur scellé avancé)
+Dec 06 23:02:28 alarm kernel: sep_native soc:sep-native: xarm < seq 14 TAG 0x09 TYPE 0x06 PARAM 0x38 DATA 0xc1580100 (B 56 o)
+Dec 06 23:02:28 alarm kernel: sep_native soc:sep-native: > réponse xarm : 0xc158010000000913
+Dec 06 23:02:28 alarm kernel: sep_native soc:sep-native: xarm > seq 14 TYPE 0x00 PARAM 0x00 DATA 0xc1580100 (A 0 o)
+Dec 06 23:02:28 alarm kernel: sep_native soc:sep-native: SAVE acquitté #5/48 (compteur scellé avancé)
+Dec 06 23:02:28 alarm kernel: sep_native soc:sep-native: xarm < seq 15 TAG 0x0a TYPE 0x01 PARAM 0xe1 DATA 0xb1650100 (B 225 o)
+Dec 06 23:02:28 alarm kernel: sep_native soc:sep-native: > réponse xarm : 0xb165010000000a13
+Dec 06 23:02:28 alarm kernel: sep_native soc:sep-native: xarm > seq 15 TYPE 0x00 PARAM 0x00 DATA 0xb1650100 (A 0 o)
+Dec 06 23:02:28 alarm kernel: sep_native soc:sep-native: SAVE acquitté #6/48 (compteur scellé avancé)
+Dec 06 23:02:28 alarm kernel: sep_native soc:sep-native: xarm < seq 16 TAG 0x0b TYPE 0x01 PARAM 0x43 DATA 0xf96d0101 (B 323 o)
+Dec 06 23:02:28 alarm kernel: sep_native soc:sep-native: > réponse xarm : 0xf96d010000000b13
+Dec 06 23:02:28 alarm kernel: sep_native soc:sep-native: xarm > seq 16 TYPE 0x00 PARAM 0x00 DATA 0xf96d0100 (A 0 o)
+Dec 06 23:02:28 alarm kernel: sep_native soc:sep-native: SAVE acquitté #7/48 (compteur scellé avancé)
+Dec 06 23:02:28 alarm kernel: sep_native soc:sep-native: xarm < seq 17 TAG 0x0c TYPE 0x06 PARAM 0x65 DATA 0x66cb0102 (B 613 o)
+Dec 06 23:02:28 alarm kernel: sep_native soc:sep-native: > réponse xarm : 0x66cb010000000c13
+Dec 06 23:02:28 alarm kernel: sep_native soc:sep-native: xarm > seq 17 TYPE 0x00 PARAM 0x00 DATA 0x66cb0100 (A 0 o)
+Dec 06 23:02:28 alarm kernel: sep_native soc:sep-native: SAVE acquitté #8/48 (compteur scellé avancé)
+Dec 06 23:02:28 alarm kernel: sep_native soc:sep-native: xarm < seq 18 TAG 0x0d TYPE 0x01 PARAM 0x43 DATA 0x89b60101 (B 323 o)
+Dec 06 23:02:28 alarm kernel: sep_native soc:sep-native: > réponse xarm : 0x89b6010000000d13
+Dec 06 23:02:28 alarm kernel: sep_native soc:sep-native: xarm > seq 18 TYPE 0x00 PARAM 0x00 DATA 0x89b60100 (A 0 o)
+Dec 06 23:02:28 alarm kernel: sep_native soc:sep-native: SAVE acquitté #9/48 (compteur scellé avancé)
+Dec 06 23:02:28 alarm kernel: sep_native soc:sep-native: xarm < seq 19 TAG 0x0e TYPE 0x07 PARAM 0x10 DATA 0x00000000 (B 0 o)
+Dec 06 23:02:28 alarm kernel: sep_native soc:sep-native: > réponse xarm : 0x0000000000000e13
+Dec 06 23:02:28 alarm kernel: sep_native soc:sep-native: xarm > seq 19 TYPE 0x00 PARAM 0x00 DATA 0x00000000 (A 0 o)
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: xarm < seq 20 TAG 0x0f TYPE 0x01 PARAM 0xa4 DATA 0xe4cf0101 (B 420 o)
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: > réponse xarm : 0xe4cf010000000f13
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: xarm > seq 20 TYPE 0x00 PARAM 0x00 DATA 0xe4cf0100 (A 0 o)
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: SAVE acquitté #10/48 (compteur scellé avancé)
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: xarm < seq 21 TAG 0x10 TYPE 0x06 PARAM 0x81 DATA 0xc9d50101 (B 385 o)
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: > réponse xarm : 0xc9d5010000001013
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: xarm > seq 21 TYPE 0x00 PARAM 0x00 DATA 0xc9d50100 (A 0 o)
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: SAVE acquitté #11/48 (compteur scellé avancé)
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: xarm < seq 22 TAG 0x11 TYPE 0x01 PARAM 0xa4 DATA 0xb6ea0101 (B 420 o)
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: > réponse xarm : 0xb6ea010000001113
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: xarm > seq 22 TYPE 0x00 PARAM 0x00 DATA 0xb6ea0100 (A 0 o)
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: SAVE acquitté #12/48 (compteur scellé avancé)
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: découverte : EP 0x12 = 'sks'
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: découverte : EP 0x12 tailles 0x02010201
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: keystore : ouverture de 'sks' (EP 0x12) : A IOVA 0xfff98000, B IOVA 0xfff90000, 0x8000 o chacun ; 0 requête(s) 0x13 en attente
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: > CNTL A12 taille : 0x0000800012040600
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x06 DATA 0x8000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: > CNTL A12 adresse : 0x000fff9812020700
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x07 DATA 0xfff98
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: > CNTL B12 taille : 0x0000800012050800
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x08 DATA 0x8000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: > CNTL B12 adresse : 0x000fff9012030100
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x01 DATA 0xfff90
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: keystore : 'sks' ouvert (4 acks) ; mots reçus sur cet EP jusqu'ici : 0
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: keystore : ouverture de 'scrd' (EP 0x0a) : A IOVA 0xfff8c000, B IOVA 0xfff88000, 0x4000 o chacun ; 0 requête(s) 0x13 en attente
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: > CNTL A0a taille : 0x000040000a040200
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x02 DATA 0x4000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: > CNTL A0a adresse : 0x000fff8c0a020300
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x03 DATA 0xfff8c
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: > CNTL B0a taille : 0x000040000a050400
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x04 DATA 0x4000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: > CNTL B0a adresse : 0x000fff880a030500
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x05 DATA 0xfff88
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: keystore : 'scrd' ouvert (4 acks) ; mots reçus sur cet EP jusqu'ici : 0
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: sks getcap : /dev/sep_sks attend la requête get_capabilities (0x64 o, 20000 ms max)
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: sks getcap : requête acceptée (horodatage 58353108 µs, uniqueid 0x0, uid 1000)
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: > sks get_capabilities (TAG 0x4d) : 0x0064000000014d12
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: sks getcap > EP 0x12 TAG 0x4d TYPE 0x01 PARAM 0x00 DATA 0x00640000 ; A12 = 0x64 o (horodatage 58353108 µs, uniqueid 0x0, uid 1000, cdhash SHA-1 de l'uniqueid, condensé 9d902d04089acfa3ec2e00a387ef474a) ; aucun autre mot vers 0x12
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: keystore : écoute 10000 ms (après UN get_capabilities vers 0x12 ; rien d'autre envoyé à 0x17/0x12/0x0a) ; ouverts skdl true sks true scrd true
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: keystore < EP 0x12 'sks' TAG 0xcd TYPE 0x01 PARAM 0x00 DATA 0x005c0001 (sks : réponse RPC (TAG|0x80) ; attendue seulement après le get_capabilities d'allow_sks=2 ; EP ouvert ; champs sks op 0x4d txn 0x01 len 0x5c flag 0x1) : 0x005c00010001cd12
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: sks getcap < réponse appariée : TAG 0xcd (= 0xcd) TYPE 0x01 PARAM 0 DATA 0x005c0001 (longueur 0x5c, drapeaux d'appel 0x0001) : 0x005c00010001cd12
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: B keystore après un mot : 46 octet(s) non nul(s) sur 0x8000 ; en-tête version 0x48 total 0xb98aa92 offset 0x559e6f02 opcode 0x1 fragment 0x923cadf
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks+0x000 : 00000048 0b98aa92 559e6f02 92a001d0
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks+0x010 : 67537287 00000001 0923cadf 00000001
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks+0x020 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks+0x030 : 00000000 000003e8 5740fe05 126f1653
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks+0x040 : c9e75955 548655ac e9c707f1 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks+0x050 : 00000002 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks+0x060 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks+0x070 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: B keystore en fin d'écoute : 0 octet(s) non nul(s) sur 0x4000 ; en-tête version 0x0 total 0x0 offset 0x0 opcode 0x0 fragment 0x0
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   skdl+0x000 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   skdl+0x010 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   skdl+0x020 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   skdl+0x030 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   skdl+0x040 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   skdl+0x050 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   skdl+0x060 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   skdl+0x070 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: B keystore en fin d'écoute : 46 octet(s) non nul(s) sur 0x8000 ; en-tête version 0x48 total 0xb98aa92 offset 0x559e6f02 opcode 0x1 fragment 0x923cadf
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks+0x000 : 00000048 0b98aa92 559e6f02 92a001d0
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks+0x010 : 67537287 00000001 0923cadf 00000001
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks+0x020 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks+0x030 : 00000000 000003e8 5740fe05 126f1653
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks+0x040 : c9e75955 548655ac e9c707f1 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks+0x050 : 00000002 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks+0x060 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks+0x070 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: B keystore en fin d'écoute : 0 octet(s) non nul(s) sur 0x4000 ; en-tête version 0x0 total 0x0 offset 0x0 opcode 0x0 fragment 0x0
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   scrd+0x000 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   scrd+0x010 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   scrd+0x020 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   scrd+0x030 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   scrd+0x040 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   scrd+0x050 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   scrd+0x060 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   scrd+0x070 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   B12 (instantané à la réponse) +0x000 : 00000048 0b98aa92 559e6f02 92a001d0
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   B12 (instantané à la réponse) +0x010 : 67537287 00000001 0923cadf 00000001
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   B12 (instantané à la réponse) +0x020 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   B12 (instantané à la réponse) +0x030 : 00000000 000003e8 5740fe05 126f1653
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   B12 (instantané à la réponse) +0x040 : c9e75955 548655ac e9c707f1 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   B12 (instantané à la réponse) +0x050 : 00000002 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   B12 (instantané à la réponse) +0x060 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   B12 (instantané à la réponse) +0x070 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: VERDICT sks getcap : RÉPONDU (PARAM 0, état 0x0, theirs 2 → négociée v2 ; L 0x48, version d'en-tête 1, condensé OK, blob 0 o ; longueur 0x5c, drapeaux d'appel 0x0001, TAG 0xcd) : 0x005c00010001cd12
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: sks setenv : /dev/sep_sks attend la requête set_env (0x470 o, 20000 ms max)
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: sks set_env : requête acceptée (cpx 2, horodatage 58373407 µs)
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: > sks set_env (TAG 0x2a) : 0x0470000000022a12
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: sks setenv > EP 0x12 TAG 0x2a TYPE 0x02 PARAM 0x00 DATA 0x04700000 ; A12 = 0x470 o (horodatage 58373407 µs, uniqueid 0x0, uid 1000, cpx-encryption-mode 2, condensé v2 4fbe599acb89c0846d41937f9c9b3444) ; aucun autre mot vers 0x12
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: keystore < EP 0x12 'sks' TAG 0xaa TYPE 0x02 PARAM 0x00 DATA 0x00580000 (sks : réponse RPC (TAG|0x80) ; attendue seulement après le get_capabilities d'allow_sks=2 ; EP ouvert ; champs sks op 0x2a txn 0x02 len 0x58 flag 0x0) : 0x005800000002aa12
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: sks setenv < réponse appariée : TAG 0xaa TYPE 0x02 PARAM 0 DATA 0x00580000 (longueur 0x58, drapeaux d'appel 0x0000) : 0x005800000002aa12
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: B12 après un mot (set_env) : 45 octet(s) non nul(s) sur 0x8000 ; en-tête version 0x50 total 0x8e4a2eb7 offset 0x1b06ae82 opcode 0x2 fragment 0x929c89c
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x000 : 00000050 8e4a2eb7 1b06ae82 f9ceab74
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x010 : 1f3c5c78 00000002 0929c89c 00000001
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x020 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x030 : 00000000 000003e8 5740fe05 126f1653
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x040 : c9e75955 548655ac e9c707f1 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x050 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x060 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x070 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: B12 en fin d'écoute (set_env) : 45 octet(s) non nul(s) sur 0x8000 ; en-tête version 0x50 total 0x8e4a2eb7 offset 0x1b06ae82 opcode 0x2 fragment 0x929c89c
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x000 : 00000050 8e4a2eb7 1b06ae82 f9ceab74
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x010 : 1f3c5c78 00000002 0929c89c 00000001
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x020 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x030 : 00000000 000003e8 5740fe05 126f1653
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x040 : c9e75955 548655ac e9c707f1 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x050 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x060 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x070 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   B12 setenv (instantané à la réponse) +0x000 : 00000050 8e4a2eb7 1b06ae82 f9ceab74
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   B12 setenv (instantané à la réponse) +0x010 : 1f3c5c78 00000002 0929c89c 00000001
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   B12 setenv (instantané à la réponse) +0x020 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   B12 setenv (instantané à la réponse) +0x030 : 00000000 000003e8 5740fe05 126f1653
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   B12 setenv (instantané à la réponse) +0x040 : c9e75955 548655ac e9c707f1 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   B12 setenv (instantané à la réponse) +0x050 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   B12 setenv (instantané à la réponse) +0x060 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   B12 setenv (instantané à la réponse) +0x070 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: VERDICT sks setenv : ACCEPTÉ (PARAM 0, état 0x0 ; L 0x50, version d'en-tête 2, condensé OK ; longueur 0x58, drapeaux d'appel 0x0000, TAG 0xaa) : 0x005800000002aa12
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: sks create_keybag : /dev/sep_sks attend la requête create_keybag (0x78 o, 20000 ms max ; class+field2+handle_y userland)
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: sks create_keybag : requête acceptée (handle_y 0x0000000000000001, nom de compte 6 o, horodatage 58373894 µs)
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: > sks create_keybag (TAG fil 0x01) : 0x0078000000030112
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: sks create_keybag > EP 0x12 TAG 0x01 TYPE 0x03 PARAM 0x00 DATA 0x00780000 ; A12 = 0x78 o (corps réel VU 2026-12-06 001759 : discriminant 1, handle_y 0x0000000000000001, 0x60=0, 0x64=0xffffffff, blob1 nom de compte 6 o, blob2 vide, condensé v2 b7981152afe90d3776fef536e460d5ed) ; aucun autre mot vers 0x12
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: keystore < EP 0x12 'sks' TAG 0x81 TYPE 0x03 PARAM 0x00 DATA 0x005c0000 (sks : réponse RPC (TAG|0x80) ; attendue seulement après le get_capabilities d'allow_sks=2 ; EP ouvert ; champs sks op 0x01 txn 0x03 len 0x5c flag 0x0) : 0x005c000000038112
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: sks create_keybag < réponse appariée : TAG 0x81 TYPE 0x03 PARAM 0 DATA 0x005c0000 (longueur 0x5c, drapeaux d'appel 0x0000) : 0x005c000000038112
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: B12 après un mot (create_keybag) : 47 octet(s) non nul(s) sur 0x8000 ; en-tête version 0x50 total 0xe5bed260 offset 0x6df0ac38 opcode 0x2 fragment 0x93aaef5
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x000 : 00000050 e5bed260 6df0ac38 4b188597
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x010 : 20403ae8 00000002 093aaef5 00000001
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x020 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x030 : 00000000 000003e8 5740fe05 126f1653
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x040 : c9e75955 548655ac e9c707f1 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x050 : 00000000 00000001 00000001 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x060 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x070 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: B12 en fin d'écoute (create_keybag) : 47 octet(s) non nul(s) sur 0x8000 ; en-tête version 0x50 total 0xe5bed260 offset 0x6df0ac38 opcode 0x2 fragment 0x93aaef5
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x000 : 00000050 e5bed260 6df0ac38 4b188597
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x010 : 20403ae8 00000002 093aaef5 00000001
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x020 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x030 : 00000000 000003e8 5740fe05 126f1653
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x040 : c9e75955 548655ac e9c707f1 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x050 : 00000000 00000001 00000001 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x060 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x070 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   B12 create_keybag (instantané à la réponse) +0x000 : 00000050 e5bed260 6df0ac38 4b188597
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   B12 create_keybag (instantané à la réponse) +0x010 : 20403ae8 00000002 093aaef5 00000001
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   B12 create_keybag (instantané à la réponse) +0x020 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   B12 create_keybag (instantané à la réponse) +0x030 : 00000000 000003e8 5740fe05 126f1653
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   B12 create_keybag (instantané à la réponse) +0x040 : c9e75955 548655ac e9c707f1 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   B12 create_keybag (instantané à la réponse) +0x050 : 00000000 00000001 00000001 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   B12 create_keybag (instantané à la réponse) +0x060 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   B12 create_keybag (instantané à la réponse) +0x070 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: VERDICT sks create_keybag : handle=0x00000001 (PARAM 0 ; lu à OOL B +0x58, offset DÉDUIT à confirmer matériel ; longueur 0x5c, drapeaux d'appel 0x0000, TAG 0x81) : 0x005c000000038112
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: sks copy_keybag : /dev/sep_sks attend la requête copy_keybag (0x64 o, 20000 ms max ; handle_y userland, handle chargé posé par le noyau)
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: sks copy_keybag : requête acceptée (handle_y 0x0000000000000001, handle chargé 0x00000000 placeholder, horodatage 58420341 µs)
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: > sks copy_keybag (TAG fil 0x02) : 0x0064000000040212
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: sks copy_keybag > EP 0x12 TAG 0x02 TYPE 0x04 PARAM 0x00 DATA 0x00640000 ; A12 = 0x64 o (corps réel VU 2026-12-06 001763 : état 0, handle_y 0x0000000000000001, handle chargé 0x00000001 = celui de create, condensé v2 b61317cee8a484bef71250ce9d07ba20) ; aucun autre mot vers 0x12
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: keystore < EP 0x12 'sks' TAG 0x82 TYPE 0x04 PARAM 0x00 DATA 0x05dc0000 (sks : réponse RPC (TAG|0x80) ; attendue seulement après le get_capabilities d'allow_sks=2 ; EP ouvert ; champs sks op 0x02 txn 0x04 len 0x5dc flag 0x0) : 0x05dc000000048212
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: sks copy_keybag < réponse appariée : TAG 0x82 TYPE 0x04 PARAM 0 DATA 0x05dc0000 (longueur 0x5dc, drapeaux d'appel 0x0000) : 0x05dc000000048212
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: B12 après un mot (copy_keybag) : 1130 octet(s) non nul(s) sur 0x8000 ; en-tête version 0x50 total 0xb4bd879a offset 0x5e48e052 opcode 0x2 fragment 0x94197fd
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x000 : 00000050 b4bd879a 5e48e052 e2d72bd7
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x010 : 75e057f5 00000002 094197fd 00000001
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x020 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x030 : 00000000 000003e8 5740fe05 126f1653
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x040 : c9e75955 548655ac e9c707f1 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x050 : 00000000 00000000 00000580 41544144
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x060 : 5c050000 53524556 04000000 05000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x070 : 45505954 04000000 00000000 44495555
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: B12 en fin d'écoute (copy_keybag) : 1130 octet(s) non nul(s) sur 0x8000 ; en-tête version 0x50 total 0xb4bd879a offset 0x5e48e052 opcode 0x2 fragment 0x94197fd
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x000 : 00000050 b4bd879a 5e48e052 e2d72bd7
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x010 : 75e057f5 00000002 094197fd 00000001
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x020 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x030 : 00000000 000003e8 5740fe05 126f1653
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x040 : c9e75955 548655ac e9c707f1 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x050 : 00000000 00000000 00000580 41544144
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x060 : 5c050000 53524556 04000000 05000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x070 : 45505954 04000000 00000000 44495555
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: VERDICT sks copy_keybag : copié (PARAM 0 ; keybag sérialisé rendu ; longueur 0x5dc, drapeaux d'appel 0x0000, TAG 0x82) : 0x05dc000000048212
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: sks make_system_keybag : /dev/sep_sks attend la requête make_system_keybag (0x6c o, 20000 ms max ; handle_y+neg_uid userland)
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: sks make_system_keybag : requête acceptée (handle_y 0x0000000000000001, neg_uid 0xfffffc18, horodatage 58446445 µs)
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: > sks make_system_keybag (TAG 0x0d) : 0x006c000000050d12
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: sks make_system_keybag > EP 0x12 TAG 0x0d TYPE 0x05 PARAM 0x00 DATA 0x006c0000 ; A12 = 0x6c o (corps réel VU 2026-12-06 : état 0, handle_y 0x0000000000000001, handle chargé 0x00000001, neg_uid 0xfffffc18, blob vide, condensé v2 db592df40254dcf0c62f0f6ea82e918c) ; aucun autre mot vers 0x12
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: keystore < EP 0x12 'sks' TAG 0x8d TYPE 0x05 PARAM 0x00 DATA 0x00580001 (sks : réponse RPC (TAG|0x80) ; attendue seulement après le get_capabilities d'allow_sks=2 ; EP ouvert ; champs sks op 0x0d txn 0x05 len 0x58 flag 0x1) : 0x0058000100058d12
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: sks make_system_keybag < réponse appariée : TAG 0x8d TYPE 0x05 PARAM 0 DATA 0x00580001 (longueur 0x58, drapeaux d'appel 0x0001) : 0x0058000100058d12
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: B12 après un mot (make_system_keybag) : 1130 octet(s) non nul(s) sur 0x8000 ; en-tête version 0x50 total 0x486ca2d9 offset 0x3b395a0 opcode 0x2 fragment 0x95644dc
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x000 : 00000050 486ca2d9 03b395a0 4bbc3075
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x010 : 964ffe64 00000002 095644dc 00000001
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x020 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x030 : 00000000 000003e8 5740fe05 126f1653
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x040 : c9e75955 548655ac e9c707f1 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x050 : 00000000 00000000 00000580 41544144
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x060 : 5c050000 53524556 04000000 05000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x070 : 45505954 04000000 00000000 44495555
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: B12 en fin d'écoute (make_system_keybag) : 1130 octet(s) non nul(s) sur 0x8000 ; en-tête version 0x50 total 0x486ca2d9 offset 0x3b395a0 opcode 0x2 fragment 0x95644dc
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x000 : 00000050 486ca2d9 03b395a0 4bbc3075
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x010 : 964ffe64 00000002 095644dc 00000001
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x020 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x030 : 00000000 000003e8 5740fe05 126f1653
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x040 : c9e75955 548655ac e9c707f1 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x050 : 00000000 00000000 00000580 41544144
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x060 : 5c050000 53524556 04000000 05000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x070 : 45505954 04000000 00000000 44495555
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   B12 make_system_keybag (instantané à la réponse) +0x000 : 00000050 486ca2d9 03b395a0 4bbc3075
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   B12 make_system_keybag (instantané à la réponse) +0x010 : 964ffe64 00000002 095644dc 00000001
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   B12 make_system_keybag (instantané à la réponse) +0x020 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   B12 make_system_keybag (instantané à la réponse) +0x030 : 00000000 000003e8 5740fe05 126f1653
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   B12 make_system_keybag (instantané à la réponse) +0x040 : c9e75955 548655ac e9c707f1 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   B12 make_system_keybag (instantané à la réponse) +0x050 : 00000000 00000000 00000580 41544144
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   B12 make_system_keybag (instantané à la réponse) +0x060 : 5c050000 53524556 04000000 05000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   B12 make_system_keybag (instantané à la réponse) +0x070 : 45505954 04000000 00000000 44495555
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: VERDICT sks make_system_keybag : marqué system (PARAM 0 ; longueur 0x58, drapeaux d'appel 0x0001, TAG 0x8d) : 0x0058000100058d12
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: sks change_lock_state : /dev/sep_sks attend la requête change_lock_state (0x74 o ; cible 0 = UNLOCK, handle keybag = neg_uid @0x60, blob = short name, PAS de credential ; A1 (replay VU 001769))
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: sks change_lock_state : requête acceptée (116 o ; handle_y 0x0000000000000001, neg_uid 0xfffffc18 = handle keybag, cible 0 = UNLOCK, blob short name 6 o ; horodatage 58506843 µs)
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: > sks change_lock_state (TAG fil 0x04) : 0x0074000000060412
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: sks change_lock_state > EP 0x12 TAG 0x04 TYPE 0x06 PARAM 0x00 DATA 0x00740000 ; A12 = 0x74 o (état 0, handle_y 0x0000000000000001, neg_uid 0xfffffc18 = handle keybag, cible 0 = UNLOCK, blob short name 6 o ; PAS de credential, replay VU 001769) ; aucun autre mot vers 0x12
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: keystore < EP 0x12 'sks' TAG 0x00 TYPE 0x01 PARAM 0x00 DATA 0xfffffc18 (sks : notification lock-change TAG 0x00 (déverrouillage, DATA = handle) ; EP ouvert ; champs sks op 0x00 txn 0x01 len 0xffff flag 0xfc18) : 0xfffffc1800010012
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: sks change_lock_state < NOTIF déverrouillage TAG 0x00 TYPE 0x01 DATA 0xfffffc18 (handle) : 0xfffffc1800010012
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: B12 après un mot (change_lock_state) : 1130 octet(s) non nul(s) sur 0x8000 ; en-tête version 0x50 total 0x486ca2d9 offset 0x3b395a0 opcode 0x2 fragment 0x95644dc
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x000 : 00000050 486ca2d9 03b395a0 4bbc3075
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x010 : 964ffe64 00000002 095644dc 00000001
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x020 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x030 : 00000000 000003e8 5740fe05 126f1653
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x040 : c9e75955 548655ac e9c707f1 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x050 : 00000000 00000000 00000580 41544144
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x060 : 5c050000 53524556 04000000 05000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x070 : 45505954 04000000 00000000 44495555
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: B12 en fin d'écoute (change_lock_state) : 1125 octet(s) non nul(s) sur 0x8000 ; en-tête version 0x50 total 0xa4b4abdd offset 0x3cb1fd40 opcode 0x2 fragment 0x962ee54
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x000 : 00000050 a4b4abdd 3cb1fd40 de7782b8
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x010 : 7cf973b8 00000002 0962ee54 00000001
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x020 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x030 : 00000000 000003e8 5740fe05 126f1653
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x040 : c9e75955 548655ac e9c707f1 00000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x050 : 00000000 00000000 06000014 00000020
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x060 : 00000000 53524556 04000000 05000000
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native:   sks +0x070 : 45505954 04000000 00000000 44495555
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: VERDICT sks change_lock_state : DÉVERROUILLÉ (NOTIF < TAG 0x00) : 0xfffffc1800010012
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: VERDICT keystore : skdl OUVERT sks OUVERT scrd OUVERT ; mots reçus pendant/avant l'écoute : skdl 0 sks 6 scrd 0 ; puis 0x73
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: keystore < EP 0x12 'sks' TAG 0x04 TYPE 0x01 PARAM 0x00 DATA 0xfffffc18 (autre (jamais vu) ; EP ouvert ; champs sks op 0x04 txn 0x01 len 0xffff flag 0xfc18) : 0xfffffc1800010412
+Dec 06 23:02:29 alarm kernel: sep_native soc:sep-native: keystore < EP 0x12 'sks' TAG 0x84 TYPE 0x06 PARAM 0x00 DATA 0x00640001 (sks : réponse RPC (TAG|0x80) ; attendue seulement après le get_capabilities d'allow_sks=2 ; EP ouvert ; champs sks op 0x04 txn 0x06 len 0x64 flag 0x1) : 0x0064000100068412
+Dec 06 23:02:31 alarm kernel: sep_native soc:sep-native: sbio : xART calme (2000 ms sans trafic 0x13, aucune requête en attente) ; envoi du 0x73
+Dec 06 23:02:31 alarm kernel: sep_native soc:sep-native: B8 avant le 0x73 : 0 octet(s) non nul(s) sur 0x4000 ; en-tête version 0x0 total 0x0 offset 0x0 opcode 0x0 fragment 0x0
+Dec 06 23:02:31 alarm kernel: sep_native soc:sep-native:   B8+0x000 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:31 alarm kernel: sep_native soc:sep-native:   B8+0x010 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:31 alarm kernel: sep_native soc:sep-native:   B8+0x020 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:31 alarm kernel: sep_native soc:sep-native:   B8+0x030 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:31 alarm kernel: sep_native soc:sep-native:   B8+0x040 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:31 alarm kernel: sep_native soc:sep-native:   B8+0x050 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:31 alarm kernel: sep_native soc:sep-native:   B8+0x060 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:31 alarm kernel: sep_native soc:sep-native:   B8+0x070 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:31 alarm kernel: sep_native soc:sep-native: > sbio 0x73 (poignée) : 0x000000000073fc08
+Dec 06 23:02:31 alarm kernel: sep_native soc:sep-native: sbio < TAG 0x04 TYPE 0x00 PARAM 0x00 DATA 0x00000000 (notification TAG 0x02-0x04, après le 0x73) : 0x0000000000000408
+Dec 06 23:02:31 alarm kernel: sep_native soc:sep-native: sbio < TAG 0xfc TYPE 0x73 PARAM 0x00 DATA 0x00000000 (GT, après le 0x73) : 0x000000000073fc08
+Dec 06 23:02:31 alarm kernel: sep_native soc:sep-native: B8 après un mot sbio : 2 octet(s) non nul(s) sur 0x4000 ; en-tête version 0x1 total 0x0 offset 0x0 opcode 0x73 fragment 0x0
+Dec 06 23:02:31 alarm kernel: sep_native soc:sep-native:   B8+0x000 : 00000001 00000000 00000000 00000000
+Dec 06 23:02:31 alarm kernel: sep_native soc:sep-native:   B8+0x010 : 00000000 00000073 00000000 00000000
+Dec 06 23:02:31 alarm kernel: sep_native soc:sep-native:   B8+0x020 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:31 alarm kernel: sep_native soc:sep-native:   B8+0x030 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:31 alarm kernel: sep_native soc:sep-native:   B8+0x040 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:31 alarm kernel: sep_native soc:sep-native:   B8+0x050 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:31 alarm kernel: sep_native soc:sep-native:   B8+0x060 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:31 alarm kernel: sep_native soc:sep-native:   B8+0x070 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:37 alarm kernel: sep_native soc:sep-native: B8 en fin d'écoute : 2 octet(s) non nul(s) sur 0x4000 ; en-tête version 0x1 total 0x0 offset 0x0 opcode 0x73 fragment 0x0
+Dec 06 23:02:37 alarm kernel: sep_native soc:sep-native:   B8+0x000 : 00000001 00000000 00000000 00000000
+Dec 06 23:02:37 alarm kernel: sep_native soc:sep-native:   B8+0x010 : 00000000 00000073 00000000 00000000
+Dec 06 23:02:37 alarm kernel: sep_native soc:sep-native:   B8+0x020 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:37 alarm kernel: sep_native soc:sep-native:   B8+0x030 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:37 alarm kernel: sep_native soc:sep-native:   B8+0x040 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:37 alarm kernel: sep_native soc:sep-native:   B8+0x050 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:37 alarm kernel: sep_native soc:sep-native:   B8+0x060 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:37 alarm kernel: sep_native soc:sep-native:   B8+0x070 : 00000000 00000000 00000000 00000000
+Dec 06 23:02:37 alarm kernel: sep_native soc:sep-native: VERDICT sbio : VIVANT (B8 +0x00=0x01 +0x14=0x73 ; 2 mot(s) 0x08 après le 0x73 ; TAG 0xfc TYPE 0x73 ou TAG 0x04 : oui)
+Dec 06 23:02:37 alarm kernel: sep_native soc:sep-native: keystore (bilan) : ouverts skdl true sks true scrd true ; mots reçus skdl 0 sks 8 scrd 0
+Dec 06 23:02:37 alarm kernel: sep_native soc:sep-native: table de découverte : 12 EP (état Running, 0 message(s) ignoré(s))
+Dec 06 23:02:37 alarm kernel: sep_native soc:sep-native:   EP 0x14 'hibe' pages [1, 1, 1, 1]
+Dec 06 23:02:37 alarm kernel: sep_native soc:sep-native:   EP 0x18 'stac' pages [2, 2, 2, 2]
+Dec 06 23:02:37 alarm kernel: sep_native soc:sep-native:   EP 0x00 'cntl' pages [0, 0, 0, 0]
+Dec 06 23:02:37 alarm kernel: sep_native soc:sep-native:   EP 0x10 'xars' pages [2, 2, 2, 2]
+Dec 06 23:02:37 alarm kernel: sep_native soc:sep-native:   EP 0x13 'xarm' pages [2, 2, 2, 2]
+Dec 06 23:02:37 alarm kernel: sep_native soc:sep-native:   EP 0x15 'pnon' pages [7, 7, 5, 5]
+Dec 06 23:02:37 alarm kernel: sep_native soc:sep-native:   EP 0x0e 'hdcp' pages [1, 1, 1, 1]
+Dec 06 23:02:37 alarm kernel: sep_native soc:sep-native:   EP 0x08 'sbio' pages [1, 1, 1, 1]
+Dec 06 23:02:37 alarm kernel: sep_native soc:sep-native:   EP 0x17 'skdl' pages [1, 1, 1, 1]
+Dec 06 23:02:37 alarm kernel: sep_native soc:sep-native:   EP 0x0c 'sse' pages [1, 1, 1, 1]
+Dec 06 23:02:37 alarm kernel: sep_native soc:sep-native:   EP 0x0a 'scrd' pages [1, 1, 1, 1]
+Dec 06 23:02:37 alarm kernel: sep_native soc:sep-native:   EP 0x12 'sks' pages [1, 2, 1, 2]

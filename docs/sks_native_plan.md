@@ -938,7 +938,11 @@ enrôlement ; l'identité (make_system) + le 0x03 peuvent déclencher des SAVE x
 ID macOS (sacrifiable). Protocole doigt : `docs/hypotheses.md` « EXPÉRIENCE HUMAINE — sonde d'enrôlement J18 ». **1er run
 = go d'Albert + session humaine** (classe combinée neuve + DOIGT).
 
-## J19 — unlock NATIF du keybag (sans FileVault) + carte du « FINAL » enrôlement natif — 2026-12-06, rien lancé
+## J19 — unlock NATIF du keybag (sans FileVault) + carte du « FINAL » enrôlement natif — 2026-12-06
+> ★ **A1 RÉUSSI le 2026-12-06 (VÉRIFIÉ, n=1)** : `change_lock_state`(cible 0, short name « albert », neg_uid 0xfffffc18,
+> SANS credential) → NOTIF `< TAG 0x00` = keybag natif déverrouillé **sans FileVault**. Log
+> `logs/20261206-230223_j19-keybag-unlock`. Les inconnues §J19.4 sont tranchées (aucun credential requis ; A2 inutile).
+> Reste de la carte §J19.5 : contexte ACM (scrd) + enrôlement avec doigt.
 
 Consolidation après les 2 reverses du 2026-12-06 (`acm_token.md` §10 = origine prop 0xd ; `sks_keybag_unlock.md` §7 =
 grille `change_secret`). **Statut : DOCUMENTÉ. Code NON écrit (décision Albert : on documente, on code+run au final,

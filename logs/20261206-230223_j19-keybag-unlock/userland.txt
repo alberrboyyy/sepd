@@ -1,0 +1,1 @@
+A1 (allow_sks=10) : identité (compte « albert » uid=1000 handle_y=1) puis change_lock_state(cible 0) sur neg_uid, SANS secret

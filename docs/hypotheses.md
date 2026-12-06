@@ -1463,7 +1463,10 @@ Statut : PRÉPARÉE, JAMAIS LANCÉE. 1er run = « go » d'Albert **+ session hum
      sacrifiable, acté Albert 2026-11-22).
 
 ## EXPÉRIENCE A / J19 — déverrouillage NATIF du keybag (sans FileVault) — 2026-12-06, Claude (orchestration)
-Statut : **PRÉPARÉE (protocole), CODE À FINIR, JAMAIS LANCÉE.** 1er run = **« go » d'Albert + reboot** (classe neuve :
+Statut : **★ RÉUSSIE (A1) le 2026-12-06 — VÉRIFIÉ.** `change_lock_state`(cible 0, short name, SANS credential) →
+NOTIF `< TAG 0x00` DATA 0xfffffc18 = keybag natif déverrouillé SANS FileVault (log `20261206-230223_j19-keybag-unlock`,
+journal). A2/change_secret INUTILE. Préalable dur de l'enrôlement natif levé. Détail ci-dessous (conservé pour archive).
+Statut initial : **PRÉPARÉE (protocole), CODE À FINIR, JAMAIS LANCÉE.** 1er run = **« go » d'Albert + reboot** (classe neuve :
 écriture keystore 0x12 `change_secret`/`change_lock_state`). **Pas de doigt, pas forcément le mot de passe macOS** (le
 secret est le NÔTRE). Power-cycle/reboot = Albert. C'est le **préalable dur** de l'enrôlement natif (cf. `acm_token.md`
 §6 note, `sks_keybag_unlock.md` §6.5) : prouver qu'on sait amener NOTRE keybag (créé variante 4 « sans secret » en

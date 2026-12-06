@@ -425,3 +425,15 @@ champ accepte un blob arbitraire ; INTERPRÉTÉ que « correspondant à S » suf
   impose-t-il une dérivation/format : **INCONNU** (politique interne SEP, matériel).
 - Forme **tracée sur le fil** de 0x07 : toujours **jamais capturée** (ici reversée **statiquement** seulement).
 - Rien ici n'est `vérifié` (statut matériel) : tout est **`source: kext`** (VU statique) + INTERPRÉTÉ/INCONNU explicites.
+
+## 8. 2026-12-06 — ★ RÉSULTAT MATÉRIEL : unlock natif SANS FileVault = OUI (VÉRIFIÉ, J19-A1)
+`change_lock_state`(TAG fil 0x04, TYPE 0x06, corps 0x74 = replay byte-exact de `001769` : état 0 @0x54, handle_y u64
+@0x58, **neg_uid u32 @0x60** = handle keybag, cible **0** @0x64, blob = **short name** @0x68, **AUCUN credential**) émis
+sur NOTRE keybag natif (créé variante 1 « sans secret », J15/J16), après la chaîne identité, a produit la **NOTIF
+`< TAG 0x00 TYPE 0x01 DATA 0xfffffc18`** (déverrouillage) + réponse appariée `TAG 0x84 PARAM 0`. Log
+`logs/20261206-230223_j19-keybag-unlock`, journal 2026-12-06. **VÉRIFIÉ (n=1).**
+- → **Le mur « credential » de §6.5 ne s'applique PAS à notre keybag natif** : le SEP déverrouille un keybag *créé par
+  nous* (handle = neg_uid) par le simple `0x04` cible 0, **sans `fv_unwrap_vek`(0x41)** et **sans secret/credential**.
+  `fv_unwrap_vek` était le chemin *macOS* (keybag lié à un volume FileVault), pas un prérequis du SEP pour notre cas.
+- → **§6.7 point « unlock sans FileVault INCONNU » = LEVÉ (OUI)**. `change_secret`(0x07)/§7/A2 = **inutile** pour l'unlock.
+- Reste pour l'enrôlement natif : contexte ACM (scrd) + verify_secret + sbio enroll avec doigt (`sks_native_plan.md §J19.5`).

@@ -4049,3 +4049,23 @@ hypothèses du journal précédent.
 - **VU** : `change_secret` = `AppleKeyStore::change_password` (builder `__ipc_change_secret_v1`, submit `w1=#7`, disc 1) = **4 blobs** {ptr,len} : #1 ancien secret, **#2 = nouveau S**, #3/#4 auxiliaires (rôle INCONNU). Le kext **ne hache/dérive PAS** (`secretFromInput` = marshalling OSData) → S passe **brut** = nos octets. `change_lock_state` (submit `w1=#4`) confirmé : blob credential @+0x68 (porte le credential de S pour un unlock natif ; ne portait que le short name en trace car 0x41/FileVault avait déjà authentifié).
 - **VERDICT codabilité** : séquence « change_secret(poser S) → change_lock_state(cible 0, credential de S) » **codable au niveau message depuis du VU** (grilles complètes, sélecteurs, handle = le nôtre, secrets = nos octets bruts — rien à inventer/extraire). **Seul verrou résiduel = politique interne SEP** (matériel) : (1) S brut accepté/comparé octet-à-octet, ou digest/format exigé ? (2) rôle blob#3/#4 (short name vs contexte ACM/device userland obligatoire) ? → tranchés par l'expérience A2/J19 (classe neuve → go Albert).
 - Consolidation du plan : `sks_native_plan.md` **§J19** (grilles + découpage A1/A2 + carte du FINAL + inconnues hardware). Protocole run : `hypotheses.md` « EXPÉRIENCE A / J19 ». **Décision Albert : on documente, code+run au FINAL ensemble.** Rien codé, rien lancé.
+
+## 2026-12-06 — ★★★ J19-A1 : KEYBAG NATIF DÉVERROUILLÉ SANS FILEVAULT (matériel, ALARM, go Albert) ★★★ — VÉRIFIÉ
+- Run `pending/j19_keybag_unlock.sh` (allow_sks=10, A1 ; compte « albert » uid 1000 handle_y 1 ; **pas de doigt**).
+  Log `logs/20261206-230223_j19-keybag-unlock`. Store `…-230441` sauvegardé avant (`.avant-j19-20261206-230223`).
+- **VU (matériel, n=1) — chaîne complète en un run** : getcap RÉPONDU (theirs 2 → v2) ; set_env ACCEPTÉ ; create_keybag
+  handle **0x1** ; copy_keybag copié (0x5dc, keybag sérialisé) ; make_system **marqué system** (TAG 0x8d PARAM 0
+  DATA 0x00580001) ; puis **`change_lock_state`(TAG fil 0x04, TYPE 0x06, corps 0x74 = replay byte-exact de `001769`,
+  neg_uid 0xfffffc18 @0x60, cible 0, blob = short name « albert », AUCUN credential) → `< TAG 0x00 TYPE 0x01 DATA
+  0xfffffc18` = NOTIF DÉVERROUILLAGE**. En prime : echo `TAG 0x04` puis réponse appariée **`TAG 0x84 PARAM 0`
+  DATA 0x00640001** (double confirmation). `sks_setenv rc=0`. sbio VIVANT après le 0x73. SAVE xART = 12+ (make_system +
+  unlock ont persisté ; store du service périmé, ne pas réactiver).
+- **VÉRIFIÉ (résultat matériel décisif)** : **notre keybag natif (créé variante 1, « sans secret », J15/J16) se déverrouille
+  NATIVEMENT par un simple `change_lock_state`(cible 0) portant le short name, SANS `fv_unwrap_vek`(0x41)/FileVault et SANS
+  aucun credential.** → Les 2 inconnues « politique SEP » de `sks_native_plan.md §J19.4` sont TRANCHÉES : (1) aucun credential
+  brut/digest n'est requis (le champ credential n'existe pas dans le frame — c'est le short name) ; (2) `change_secret`(0x07)
+  / A2 est INUTILE. Le point ouvert `sks_keybag_unlock.md §6.7` « unlock sans FileVault » est LEVÉ (OUI).
+- **Portée** : le **préalable dur de l'enrôlement natif tombe**. Reste (carte `sks_native_plan.md §J19.5`) : contexte ACM
+  (scrd) + credential + verify_secret, puis sbio enroll `0x03/0x27` + boucle poses AVEC DOIGT. Code ACM/scrd + enrôlement
+  = prochaine étape (émetteur scrd 0x0a à écrire ; forme externe INTERPRÉTÉE à confirmer matériel).
+- Reproductibilité : n=1 (NOTIF 0x00 + 0x84 PARAM 0 sans ambiguïté). 2e run confirmatoire possible (reboot = Albert).
