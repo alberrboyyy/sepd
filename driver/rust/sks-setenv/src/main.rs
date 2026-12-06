@@ -25,9 +25,10 @@
 //!       NB: change_secret (0x07) is never captured on the wire → its layout is INTERPRÉTÉ; A2 is secondary (if A1 needs a secret).
 //!       The unlock bodies are USERLAND-free; the kernel gate checks only their FORM/length, not content.
 //!   sks_setenv run … --acm-context (J20-A, allow_sks=12) = the SAME run as --unlock (A1 identity chain + change_lock_state),
-//!       then the kernel sends ONE scrd ContextCreate (EP 0x0a; 8 VU bytes `44 52 43 53 24 00 00 01`, provided by the kernel,
-//!       NO userland body) and the tool reads the extra ContextCreate verdict (handle / REFUS / SILENCE). The scrd mailbox
-//!       envelope (TAG 0x01, TYPE 7, DATA 8<<16) is INTERPRÉTÉ — silence just means the hypothesis was wrong (benign).
+//!       then the kernel sends the scrd sequence on EP 0x0a itself (NO userland body): the mandatory INIT (8 VU bytes
+//!       `44 52 43 53 0A 28 00 00`, word TAG 1) then ONE ContextCreate (`44 52 43 53 24 00 00 01`, word TAG 3; length in
+//!       bits 16-31, DATA 0 — VU acm_token.md §12), and the tool reads the extra ContextCreate verdict (handle / REFUS /
+//!       SILENCE). Reply = EP 0x0a TAG 3 echo length 0x15 → 16-byte handle + status byte at OOL +0x10.
 //! LKB (the J12 load_keybag userland values): REQUIRED --uuid HEX32 and --uid N. NOTE: the real load_keybag blob is a
 //!     serialized keybag (~0x678 bytes, reverse 2026-12-06), not a 16-byte uuid — this J12 frame is the old skeleton.
 //! CHAMPS: --clock monotonic|boottime|realtime (default monotonic) | --ts-us N ; --uniqueid N (default 0) ;

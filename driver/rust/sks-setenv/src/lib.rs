@@ -795,22 +795,22 @@ pub fn describe_change_lock_state_verdict(v: &ChangeLockStateVerdict, raw: u64, 
     s
 }
 
-// J20-A — scrd ContextCreate (EP 0x0a), OFFLINE: the kernel sends the 8 VU bytes itself, so the tool has NOTHING to
-// build; it only decodes the extra outcome record (the 7th for allow_sks=12) and prints the verdict. The envelope that
-// carried the word is INTERPRÉTÉ (see `sep_proto::scrd`); the reply layout (21 bytes → 16-byte handle) is VU.
+// J20-A — scrd ContextCreate (EP 0x0a), OFFLINE: the kernel sends the two VU words itself (init then ContextCreate), so
+// the tool has NOTHING to build; it only decodes the extra outcome record (the 7th for allow_sks=12) and prints the
+// verdict. The mailbox envelope is VU (acm_token.md §12): reply = EP 0x0a, TAG 3 (echo, NOT |0x80), length 0x15; the
+// 21-byte reply OOL = [16-byte handle][status byte at +0x10][u32]. The status is the OOL byte, NOT the mailbox word.
 
-/// Verdict of the scrd ContextCreate transaction (J20-A). A paired reply `< TAG 0x81` with PARAM 0 and a >= 21-byte
-/// snapshot yields the 16-byte context handle; PARAM != 0 = REFUS; no reply = SILENCE (the INTERPRÉTÉ mailbox envelope
-/// was likely wrong — benign, fail-closed).
+/// Verdict of the scrd ContextCreate transaction (J20-A). A reply (EP 0x0a, TAG 3 echo, length 0x15) with a >= 21-byte
+/// snapshot and OOL status byte (+0x10) == 0 yields the 16-byte context handle; status != 0 = REFUS; no reply = SILENCE.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScrdContextVerdict {
     NotSent,
     Silence,
-    /// Paired reply, PARAM 0, full 21-byte reply: the 16-byte ACM context handle (VU `acm_token.md` §11.1).
+    /// Reply with status (OOL +0x10) == 0 and a full 21-byte OOL: the 16-byte ACM context handle (VU `acm_token.md` §11.1).
     Handle([u8; 16]),
-    /// Paired reply, PARAM 0, but the snapshot was shorter than a full reply (< 21 bytes).
+    /// Reply, status 0, but the snapshot was shorter than a full reply (< 21 bytes).
     RepliedShort,
-    /// Paired reply with PARAM != 0 (a refusal at the mailbox level).
+    /// Reply with the OOL status byte (+0x10) != 0 (a refusal).
     Refused { status: u8 },
     Error(String),
 }
@@ -822,11 +822,15 @@ pub fn scrd_context_verdict(rec: &[u8]) -> Result<(ScrdContextVerdict, u64, Vec<
         sks_ipc::OUT_NOT_SENT => ScrdContextVerdict::NotSent,
         sks_ipc::OUT_SILENCE => ScrdContextVerdict::Silence,
         _ => {
+            // The kernel stores the received reply word; it should be a scrd reply (EP 0x0a, TAG 3 echo, length 0x15).
             let w = Word::decode(raw);
-            if w.ep != scrd::EP_SCRD || w.tag & 0x80 == 0 {
-                ScrdContextVerdict::Error(format!("mot {raw:#018x} n'est pas une réponse scrd appariée (EP 0x0a, TAG bit 7)"))
-            } else if w.param != 0 {
-                ScrdContextVerdict::Refused { status: w.param }
+            if !scrd::is_scrd_reply(&w) {
+                ScrdContextVerdict::Error(format!("mot {raw:#018x} n'est pas une réponse scrd appariée (EP 0x0a, TAG 3, longueur 0x15)"))
+            } else if snap.len() < scrd::CTX_CREATE_REPLY_LEN {
+                ScrdContextVerdict::RepliedShort
+            } else if snap[scrd::CTX_CREATE_HANDLE_LEN] != 0 {
+                // Status byte at OOL +0x10 (VU §11.1), NOT the mailbox word (whose `param` is the length high byte).
+                ScrdContextVerdict::Refused { status: snap[scrd::CTX_CREATE_HANDLE_LEN] }
             } else if let Some(h) = scrd::parse_context_create_reply(&snap) {
                 ScrdContextVerdict::Handle(h)
             } else {
@@ -842,16 +846,16 @@ pub fn describe_scrd_context_verdict(v: &ScrdContextVerdict, raw: u64, snap: &[u
     match v {
         ScrdContextVerdict::NotSent => s.push_str("VERDICT scrd ContextCreate : NON ENVOYÉ (scrd non ouvert, ou chaîne J19-A1 incomplète)\n"),
         ScrdContextVerdict::Silence => {
-            s.push_str("VERDICT scrd ContextCreate : SILENCE (aucune réponse appariée TAG 0x81 ; l'enveloppe mailbox INTERPRÉTÉE était probablement fausse — bénin, fail-closed)\n");
+            s.push_str("VERDICT scrd ContextCreate : SILENCE (aucune réponse EP 0x0a TAG 3 longueur 0x15)\n");
         }
         ScrdContextVerdict::Handle(h) => {
-            let _ = writeln!(s, "VERDICT scrd ContextCreate : handle={} (RÉPONDU) mot {raw:#018x}", hex(h));
+            let _ = writeln!(s, "VERDICT scrd ContextCreate : handle={} (RÉPONDU, état 0) mot {raw:#018x}", hex(h));
         }
         ScrdContextVerdict::RepliedShort => {
             let _ = writeln!(s, "VERDICT scrd ContextCreate : RÉPONDU mais instantané B0a trop court (< 21 o) mot {raw:#018x}");
         }
         ScrdContextVerdict::Refused { status } => {
-            let _ = writeln!(s, "VERDICT scrd ContextCreate : REFUS (réponse appariée PARAM {status:#04x} ≠ 0) mot {raw:#018x}");
+            let _ = writeln!(s, "VERDICT scrd ContextCreate : REFUS (réponse 21 o, état OOL +0x10 = {status:#04x} ≠ 0) mot {raw:#018x}");
         }
         ScrdContextVerdict::Error(reason) => {
             let _ = writeln!(s, "VERDICT scrd ContextCreate : ERREUR ({reason}) mot {raw:#018x}");
@@ -1092,28 +1096,26 @@ mod tests {
 
     #[test]
     fn scrd_context_outcomes() {
-        // A paired reply < EP 0x0a TAG 0x81 TYPE 0x07 PARAM 0, with a >= 21-byte snapshot → the 16-byte handle (VU).
+        // A reply < EP 0x0a TAG 3 (echo) length 0x15, status (OOL +0x10) == 0, with a full 21-byte OOL → 16-byte handle.
         let mut snap = [0u8; OUT_SNAP];
         for (i, x) in snap.iter_mut().enumerate() {
             *x = i as u8;
         }
-        let raw = scrd::scrd_word(7, scrd::CTX_CREATE_CMD_LEN); // request word, for fields
-        let reply = Word::new(scrd::EP_SCRD, 0x81, 7, 0, 0x0015_0000).encode();
-        let _ = raw;
+        snap[scrd::CTX_CREATE_HANDLE_LEN] = 0; // status byte = 0 (accepted)
+        let reply = Word::new(scrd::EP_SCRD, scrd::TAG_CMD, 0x15, 0, 0).encode();
         let (v, _r, _s) = scrd_context_verdict(&encode_outcome(OUT_REPLIED, reply, &snap)).unwrap();
         match v {
             ScrdContextVerdict::Handle(h) => assert_eq!(&h[..], &snap[..16]),
             x => panic!("{x:?}"),
         }
-        // PARAM != 0 → REFUS ; no reply → SILENCE ; not sent → NON ENVOYÉ.
-        let refused = Word::new(scrd::EP_SCRD, 0x81, 7, 0xff, 0).encode();
-        assert_eq!(scrd_context_verdict(&encode_outcome(OUT_REPLIED, refused, &[0; OUT_SNAP])).unwrap().0, ScrdContextVerdict::Refused { status: 0xff });
+        // Status byte (OOL +0x10) != 0 → REFUS ; no reply → SILENCE ; not sent → NON ENVOYÉ.
+        let mut refused_snap = [0u8; OUT_SNAP];
+        refused_snap[scrd::CTX_CREATE_HANDLE_LEN] = 0x05;
+        assert_eq!(scrd_context_verdict(&encode_outcome(OUT_REPLIED, reply, &refused_snap)).unwrap().0, ScrdContextVerdict::Refused { status: 0x05 });
+        // A word that is NOT a scrd reply (wrong TAG / length) → Error.
+        let not_reply = Word::new(scrd::EP_SCRD, scrd::TAG_INIT, 0x15, 0, 0).encode();
+        assert!(matches!(scrd_context_verdict(&encode_outcome(OUT_REPLIED, not_reply, &snap)).unwrap().0, ScrdContextVerdict::Error(_)));
         assert_eq!(scrd_context_verdict(&encode_outcome(OUT_SILENCE, 0, &[0; OUT_SNAP])).unwrap().0, ScrdContextVerdict::Silence);
         assert_eq!(scrd_context_verdict(&encode_outcome(OUT_NOT_SENT, 0, &[0; OUT_SNAP])).unwrap().0, ScrdContextVerdict::NotSent);
-        // A paired reply with an all-zero (< 21 significant) snapshot still has 0x80 bytes, so the handle parse
-        // succeeds (all-zero handle); a genuinely short snapshot is what RepliedShort guards — exercised via a
-        // truncated outcome is not representable here (encode_outcome always writes 0x80), so we assert the zero case.
-        let zero_handle = scrd_context_verdict(&encode_outcome(OUT_REPLIED, Word::new(scrd::EP_SCRD, 0x81, 7, 0, 0).encode(), &[0; OUT_SNAP])).unwrap().0;
-        assert_eq!(zero_handle, ScrdContextVerdict::Handle([0; 16]));
     }
 }

@@ -8,11 +8,14 @@
 #       d'écriture userland) : `44 52 43 53 24 00 00 01` = magic 'SCRD' (u32 LE 0x53435244) | catégorie 0x24 (ContextCreate)
 #       | cmd 0 | subcmd 0 | version 1 | payload VIDE (docs/acm_token.md §11.0/§11.1). Ces 8 octets sont **VU** (reversés
 #       octet par octet dans macos/kernel.macho, AppleCredentialManager, 13.7.8), ZÉRO inconnu.
-#       Ce qui est **INTERPRÉTÉ** (et que cette sonde tranche) = l'ENVELOPPE MAILBOX qui porte ce cadre sur EP 0x0a :
-#       hypothèse EP 0x0a, TAG 0x01, TYPE = compteur de transaction (= 7, après le change_lock_state A1 = 6), DATA = 8<<16
-#       = 0x00080000, cadre en OOL A, réponse appariée `< TAG 0x81` + 21 o en OOL B (acm_token.md §7.5 « scrd RMIO TAG 0x01 »
-#       + analogie sks). Si l'enveloppe est FAUSSE, le SEP ne répond pas (SILENCE = bénin, fail-closed) : c'est le but.
-#       Succès = réponse appariée TAG 0x81 → le noyau lit le HANDLE de contexte (16 premiers octets de la réponse, VU §11.1).
+#       L'ENVELOPPE MAILBOX est désormais **VU** (acm_token.md §12, qui a réfuté la 1re hypothèse [TAG 1, DATA=len<<16]
+#       responsable du SILENCE matériel initial) : le noyau envoie D'ABORD l'INIT scrd obligatoire (mot EP 0x0a TAG 1,
+#       longueur 8 en bits 16-31, DATA 0 ; OOL = 44 52 43 53 0A 28 00 00 ; fire-and-forget, aucune réponse), PUIS
+#       ContextCreate (mot EP 0x0a TAG 3, longueur 8 en bits 16-31, DATA 0 ; OOL = 44 52 43 53 24 00 00 01). Pas de
+#       compteur dans le mot ; OOL = cadre SCRD BRUT (pas d'en-tête IPC v2, pas de digest). Succès = réponse mot EP 0x0a
+#       TAG 3 (écho, PAS |0x80) longueur 0x15 + 21 o en OOL B → le noyau lit le HANDLE de contexte (16 premiers octets,
+#       VU §11.1) ; état = octet OOL +0x10 (≠ 0 = REFUS). Reste INTERPRÉTÉ : le sens de l'INIT (cat 0x0a/cmd 0x28) et
+#       le remplissage de l'octet endpoint (§12.9). Si quelque chose cloche encore : SILENCE = bénin, fail-closed.
 #       RIEN n'est `vérifié` matériel.
 # ENDPOINTS TOUCHÉS : 0xFF/0xFE (boot), 0x00 (CNTL : SECMODE + tampons 0x13/0x08/0x17/0x12/0x0a, comme J16/J19),
 #       0x13 (xART : store servi par sepd ; make_system ET change_lock_state peuvent déclencher des SAVE xART [persistance]
@@ -40,7 +43,7 @@
 #       est actif, si sepd tourne, ou si STORE = /var/lib/sepd.
 # RÉSULTAT ATTENDU : comme J19-A1 jusqu'au change_lock_state (« VERDICT sks change_lock_state : DÉVERROUILLÉ (NOTIF < TAG
 #       0x00) » attendu après le J19-A1 vérifié), PUIS :
-#         « scrd ContextCreate > EP 0x0a TAG 0x01 TYPE 0x07 … DATA 0x00080000 » puis
+#         « scrd INIT > EP 0x0a TAG 1 longueur 0x8 … » puis « scrd ContextCreate > EP 0x0a TAG 3 longueur 0x8 … » puis
 #              * « VERDICT scrd ContextCreate : handle=… (RÉPONDU) » (le credential manager répond, handle 16 o lisible)
 #              * OU « … REFUS (réponse appariée PARAM ≠ 0) »
 #              * OU « … SILENCE (enveloppe mailbox INTERPRÉTÉE probablement fausse — bénin) ».
@@ -66,8 +69,8 @@
 set -euo pipefail
 J20=${J20:-/home/albert/kbuild/j20}
 SERVICE_STORE=/var/lib/sepd
-WANT_KO=46cf8d758a74eae254b125ed1795e91ccc05d8ddef1102ec55550058bb7b1305
-WANT_TOOL=09b57a390c6f5562b067fdf9d065edf09fd56b2d5c840c240f012972b50da2d3
+WANT_KO=51ab475e0b415535639640be9b247ca1e21d9d1258ced33dcef477facd261530
+WANT_TOOL=eba1a3ed379ff40fc0171360bd74f747efd711cb990237d43517ac389dc46e35
 WANT_SEPD=6ad1992f12b0d300b37b6b20ba2e9e3c0cc44d4e02bd7b74ce031cc958e37f4a
 WANT_OVL=c6e39be2a04028bc8eb5aa2175ae7ce5052c961ee42a6040d378a6d435010309
 WANT_DTBO=8adbcb089a430fa63718c90a43dd5423afe0d52c8bfd0dc7eab0d60c51119771
@@ -170,7 +173,7 @@ done
 sleep 2
 journalctl -k -b --no-pager | grep -E "sep_native" > "$LOG/kernel.log" || true
 echo "journaux : $LOG (sepd reste lancé, pid $SEPD ; reboot pour finir)"
-grep -E "sks getcap|sks setenv|create_keybag|copy_keybag|make_system|change_lock_state|scrd ContextCreate|keystore|VERDICT|HALTED|DÉVERROUILLÉ|RÉPONDU|découverte : EP 0x0a" "$LOG/kernel.log" || true
+grep -E "sks getcap|sks setenv|create_keybag|copy_keybag|make_system|change_lock_state|scrd INIT|scrd ContextCreate|keystore|VERDICT|HALTED|DÉVERROUILLÉ|RÉPONDU|découverte : EP 0x0a" "$LOG/kernel.log" || true
 cat "$LOG/sks_acm.out" || true
 grep -E "locker|SAVE|STOP" "$LOG/sepd.log" | cut -c15- || true
 # Divergence éventuelle avec le store du service (un SAVE pendant ce run = attendu si make_system/change_lock_state persiste) :

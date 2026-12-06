@@ -746,5 +746,167 @@ dépiauté — et hors-périmètre, c'est la zone « valeur credential »).
 
 *Reverseur, 2026-12-06. Forme/octets uniquement. Aucun octet de credential/clé/seed/entropie extrait.
 `source: kext` = `macos/kernel.macho` (bundle `com.apple.driver.AppleCredentialManager`, macOS 13.7.8 / xnu-8796.141.3).*
-</content>
-</invoke>
+
+---
+
+## 12. (2026-12-06) Enveloppe mailbox+OOL d'une requête scrd (pourquoi ContextCreate a eu SILENCE)
+
+2026-12-06 — reverseur (Opus 4.8, capstone). **Cible** : la couche qui transforme le cadre 'SCRD' en **mot mailbox**
++ **OOL** réellement posés sur l'endpoint scrd (EP 0x0a). Reverse 100 % hors-ligne sur `macos/kernel.macho` (bundle
+`com.apple.driver.AppleCredentialManager`, 13.7.8). **Portée FORME/octets uniquement. Aucun octet de secret/credential/
+seed extrait.** Convention **VU** (lu au désassemblage) / **INTERPRÉTÉ** / **INCONNU**. `source: kext` = `macos/kernel.macho`.
+Rien n'est `vérifié` (lecture binaire). **Ce reverse corrige un point laissé implicite en §8/§11 : `ACMKernelTransport`
+ne pose PAS le mailbox ; il délègue, et la vraie composition du mot est 2 couches plus bas.**
+
+### 12.0 VERDICT (en tête) — pourquoi B0a est resté à zéro
+
+L'enveloppe refusée côté matériel (« EP 0x0a TAG 0x01, TYPE=compteur, DATA=len<<16, cadre 8 o brut en OOL A ») était
+fausse sur **trois points VU**, chacun suffisant à produire le SILENCE :
+
+1. **La longueur était dans le MAUVAIS champ.** Le mot scrd porte la longueur OOL dans les **bits 16-31** (u16), **pas**
+   dans DATA (bits 32-63). En posant `DATA = len<<16`, le champ longueur réel (bits 16-31) valait **0** → le SEP a lu
+   **0 octet d'OOL** → aucun cadre 'SCRD' reçu → rien à dispatcher → pas de réponse. **VU.**
+2. **Le TAG (bits 8-15) devait être 3, pas 1.** Une commande qui attend une réponse (ContextCreate rend 21 o) est émise
+   par macOS avec **TAG = 3** (« commande avec sortie ») ; **TAG = 1** = « commande sans sortie » (fire-and-forget). Avec
+   TAG=1, l'endpoint ne renvoie pas de données. **VU.**
+3. **L'init scrd obligatoire (une seule fois) n'avait jamais été envoyé** (cf. 12.3). **VU** (flag `+0x179`).
+
+Et il n'y a **AUCUN compteur de transaction dans le mot** (le « TYPE=compteur » supposé est faux) : le champ DATA
+(bits 32-63) = **0** pour toutes les commandes ACM. L'anti-rejeu requestId/responseId existe mais vit **dans l'OOL /
+le contexte interne**, pas dans le mot mailbox composé par l'AP (12.5). **VU.**
+Point 1 (longueur) est à lui seul l'explication dominante du silence.
+
+### 12.1 La chaîne réelle d'envoi (VU) — `ACMKernelTransport` délègue, il ne poste pas
+
+`ACMKernelTransport` @`0xfffffe00092fa444` (le `transport` appelé par les `_LibCall_ACMContext*`) **ne touche pas au
+mailbox**. Il (VU) : (a) bâtit le cadre 'SCRD' via `_LibCall_BuildCommand` (§11.0), puis (b) fait
+`callPlatformFunction("performCommand", waitForFunction=1, param1=cmdData, param2=outData, param3=&outLen,
+param4=&flags)` sur le service **AppleCredentialManager** (`blraa`, vtable +0x6e8, PAC disc 0x988). La vraie
+composition du mailbox est **2 couches plus bas** :
+
+```
+_LibCall_ACMContext*  →  ACMKernelTransport @0x92fa444  (construit 'SCRD', délègue)
+   → callPlatformFunction("performCommand")  →  performCommandGated @0x92effd8  (mappe l'IOMemoryDescriptor d'entrée)
+      → _performCommand @0x92f0e2c            (envoie l'INIT 1x puis la commande)
+         → sendSEPCommand @0x92f1364          (écrit l'OOL via writeToSEPBuffer, pose messageCode)
+            → sendSEPMessage @0x92f3830        (COMPOSE le mot mailbox, appelle l'endpoint scrd)
+               → _sepEndpoint->send (vtable +0x1e8, disc 0xab08)   [objet 'sep-endpoint,scrd' d'AppleSEPManager]
+```
+Toutes adresses **VU**. L'endpoint scrd est obtenu par `getSEPEndpoint` @`0x92f3c9c` (matche `'sep-endpoint,scrd'` sur
+`AppleSEPManager`) et rangé à `this+0x138` ; l'OOL d'émission `_sendBuf` (md) est à `this+0x140`, le contexte
+`_sepContext` à `this+0x150`. **VU.**
+
+### 12.2 Le MOT MAILBOX exact (VU, décisif)
+
+`sendSEPMessage` @`0x92f3830` compose une structure de 8 octets (sur la pile `sp+0x28`) puis la passe à la méthode
+d'envoi de l'endpoint scrd (`add x1,sp,#0x28 ; … ; blraa x8` vtable +0x1e8). Écriture VU :
+`str xzr,[sp,#0x28]` (zéro), `strb request,[sp,#0x29]`, `strh length,[sp,#0x2a]`, `str info,[sp,#0x2c]`.
+
+| octets du mot (LE) | champ | valeur | statut |
+|---|---|---|---|
+| [0] bits 0-7 | **endpoint** | **0x0a** (octet laissé à 0 par le composeur ; rempli par l'objet endpoint scrd) | VU (=0 ici) ; endpoint=0x0a **INTERPRÉTÉ** (objet 'sep-endpoint,scrd', non désassemblé dans AppleSEPManager) |
+| [1] bits 8-15 | **request = TAG** | 1 ou 3 (cf. 12.4) | VU |
+| [2..3] bits 16-31 | **length** (u16) | nb d'octets d'OOL dans `_sendBuf` | VU |
+| [4..7] bits 32-63 | **info = DATA** | **0** pour toutes les commandes ACM | VU |
+
+**Confirmation par le chemin retour** (symétrie décisive) : `handleSEPMessage` @`0x92f2fc8` décode le mot entrant `w`
+(VU) : `endpoint = w & 0xff` (asserté **== 10**), `request = bits 8-15` (`ubfx #8,#8`), `length = bits 16-31`
+(`ubfx #0x10,#0x10`, comparé à `responseDataBufferSize`), `info = bits 32-63` (`lsr #0x20`). Le format de log le nomme
+mot pour mot : `request = %d, info = %d, length = %d`. → **La disposition {endpoint | TAG | length16 | info32} est
+confirmée dans les deux sens. VU.**
+
+> ⚠️ **Différence avec sks (EP 0x12).** Ce n'est PAS la convention sks (`TAG=opcode, TYPE=compteur, DATA=len<<16`). Le
+> même mot 64-bit de l'enveloppe SEP est interprété **par endpoint** : le driver ACM (scrd) met la **longueur en bits
+> 16-31** et **DATA=0**, sans compteur dans le mot. Ne pas réutiliser la grille sks pour scrd. **VU.**
+
+### 12.3 L'OOL (tampon A) : cadre 'SCRD' BRUT, PAS d'enveloppe IPC v2, PAS de digest (VU, tranche Q2)
+
+`writeToSEPBuffer` @`0x92f3464` (VU) : récupère le pointeur de `_sendBuf`, vérifie la capacité (`>= len1+len2`), puis
+**`memmove(buf, data1, len1)` ; `memmove(buf+len1, data2, len2)`** (`0x83f0a30` = memmove) et renvoie `len1+len2`.
+→ **l'OOL est la concaténation BRUTE des données d'entrée dans un tampon partagé pré-enregistré** (`_sendBuf`). **Aucun
+en-tête IPC v2 de 0x54 o, aucun digest SHA-256/16** — contrairement au chemin sks (0x12). **VU.**
+
+→ **L'hypothèse de l'échec « il fallait envelopper le cadre dans l'IPC v2 » est RÉFUTÉE.** Le cadre 'SCRD' part **brut**.
+Le problème n'était pas l'OOL, c'était le **mot** (longueur dans le mauvais champ + TAG + init manquant, 12.0).
+Forme OOL d'une requête scrd = **exactement le cadre 'SCRD' de §11** (8 o d'en-tête + payload), copié verbatim.
+
+### 12.4 Les TAG (request) — VU
+
+`_performCommand` @`0x92f0e2c` émet la commande utile avec (VU) : `cmp w24,#0 ; mov w8,#3 ; csinc w1,w8,wzr,ne` →
+**request = 3 si un tampon de sortie est présent (ne), sinon 1**. `info (w2) = 0`. OOL = le cadre 'SCRD' (x3=inData,
+x4=inLen). → **ContextCreate attend une réponse de 21 o ⇒ tampon de sortie présent ⇒ TAG = 3.** VU (mécanisme) ;
+TAG=3 pour ContextCreate = VU (sortie présente). Valeurs de TAG observées dans le binaire : **1** (sans sortie / init),
+**3** (avec sortie), **4** (chemin « descripteur md » séparé, `cmp w20,#4` dans `sendSEPCommand`, hors ACMContext*).
+
+### 12.5 L'INIT scrd obligatoire (une seule fois par vie du driver) — VU
+
+Avant la **toute première** commande, `_performCommand` teste le flag `this+0x179` (`ldrb ; cbnz skip`). S'il est 0, il
+envoie un message d'init puis pose le flag à 1 (`strb w27,[x22,#0x179]`). Le message d'init (VU) :
+- OOL (8 o) bâti sur pile : `str 0x53435244,[sp+0x38]` ('SCRD'), `strb 0x0a,[sp+0x3c]` (**catégorie = 0x0a**),
+  `strb [this+0x178],[sp+0x3d]` (**commande = 0x28**, `this+0x178` initialisé à **0x28** par le reset @`0x92ee204`,
+  `mov w8,#0x28 ; strh w8,[x19,#0x178]`), puis `+0x3e=0` (sous-commande), `+0x3f=0` (**version = 0**, ≠ 1 des cadres
+  normaux).
+- mailbox : `sendSEPCommand(request=1, info=0, OOL, len=8, out=0)` → **TAG=1, length=8, DATA=0**.
+
+```
+INIT scrd (1x, AVANT toute commande) — VU :
+  mailbox : endpoint 0x0a | TAG 1 | length 8 | DATA 0
+  OOL (8 o) : 44 52 43 53  0A 28 00 00      ; 'SCRD', cat=0x0a, cmd=0x28, sub=0, ver=0
+```
+Sens de cat 0x0a / cmd 0x28 = **INTERPRÉTÉ** (annonce/connexion scrd ; valeurs, pas constantes nommées ici). Fait VU :
+**une commande scrd envoyée sans cet init préalable n'est pas précédée du message que macOS envoie toujours en premier.**
+
+### 12.6 Grilles octet exploitables (ContextCreate 0x24)
+
+```
+(0) INIT scrd — une seule fois — VU
+    mailbox word (LE 64b) : 0x0000_0008_0100_000A
+       endpoint=0x0A  TAG=0x01  length=0x0008  DATA=0x00000000
+    OOL (_sendBuf, 8 o)   : 44 52 43 53 0A 28 00 00
+
+(1) ContextCreate — VU (sauf endpoint-fill INTERPRÉTÉ)
+    mailbox word (LE 64b) : 0x0000_0008_0300_000A
+       endpoint=0x0A  TAG=0x03  length=0x0008  DATA=0x00000000
+    OOL (_sendBuf, 8 o)   : 44 52 43 53 24 00 00 01   ('SCRD', cat=0x24, cmd=0, sub=0, ver=1)
+
+    Réponse attendue (VU §11 + handleSEPMessage) :
+    mailbox word : endpoint=0x0A  TAG=0x03 (écho)  length=0x0015 (21 o)  info=status
+    OOL (responseDataBuffer, 21 o) : [16 o ACMHandle][1 o status][4 o payload]
+```
+Fallback ContextCreate (si BadParameter) : **catégorie OOL = 0x01**, réponse 17 o (§11.1). Le mot mailbox reste identique
+(TAG=3, length=8, DATA=0) ; seul l'octet +4 du cadre OOL passe de 0x24 à 0x01.
+
+### 12.7 Réponse et appariement (VU)
+
+`handleSEPMessage` (VU) : exige `endpoint == 0x0a`, lit `length` (bits 16-31), copie `length` octets depuis la zone SEP
+vers `responseDataBuffer` (`readFromSEP == m.call.length` asserté), range `info`/`request` dans le contexte. Puis
+`sendSEPCommand` vérifie **`_sepContext.messageCode == request`** (le TAG rendu doit égaler le TAG envoyé) et
+**`requestId == responseId`** (appariement VU, valeurs dans le contexte/OOL, **pas** dans le mot) avant d'accepter la
+réponse. → Pour un driver natif : attendre un mot `endpoint=0x0a, TAG=<écho du TAG envoyé>`, lire `length` octets d'OOL.
+
+### 12.8 Verdict de codabilité
+
+- **Mot mailbox** : **codable à 100 % sans rien inventer.** `{endpoint 0x0a | TAG | length16 | DATA=0}`. Pour une
+  commande à réponse (ContextCreate, GetData…) : **TAG=3** ; sans réponse : TAG=1. `length` = taille du cadre 'SCRD'
+  dans l'OOL. **DATA=0.** Tout VU.
+- **OOL** : **codable à 100 %** = cadre 'SCRD' **brut** (§11), aucune enveloppe IPC v2, aucun digest. VU.
+- **Init préalable** : **codable** — un message unique `TAG=1, length=8, OOL=44 52 43 53 0A 28 00 00` **avant** toute
+  commande. VU (mécanisme/octets) ; sémantique INTERPRÉTÉE (non bloquant pour l'émettre à l'identique).
+- **Diagnostic de l'échec** : la requête ContextCreate testée a eu SILENCE parce que (i) la longueur était dans DATA au
+  lieu des bits 16-31 (SEP a lu 0 octet d'OOL), (ii) TAG=1 au lieu de 3, (iii) pas d'init scrd préalable. Les trois sont
+  corrigés ci-dessus. **VU.**
+
+### 12.9 INCONNU / réserves honnêtes
+
+- La méthode d'envoi de l'objet endpoint scrd (`_sepEndpoint`, vtable +0x1e8, dans **AppleSEPManager** — autre bundle,
+  non désassemblé ici) : le **remplissage de l'octet endpoint à 0x0a** et la **liaison exacte `_sendBuf`→OOL** sont
+  **INTERPRÉTÉS** (fortement étayés par la symétrie avec `handleSEPMessage` qui asserte `endpoint==10`, et par
+  l'enregistrement de `_sendBuf`/`responseDataBuffer` dans `getSEPEndpoint`), pas lus dans cette méthode. À confirmer en
+  désassemblant la classe d'endpoint d'AppleSEPManager, ou par une capture OOL EP 0x0a.
+- Sens exact de l'init (cat 0x0a / cmd 0x28) et du champ `info` au-delà de « =0 à l'émission » : INTERPRÉTÉ.
+- Rien n'est `vérifié` (binaire hors-ligne). Tout fait est `source: kext` (`macos/kernel.macho`), VU/INTERPRÉTÉ/INCONNU
+  comme marqué.
+
+*Reverseur, 2026-12-06. Forme/octets du mot mailbox et de l'OOL uniquement. Aucun octet de credential/clé/seed/secret
+extrait. `source: kext` = `macos/kernel.macho` (bundle `com.apple.driver.AppleCredentialManager`, macOS 13.7.8 /
+xnu-8796.141.3).*
