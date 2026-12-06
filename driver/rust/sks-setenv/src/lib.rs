@@ -455,6 +455,92 @@ pub fn describe_mskb_verdict(v: &MskbVerdict, raw: u64, snap: &[u8]) -> String {
     s
 }
 
+/// Human description of a copy_keybag request (J16, allow_sks=9; after the same check as the kernel gate). The
+/// `loaded_handle` placeholder (0) is plugged in by the kernel from the create_keybag reply before the send.
+pub fn describe_copykeybag(b: &[u8]) -> Result<String, String> {
+    let r = sks_keybag::check_copykeybag(b).map_err(|e| format!("copy_keybag refusé par la porte (identique au noyau) : {e}"))?;
+    let k = sks_ipc::cdhash_kind(&GetcapFields { ts_us: r.fields.ts_us, uniqueid: r.fields.uniqueid, uid: r.fields.uid, cdhash: r.fields.cdhash });
+    let mut s = String::new();
+    let _ = writeln!(s, "copy_keybag ({:#x} o) — mot > EP 0x12 TAG 0x02 TYPE 0x04 PARAM 0 DATA {:#010x}", b.len(), sks_keybag::COPY_DATA);
+    let _ = writeln!(s, "  en-tête v2 ; 0x04 condensé v2 = {}", hex(&b[sks_ipc::OFF_DIGEST..sks_ipc::OFF_DIGEST + sks_ipc::DIGEST_LEN]));
+    let _ = writeln!(s, "  état 0 (VU trace 001763_12_A.bin 2026-12-06) ; handle_y {:#018x} (USERLAND) ; handle chargé {:#010x} (0 = placeholder, posé par le noyau = handle de create) ; relecture du keybag frais", r.handle_y, r.loaded_handle);
+    let _ = writeln!(s, "  horodatage {} µs ; uniqueid {:#x} ; uid {} ; cdhash {} ({})", r.fields.ts_us, r.fields.uniqueid, r.fields.uid, hex(&r.fields.cdhash), cdhash_label(k));
+    s.push_str(&dump(b));
+    Ok(s)
+}
+
+/// Verdict of the copy_keybag transaction (J16): copié (PARAM 0, reply carries the serialized keybag) or REFUS.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CopykeybagVerdict {
+    NotSent,
+    Silence,
+    Copied,
+    Refus(String),
+}
+
+pub fn copykeybag_verdict(rec: &[u8]) -> Result<(CopykeybagVerdict, u64, Vec<u8>), String> {
+    let (kind, raw, snap) = sks_ipc::decode_outcome(rec).map_err(|e| format!("enregistrement copy_keybag illisible : {e}"))?;
+    let snap = snap.to_vec();
+    let v = match kind {
+        sks_ipc::OUT_NOT_SENT => CopykeybagVerdict::NotSent,
+        sks_ipc::OUT_SILENCE => CopykeybagVerdict::Silence,
+        _ => {
+            let w = Word::decode(raw);
+            let rw = sks_keybag::reply_word(&w);
+            if !sks_keybag::is_copykeybag_reply(&w, sks_keybag::COPY_TXN) {
+                CopykeybagVerdict::Refus(format!("mot {raw:#018x} non apparié (EP/TAG bit 7/TYPE 0x04)"))
+            } else if rw.status == 0 {
+                CopykeybagVerdict::Copied
+            } else {
+                CopykeybagVerdict::Refus(format!("PARAM {} = statut signé ≠ 0", rw.status))
+            }
+        }
+    };
+    Ok((v, raw, snap))
+}
+
+pub fn describe_copykeybag_verdict(v: &CopykeybagVerdict, raw: u64, snap: &[u8]) -> String {
+    let mut s = String::new();
+    match v {
+        CopykeybagVerdict::NotSent => s.push_str("VERDICT sks copy_keybag : NON ENVOYÉ (create_keybag sans handle, ou requête manquante)\n"),
+        CopykeybagVerdict::Silence => s.push_str("VERDICT sks copy_keybag : SILENCE (aucune réponse appariée TAG bit 7 / TYPE 0x04)\n"),
+        CopykeybagVerdict::Copied => {
+            let _ = writeln!(s, "VERDICT sks copy_keybag : copié (PARAM 0 ; keybag sérialisé rendu) mot {raw:#018x}");
+        }
+        CopykeybagVerdict::Refus(reason) => {
+            let _ = writeln!(s, "VERDICT sks copy_keybag : REFUS ({reason}) mot {raw:#018x}");
+        }
+    }
+    if !matches!(v, CopykeybagVerdict::NotSent) {
+        s.push_str("instantané de B12 (0x80 o) :\n");
+        s.push_str(&dump(snap));
+    }
+    s
+}
+
+/// J16 (allow_sks=9): verdict of the make_system_keybag that follows copy_keybag. Reuses `MskbVerdict`, but matches the
+/// reply as TYPE 0x05 (`is_mskb_reply_after_copy`).
+pub fn mskb_after_copy_verdict(rec: &[u8]) -> Result<(MskbVerdict, u64, Vec<u8>), String> {
+    let (kind, raw, snap) = sks_ipc::decode_outcome(rec).map_err(|e| format!("enregistrement make_system_keybag (après copy) illisible : {e}"))?;
+    let snap = snap.to_vec();
+    let v = match kind {
+        sks_ipc::OUT_NOT_SENT => MskbVerdict::NotSent,
+        sks_ipc::OUT_SILENCE => MskbVerdict::Silence,
+        _ => {
+            let w = Word::decode(raw);
+            let rw = sks_keybag::reply_word(&w);
+            if !sks_keybag::is_mskb_reply_after_copy(&w) {
+                MskbVerdict::Refus(format!("mot {raw:#018x} non apparié (EP/TAG bit 7/TYPE 0x05)"))
+            } else if rw.status == 0 {
+                MskbVerdict::MarkedSystem
+            } else {
+                MskbVerdict::Refus(format!("PARAM {} = statut signé ≠ 0", rw.status))
+            }
+        }
+    };
+    Ok((v, raw, snap))
+}
+
 /// Human description of a load_keybag request (J12, allow_sks=7; after the same check as the kernel gate).
 pub fn describe_loadkeybag(b: &[u8]) -> Result<String, String> {
     let r = sks_keybag::check_loadkeybag(b).map_err(|e| format!("load_keybag refusé par la porte (identique au noyau) : {e}"))?;
@@ -686,6 +772,29 @@ mod tests {
         assert_eq!(createkeybag_sweep_verdict(&encode_outcome(OUT_NOT_SENT, 0, &[0; OUT_SNAP])).unwrap().0, CreatekeybagVerdict::NotSent);
         // A non-reply word (bit 7 clear) → Refus.
         assert!(matches!(createkeybag_sweep_verdict(&encode_outcome(OUT_REPLIED, 0x0000_0000_0004_0112, &[0; OUT_SNAP])).unwrap().0, CreatekeybagVerdict::Refus(_)));
+    }
+
+    #[test]
+    fn copykeybag_and_mskb_after_copy_outcomes() {
+        // copy_keybag build + describe (J16).
+        let copy = sks_keybag::encode_copykeybag(&keybag_fields(123, 0, 0, CdhashMode::Sha1), 1, 1);
+        assert!(describe_copykeybag(&copy).is_ok());
+        // copy_keybag reply TYPE 0x04 PARAM 0 → copié.
+        let ok = 0x0000_0000_0000_8212u64 | (0x04u64 << 16); // TAG 0x82 TYPE 0x04 PARAM 0
+        assert_eq!(copykeybag_verdict(&encode_outcome(OUT_REPLIED, ok, &[0; OUT_SNAP])).unwrap().0, CopykeybagVerdict::Copied);
+        // PARAM != 0 → REFUS ; wrong TYPE (0x05) → not paired → REFUS.
+        let bad = ok | (0xffu64 << 24);
+        assert!(matches!(copykeybag_verdict(&encode_outcome(OUT_REPLIED, bad, &[0; OUT_SNAP])).unwrap().0, CopykeybagVerdict::Refus(_)));
+        let wrongty = 0x0000_0000_0005_8212u64;
+        assert!(matches!(copykeybag_verdict(&encode_outcome(OUT_REPLIED, wrongty, &[0; OUT_SNAP])).unwrap().0, CopykeybagVerdict::Refus(_)));
+        assert_eq!(copykeybag_verdict(&encode_outcome(OUT_SILENCE, 0, &[0; OUT_SNAP])).unwrap().0, CopykeybagVerdict::Silence);
+        assert_eq!(copykeybag_verdict(&encode_outcome(OUT_NOT_SENT, 0, &[0; OUT_SNAP])).unwrap().0, CopykeybagVerdict::NotSent);
+
+        // make_system AFTER copy: reply TYPE 0x05 → marqué system ; a TYPE 0x04 (chained) reply must NOT match.
+        let mok = 0x0000_0000_0000_8d12u64 | (0x05u64 << 16);
+        assert_eq!(mskb_after_copy_verdict(&encode_outcome(OUT_REPLIED, mok, &[0; OUT_SNAP])).unwrap().0, MskbVerdict::MarkedSystem);
+        let chained = 0x0000_0000_0000_8d12u64 | (0x04u64 << 16);
+        assert!(matches!(mskb_after_copy_verdict(&encode_outcome(OUT_REPLIED, chained, &[0; OUT_SNAP])).unwrap().0, MskbVerdict::Refus(_)));
     }
 
     #[test]

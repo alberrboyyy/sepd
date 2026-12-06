@@ -466,14 +466,20 @@ pub fn type_in_vu_range(keybag_type: i32) -> bool {
 // The successful HV sequence is create_keybag(0x01) → copy_keybag(0x02) → make_system_keybag(0x0d) (reverse engineer,
 // capture seq 1759/1763/1766). `copy_keybag` re-reads the FRESH keybag so the AP can persist it to disk: request OOL
 // 0x64 bytes (DATA 0x00640000), reply carries the keybag blob (0x5dc then 0x654 bytes — messages.md EP 0x12 2026-12-06).
-// The request FIELD layout was not decoded byte-by-byte; the 0x64 length fits header(0x54) + state(4) + handle_y(8) +
-// handle(4). The handle is the one `create_keybag` returned → the kernel plugs it in (like make_system). DÉDUIT from the
-// size; the exact fields are to be confirmed with the reverse (docs/messages.md, applekeystored_identity.md §11).
-// NOTE: wiring copy_keybag into the kmod state machine (create → copy → make_system) is the remaining native step; this
-// module provides the frame so the driver can add it once hardware confirms copy_keybag is mandatory before make_system.
+//
+// **Byte layout — VU trace 2026-12-06 `001763_12_A.bin` (ground truth, J16 re-decode; SUPERSEDES the former "DÉDUIT from
+// the 0x64 length"):** body after the 0x54-byte IPC v2 header:
+//   0x54 u32 = state 0                 — VU (same 0 as make_system)
+//   0x58 u64 = handle_y                — VU 0x2db5b3bb4fa8e750 in the capture (an AP residual pointer; a userland input
+//                                        here, the SAME value the capture carried in create/copy/make_system)
+//   0x60 u32 = loaded handle           — VU **1** = the handle `create_keybag` returned (001761 handle); the kernel
+//                                        plugs it in (`finalize_copykeybag`) and re-digests, exactly like make_system.
+//   END at 0x64. The reply (001764_12_B, DATA 0x00580000 PARAM 0) carries the SERIALIZED keybag blob (tags DATA/VERS/
+//   TYPE/UUID), NOT a handle — so make_system still re-uses the CREATE handle, not a copy handle.
 pub const OP_COPY_KEYBAG: u8 = 0x02;
-/// Transaction counter of copy_keybag in the native chained boot (getcap 1, set_env 2, create 3, copy 4). When copy is
-/// wired in, make_system shifts to transaction 5 (it is 4 today, before copy is inserted).
+/// Transaction counter of copy_keybag in the native chained boot (getcap 1, set_env 2, create 3, copy 4). With copy
+/// wired in (allow_sks=9, J16), make_system shifts to transaction 5 (`MSKB_TXN_AFTER_COPY`); the legacy allow_sks=5
+/// path (no copy) keeps make_system at transaction 4 (`MSKB_TXN`).
 pub const COPY_TXN: u8 = 0x04;
 pub const COPY_LEN: usize = 0x64;
 pub const COPY_DATA: u32 = (COPY_LEN as u32) << 16;
@@ -512,6 +518,58 @@ pub fn finalize_copykeybag(b: &mut [u8; COPY_LEN], loaded_handle: u32) {
 /// `true` iff `w` is a reply to copy_keybag with transaction counter `ty`: EP 0x12, TAG bit 7 set, TYPE = `ty`.
 pub fn is_copykeybag_reply(w: &Word, ty: u8) -> bool {
     w.ep == EP_SKS && w.tag & 0x80 != 0 && w.ty == ty
+}
+
+/// What the kernel gate reads back from a copy_keybag request (userland values, for the journal only).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CopykeybagReq {
+    pub fields: KeybagFields,
+    pub handle_y: u64,
+    pub loaded_handle: u32,
+}
+
+/// Kernel gate on the 0x64 bytes of copy_keybag (VU trace 001763_12_A.bin 2026-12-06): exact length, the CONSTANT
+/// fields (header constants, state 0 @0x54), the v2 digest recomputed, cdhash in one of the two documented AP forms.
+/// NOT constrained: handle_y (userland, free) and loaded_handle (dynamic, overwritten by the kernel via
+/// `finalize_copykeybag`). The digest is checked over the bytes AS SUPPLIED (loaded_handle placeholder); the kernel
+/// re-digests after plugging in the real handle, exactly like `check_mskb`/`finalize_mskb`.
+pub fn check_copykeybag(b: &[u8]) -> Result<CopykeybagReq> {
+    if b.len() != COPY_LEN {
+        return Err(Error::OutOfRange("copy_keybag request length", b.len() as u64));
+    }
+    check_header_constants(b)?;
+    let state = le32(b, OFF_STATE)?;
+    if state != 0 {
+        return Err(Error::OutOfRange("copy_keybag state (0x54) != 0 (VU trace 001763_12_A.bin 2026-12-06)", u64::from(state)));
+    }
+    let d = frame_digest(b, HDR_VERSION_V2, OFF_STATE, COPY_LEN)?;
+    if b[OFF_DIGEST..OFF_DIGEST + DIGEST_LEN] != d {
+        return Err(Error::Unexpected("copy_keybag digest (0x04) != SHA-256/16 of the documented v2 base"));
+    }
+    let fields = KeybagFields { ts_us: le64(b, OFF_TS)?, uniqueid: le64(b, OFF_UNIQUEID)?, uid: le32(b, OFF_UID)?, cdhash: read_cdhash(b) };
+    if cdhash_kind(&fields.header()) == CdhashKind::Other {
+        return Err(Error::Unexpected("cdhash (0x38) neither zeros nor SHA-1 of the unique id"));
+    }
+    Ok(CopykeybagReq { fields, handle_y: le64(b, OFF_HANDLE_Y)?, loaded_handle: le32(b, OFF_COPY_LOADED)? })
+}
+
+// --- make_system_keybag AFTER copy_keybag (J16, allow_sks=9) -------------------------------------------------------
+/// J16 (`docs/sks_native_plan.md` §J16): in the full identity chain the SEP transaction counter is getcap 1, set_env 2,
+/// create_keybag 3, copy_keybag 4, make_system_keybag **5**. The OOL body of make_system is byte-identical to the
+/// allow_sks=5 one (`encode_mskb`/`check_mskb`); only the ring-word TYPE changes (5 instead of 4) — the counter is NOT
+/// in the digested bytes. VU capture 2026-12-06 001765_12_A.bin: loaded handle 1 (= the CREATE handle, re-used), neg_uid
+/// 0xfffffe0a.
+pub const MSKB_TXN_AFTER_COPY: u8 = 0x05;
+
+/// The exact make_system_keybag word used after copy_keybag (TYPE 0x05). Same EP/TAG/DATA as the chained word; only the
+/// transaction counter differs.
+pub const fn mskb_word_after_copy() -> Word {
+    Word::new(EP_SKS, OP_MAKE_SYSTEM_KEYBAG, MSKB_TXN_AFTER_COPY, 0, MSKB_DATA)
+}
+
+/// `true` iff `w` is a reply to our make_system_keybag AFTER copy: EP 0x12, TAG bit 7 set, TYPE = 0x05.
+pub fn is_mskb_reply_after_copy(w: &Word) -> bool {
+    w.ep == EP_SKS && w.tag & 0x80 != 0 && w.ty == MSKB_TXN_AFTER_COPY
 }
 
 // =================================================================================================================
@@ -616,6 +674,10 @@ one_word_gate!(CreatekeybagGate, createkeybag_word());
 one_word_gate!(MskbGate, mskb_word());
 one_word_gate!(MskbStandaloneGate, mskb_word_standalone());
 one_word_gate!(LoadkeybagGate, loadkeybag_word());
+// J16 (allow_sks=9): copy_keybag (TYPE 0x04) and the make_system that follows it (TYPE 0x05). Each admits exactly ONE
+// fixed word, once per boot — same anti-replay discipline as the other gates.
+one_word_gate!(CopyKeybagGate, copykeybag_word(COPY_TXN));
+one_word_gate!(MskbAfterCopyGate, mskb_word_after_copy());
 
 /// J13 SWEEP send gate: admits EXACTLY one `createkeybag_word_txn(ty)` where `ty` is set when armed (the current
 /// transaction counter of the sweep). Re-armed afresh for each swept record with the next counter value, so each
@@ -849,6 +911,7 @@ mod tests {
         let f = fields();
         let mut b = encode_copykeybag(&f, EX_HANDLE_Y, 0);
         assert_eq!(b.len(), 0x64);
+        assert_eq!(le32(&b, 0x54).unwrap(), 0); // state 0 (VU trace 001763_12_A.bin 2026-12-06)
         assert_eq!(le64(&b, 0x58).unwrap(), EX_HANDLE_Y);
         assert_eq!(le32(&b, 0x60).unwrap(), 0);
         assert_eq!(&b[0x04..0x14], &sha256(&b[0x14..])[..16]);
@@ -856,6 +919,52 @@ mod tests {
         assert_eq!(le32(&b, 0x60).unwrap(), 1);
         assert_eq!(&b[0x04..0x14], &sha256(&b[0x14..])[..16]);
         assert_eq!(b, encode_copykeybag(&f, EX_HANDLE_Y, 1));
+        // The kernel gate accepts the finalized copy and reads back the userland handle_y + plugged handle.
+        let r = check_copykeybag(&b).unwrap();
+        assert_eq!((r.fields, r.handle_y, r.loaded_handle), (f, EX_HANDLE_Y, 1));
+    }
+
+    /// J16 copy_keybag gate: header constants + state 0 are checked; handle_y/loaded_handle are free; a tampered digest
+    /// or a changed state is refused.
+    #[test]
+    fn copykeybag_gate_refuses_constant_changes() {
+        let good = encode_copykeybag(&fields(), EX_HANDLE_Y, 7);
+        for &o in &[0x00usize, 0x14, 0x20, 0x24, 0x4c, 0x54] {
+            let mut b = good;
+            b[o] ^= 0x01;
+            assert!(check_copykeybag(&b).is_err(), "copy offset {o:#x}");
+        }
+        // handle_y (0x58) and loaded_handle (0x60) are free once re-digested.
+        let other = encode_copykeybag(&fields(), 0x99, 0x55);
+        let r = check_copykeybag(&other).unwrap();
+        assert_eq!((r.handle_y, r.loaded_handle), (0x99, 0x55));
+        assert!(check_copykeybag(&good[..COPY_LEN - 1]).is_err());
+    }
+
+    /// J16 make_system AFTER copy: TYPE 0x05 word + matcher, body byte-identical to the chained (TYPE 0x04) build.
+    #[test]
+    fn mskb_after_copy_word_and_body() {
+        assert_eq!(mskb_word_after_copy(), Word::new(0x12, 0x0d, 0x05, 0x00, 0x006c_0000));
+        assert_eq!(MSKB_TXN_AFTER_COPY, 0x05);
+        assert_eq!(mskb_word_after_copy().data, mskb_word().data); // same DATA/length, different TYPE only
+        assert_ne!(mskb_word_after_copy().ty, mskb_word().ty);
+        // The TYPE-0x05 matcher accepts a TYPE 0x05 reply and rejects the chained TYPE 0x04 one.
+        assert!(is_mskb_reply_after_copy(&Word::new(0x12, 0x8d, 0x05, 0x00, 0)));
+        assert!(!is_mskb_reply_after_copy(&Word::new(0x12, 0x8d, 0x04, 0x00, 0))); // TYPE 0x04 = chained
+        assert!(!is_mskb_reply_after_copy(&Word::new(0x12, 0x0d, 0x05, 0x00, 0))); // request, bit 7 clear
+        assert!(!is_mskb_reply(&Word::new(0x12, 0x8d, 0x05, 0x00, 0))); // chained matcher must NOT match TYPE 0x05
+        // Same encoder: make_system after copy with loaded_handle H equals the chained build with that H (the TYPE is
+        // not in the digested bytes), so the handle-1 vector of `finalize_matches_fresh_encode_and_python` pins it too.
+        let mut g = MskbAfterCopyGate::closed();
+        g.arm();
+        assert!(!g.admit(&mskb_word()), "chained word (TYPE 4) refused");
+        assert!(g.admit(&mskb_word_after_copy()));
+        assert!(!g.admit(&mskb_word_after_copy()), "twice");
+        let mut c = CopyKeybagGate::closed();
+        c.arm();
+        assert!(!c.admit(&copykeybag_word(0x05)), "wrong TYPE");
+        assert!(c.admit(&copykeybag_word(COPY_TXN)));
+        assert!(!c.admit(&copykeybag_word(COPY_TXN)), "twice");
     }
 
     #[test]

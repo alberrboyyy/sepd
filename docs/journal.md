@@ -3832,3 +3832,31 @@ Vu / fait :
   la création native d'un keybag est possible de bout en bout sous Linux.** C'est le verrou qui bloquait tout depuis J10.
 - SUITE (code à câbler, non fait) : `copy_keybag` (0x02) puis `make_system_keybag` (0x0d) sur ce handle pour lier
   l'identité d'appareil (séquence macOS VU 12-06), puis enrôlement/match. Chaque étape = classe neuve → go Albert + reboot.
+
+## 2026-12-06 — J16 — voie identité COMPLÈTE câblée (create → copy → make_system, allow_sks=9) — HORS-LIGNE, rien lancé
+- Agent driver (PC). HORS-LIGNE pur : CODE + script `pending/` uniquement. Aucun insmod, aucun SEP, aucun hardware.
+- **Décodage octet-à-octet ground truth** (capture HV `traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll`,
+  `sep.log.ool/`), re-vérifié au hexdump (PAS à la table, leçon J15) :
+    - `copy_keybag` req `001763_12_A.bin` : 0x54 **état 0**, 0x58 handle_y (résidu `0x2db5b3bb4fa8e750`),
+      0x60 **handle chargé 1 = handle de create**, longueur **0x64**. Réponse `001764` PARAM 0 = keybag **sérialisé**
+      (0x580 o, tags DATA/VERS/TYPE/UUID), **PAS de handle** → make_system réutilise le handle de create.
+    - `make_system` req `001765_12_A.bin` : 0x54 **état 0**, 0x58 handle_y (même résidu), 0x60 **handle chargé 1**,
+      0x64 **neg_uid 0xfffffe0a** (uid 502), 0x68 blob len 0. Les deux u32 après l'état sont **handle PUIS neg_uid,
+      NON inversés** (le piège d'inversion J15 ne se reproduit pas ici). Réponse `001766` PARAM 0 DATA 0x00580001.
+  → La trame `copy_keybag`/`make_system` de `sep-proto::sks_keybag` était déjà CORRECTE (était « DÉDUIT » pour copy,
+  désormais **VU** ; doc du module corrigée). create_keybag **inchangé vs J15** (0x60=0/0x64=0xffffffff), vérifié
+  byte-identique par test.
+- **Câblé** : `allow_sks=9` dans `kmod/sep_native.rs` (réutilise la machine J10 : create via `sks_keybag_run`, INSÈRE
+  `sks_copykeybag_run` [noyau réinjecte le handle de create à 0x60 via `finalize_copykeybag`], puis `sks_mskb_run` qui
+  émet make_system **TYPE 0x05**) ; porte d'écriture unique `sks_submit_identity` (route par longueur+phase ; collision
+  0x64 getcap/copy levée par la phase) ; 5 enregistrements de verdict ; fail-closed conservé. `sep-proto` : `check_copykeybag`,
+  `mskb_word_after_copy`/`is_mskb_reply_after_copy`, gates `CopyKeybagGate`/`MskbAfterCopyGate`. `sks-setenv run --identity`
+  (défauts compte « albert », uid 1000, handle_y 1).
+- **Tests hors matériel** : `cargo test` vert (`sep-proto` 87 lib, `sks-setenv` 5 lib + 4 intégration) ; clippy `sks-setenv`
+  propre, `sep-proto` 1 warning préexistant (`manual_range_contains`, hors scope). Pas de `.ko` compilé (rebuild ALARM).
+  NB : un test replay (`step5_57_commands_on_all_captures`) échoue AUSSI sur l'arbre propre (préexistant, sans rapport).
+- **Script** : `pending/j16_sks_make_system.sh` (allow_sks=9, `run --identity`, backup du store avant, WANT_KO/WANT_TOOL
+  à remplir après build ALARM). **make_system peut déclencher des SAVE xART** (persistance de l'identité, classe gérée
+  par `xart_gate`) — attendu, macOS sacrifiable. Classe neuve (copy + persistance d'identité) → **1er run = go d'Albert + reboot**.
+- **INCONNU (→ go Albert)** : handle_y doit-il être le MÊME pour les 3 ops ? copy est-il obligatoire avant make_system ?
+  l'identité est-elle liée au short-name/-uid exact ? (docs/sks_native_plan.md §J16.4).

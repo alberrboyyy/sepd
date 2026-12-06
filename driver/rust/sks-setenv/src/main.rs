@@ -8,12 +8,14 @@
 //!   sks_setenv build-loadkeybag LKB [CHAMPS] [--out FILE]  builds the 0x74-byte load_keybag request (J12, offline)
 //!   sks_setenv check-getcap|check-setenv|check-nulldkey|check-createkeybag|check-loadkeybag|check-mskb [--mskb] FILE  applies the kernel gate (offline)
 //!   sks_setenv decode [--mskb|--loadkeybag] FILE    decodes a combined outcome record from /dev/sep_sks (offline)
-//!   sks_setenv run [CHAMPS] [--cpx N] [--nulldkey | --keybag KB | --mskb MKB | --loadkeybag LKB | --sweep] [--dev P] [--wait-s N] [--out-dir DIR]
+//!   sks_setenv run [CHAMPS] [--cpx N] [--nulldkey | --keybag KB | --mskb MKB | --loadkeybag LKB | --sweep | --identity] [--dev P] [--wait-s N] [--out-dir DIR]
 //!       waits for /dev/sep_sks, writes get_capabilities, then set_env, then (with --nulldkey, sep_native allow_sks=4)
 //!       null_d_key, OR (with --keybag, allow_sks=5) create_keybag then make_system_keybag, OR (with --mskb,
 //!       allow_sks=6) a STANDALONE make_system_keybag, OR (with --loadkeybag, allow_sks=7) load_keybag then a
 //!       CHAINED make_system_keybag, OR (with --sweep, allow_sks=8) a SWEEP of create_keybag over the built-in
-//!       ACCOUNT short-name list (one write + one read per name, STOP at the first PARAM 0), then reads/decodes verdicts.
+//!       ACCOUNT short-name list (one write + one read per name, STOP at the first PARAM 0), OR (with --identity,
+//!       allow_sks=9, J16) the FULL device-identity chain create_keybag → copy_keybag → make_system_keybag in one run
+//!       (defaults account « albert », uid 1000, handle_y 1 — the J15 winning values; overridable), then reads/decodes verdicts.
 //!       --sweep needs NO secret userland value (create_keybag carries only a non-empty account short name).
 //! LKB (the J12 load_keybag userland values): REQUIRED --uuid HEX32 and --uid N. NOTE: the real load_keybag blob is a
 //!     serialized keybag (~0x678 bytes, reverse 2026-12-06), not a 16-byte uuid — this J12 frame is the old skeleton.
@@ -26,21 +28,22 @@
 //!     The account short name may be any NON-EMPTY label; INCONNU whether the SEP binds enrolment to the exact name/uid.
 //! MKB (the J11 STANDALONE make_system values): --uid N (→ neg_uid) ; --mskb-handle N (u32, loaded_handle OOL 0x60,
 //!     default 0 — the handle is UNKNOWN, tested with 0) ; --handle-y N. The loaded_handle is sent AS IS (no finalize).
-//! Exit code: run without --nulldkey/--keybag/--mskb/--loadkeybag/--sweep → 0 = set_env ACCEPTÉ ; --nulldkey → 0 =
-//!            null_d_key RÉPONDU ; --keybag / --mskb / --loadkeybag → 0 = make_system_keybag marqué system ; --sweep →
-//!            0 = one create_keybag returned a handle (PARAM 0), 1 = all names failed ; 1 = any other final verdict ;
-//!            2 = usage/file/device.
+//! Exit code: run without --nulldkey/--keybag/--mskb/--loadkeybag/--sweep/--identity → 0 = set_env ACCEPTÉ ; --nulldkey →
+//!            0 = null_d_key RÉPONDU ; --keybag / --mskb / --loadkeybag / --identity → 0 = make_system_keybag marqué
+//!            system ; --sweep → 0 = one create_keybag returned a handle (PARAM 0), 1 = all names failed ; 1 = any other
+//!            final verdict ; 2 = usage/file/device.
 use sep_proto::sks_ipc;
 use sep_proto::sks_keybag::{self as proto_kb, UUID_LEN};
 use sep_proto::sks_nulldkey as proto_nd;
 use sep_proto::sks_setenv as proto_se;
 use sks_setenv::{
-    createkeybag_sweep_verdict, createkeybag_verdict, describe_createkeybag, describe_createkeybag_verdict, describe_getcap,
-    describe_getcap_verdict, describe_loadkeybag, describe_loadkeybag_verdict, describe_mskb, describe_mskb_standalone,
-    describe_mskb_std_verdict, describe_mskb_verdict, describe_nulldkey, describe_nulldkey_verdict, describe_setenv,
-    describe_setenv_verdict, getcap_fields, getcap_verdict, keybag_fields, loadkeybag_verdict, mskb_std_verdict,
-    mskb_verdict, nulldkey_fields, nulldkey_verdict, setenv_fields, setenv_verdict, CdhashMode, KeybagUserland,
-    MskbVerdict, NulldkeyVerdict, SetenvVerdict,
+    copykeybag_verdict, createkeybag_sweep_verdict, createkeybag_verdict, describe_copykeybag, describe_copykeybag_verdict,
+    describe_createkeybag, describe_createkeybag_verdict, describe_getcap, describe_getcap_verdict, describe_loadkeybag,
+    describe_loadkeybag_verdict, describe_mskb, describe_mskb_standalone, describe_mskb_std_verdict, describe_mskb_verdict,
+    describe_nulldkey, describe_nulldkey_verdict, describe_setenv, describe_setenv_verdict, getcap_fields, getcap_verdict,
+    keybag_fields, loadkeybag_verdict, mskb_after_copy_verdict, mskb_std_verdict, mskb_verdict, nulldkey_fields,
+    nulldkey_verdict, setenv_fields, setenv_verdict, CdhashMode, KeybagUserland, MskbVerdict, NulldkeyVerdict,
+    SetenvVerdict,
 };
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
@@ -110,6 +113,9 @@ struct Opts {
     loadkeybag: bool,
     /// J13/J14 (allow_sks=8): SWEEP create_keybag over candidate ACCOUNT short names, one by one, STOP at first PARAM 0.
     sweep: bool,
+    /// J16 (allow_sks=9): the FULL device-identity chain create_keybag → copy_keybag → make_system_keybag in one run.
+    /// Defaults (unless overridden): account « albert », uid 1000, handle_y 1 (the J15 winning values).
+    identity: bool,
     /// load_keybag (J12) blob, 16 bytes. Only load_keybag still uses it.
     uuid: Option<[u8; UUID_LEN]>,
     /// J14 create_keybag account short name (blob1, 5..=8 bytes). Default = the ALARM username (`CKB_DEFAULT_ACCOUNT`).
@@ -172,6 +178,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         mskb: false,
         loadkeybag: false,
         sweep: false,
+        identity: false,
         uuid: None,
         account: None,
         handle_y: 0,
@@ -209,6 +216,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--mskb" => o.mskb = true,
             "--loadkeybag" => o.loadkeybag = true,
             "--sweep" => o.sweep = true,
+            "--identity" => o.identity = true,
             "--uuid" => o.uuid = Some(parse_uuid(&val()?)?),
             "--account" => o.account = Some(val()?.into_bytes()),
             "--handle" | "--handle-y" => o.handle_y = num(&val()?)?,
@@ -313,6 +321,44 @@ fn build_mskb_for_loadkeybag(o: &Opts) -> Result<[u8; proto_kb::MSKB_LEN], Strin
     Ok(proto_kb::encode_mskb(&keybag_fields(ts_us(o)?, o.uniqueid, o.uid, o.cdhash), o.handle_y, 0, proto_kb::neg_uid(o.uid)))
 }
 
+// --- J16 (allow_sks=9) identity chain: account « albert », uid 1000, handle_y 1 (the J15 winning values) by default. ---
+const IDENTITY_ACCOUNT: &[u8] = b"albert";
+const IDENTITY_UID: u32 = 1000;
+
+fn identity_account(o: &Opts) -> Vec<u8> {
+    o.account.clone().unwrap_or_else(|| IDENTITY_ACCOUNT.to_vec())
+}
+/// uid → make_system neg_uid. Default 1000 (Albert's ALARM uid); `--uid` overrides.
+fn identity_uid(o: &Opts) -> u32 {
+    if o.uid == 0 {
+        IDENTITY_UID
+    } else {
+        o.uid
+    }
+}
+/// handle_y (OOL 0x58). Default 1 (the J15 value that WORKS; handle_y 0 was refused -0xb); `--handle-y` overrides with
+/// any NON-zero value. A 0 is mapped to 1 on purpose (0 is the known-failing value).
+fn identity_handle_y(o: &Opts) -> u64 {
+    if o.handle_y == 0 {
+        1
+    } else {
+        o.handle_y
+    }
+}
+
+fn build_createkeybag_identity(o: &Opts) -> Result<[u8; proto_kb::CKB_LEN], String> {
+    proto_kb::encode_createkeybag(&keybag_fields(ts_us(o)?, o.uniqueid, identity_uid(o), o.cdhash), identity_handle_y(o), &identity_account(o))
+        .map_err(|e| format!("create_keybag (identité) : {e}"))
+}
+/// copy_keybag: state 0, handle_y, loaded_handle placeholder 0 (the kernel plugs in the create handle and re-digests).
+fn build_copykeybag_identity(o: &Opts) -> Result<[u8; proto_kb::COPY_LEN], String> {
+    Ok(proto_kb::encode_copykeybag(&keybag_fields(ts_us(o)?, o.uniqueid, identity_uid(o), o.cdhash), identity_handle_y(o), 0))
+}
+/// make_system_keybag after copy: loaded_handle placeholder 0 (kernel plugs in the create handle); neg_uid from the uid.
+fn build_mskb_identity(o: &Opts) -> Result<[u8; proto_kb::MSKB_LEN], String> {
+    Ok(proto_kb::encode_mskb(&keybag_fields(ts_us(o)?, o.uniqueid, identity_uid(o), o.cdhash), identity_handle_y(o), 0, proto_kb::neg_uid(identity_uid(o))))
+}
+
 fn log(s: &str) {
     for l in s.lines() {
         eprintln!("sks_setenv: {l}");
@@ -364,12 +410,18 @@ fn write_request(
 
 /// `run`: returns the exit code.
 fn run(o: &Opts) -> Result<i32, String> {
-    if [o.keybag, o.nulldkey, o.mskb, o.loadkeybag, o.sweep].iter().filter(|x| **x).count() > 1 {
-        return Err("--keybag, --nulldkey, --mskb, --loadkeybag et --sweep sont exclusifs".into());
+    if [o.keybag, o.nulldkey, o.mskb, o.loadkeybag, o.sweep, o.identity].iter().filter(|x| **x).count() > 1 {
+        return Err("--keybag, --nulldkey, --mskb, --loadkeybag, --sweep et --identity sont exclusifs".into());
     }
     // Fail fast: the required userland values must all be present BEFORE touching the device.
     if o.keybag {
         keybag_userland(o)?;
+    }
+    if o.identity {
+        let a = identity_account(o);
+        if a.len() < proto_kb::CKB_ACCOUNT_MIN || a.len() > proto_kb::CKB_ACCOUNT_MAX {
+            return Err(format!("--account doit faire 5..=8 octets (reçu {}) : {USERLAND_HINT}", a.len()));
+        }
     }
     if o.loadkeybag && o.uuid.is_none() {
         return Err(format!("--uuid manquant (load_keybag) : {USERLAND_HINT}"));
@@ -504,13 +556,44 @@ fn run(o: &Opts) -> Result<i32, String> {
         }
     }
 
-    // 4) Read the combined outcome record. allow_sks=5 → 4 records (getcap, set_env, create_keybag, make_system_keybag);
-    //    allow_sks=4 → 3 (getcap, set_env, null_d_key); allow_sks=6 → 3 (getcap, set_env, make_system standalone); else 2.
-    let records = if o.keybag || o.loadkeybag { 4 } else if o.nulldkey || o.mskb { 3 } else { 2 };
+    // 3quinquies) identity chain (--identity, allow_sks=9): once set_env was ACCEPTÉ, create_keybag → copy_keybag →
+    //       make_system_keybag, one write per op in lockstep. The kernel reads the handle create_keybag returns and plugs
+    //       it into BOTH copy_keybag and make_system_keybag (+0x60) itself, so the tool builds them with a placeholder 0.
+    if o.identity && se_accepted {
+        let aname = String::from_utf8_lossy(&identity_account(o)).into_owned();
+        log(&format!(
+            "voie identité : account « {aname} », uid {}, handle_y {:#x} (défauts J15 ; create → copy → make_system)",
+            identity_uid(o), identity_handle_y(o)
+        ));
+        let ckb_accepted = write_request(&mut f, &mut || build_createkeybag_identity(o).map(|b| b.to_vec()), deadline, "create_keybag")?;
+        if ckb_accepted {
+            let ckb = build_createkeybag_identity(o)?;
+            log(&describe_createkeybag(&ckb)?);
+            save(&o.out_dir, "sks_identity_createkeybag_request.bin", &ckb);
+        }
+        let copy_accepted = write_request(&mut f, &mut || build_copykeybag_identity(o).map(|b| b.to_vec()), deadline, "copy_keybag")?;
+        if copy_accepted {
+            let copy = build_copykeybag_identity(o)?;
+            log(&describe_copykeybag(&copy)?);
+            save(&o.out_dir, "sks_identity_copykeybag_request.bin", &copy);
+        }
+        let mskb_accepted = write_request(&mut f, &mut || build_mskb_identity(o).map(|b| b.to_vec()), deadline, "make_system_keybag")?;
+        if mskb_accepted {
+            let mskb = build_mskb_identity(o)?;
+            log(&describe_mskb(&mskb)?);
+            save(&o.out_dir, "sks_identity_mskb_request.bin", &mskb);
+        }
+    }
+
+    // 4) Read the combined outcome record. allow_sks=9 → 5 records (getcap, set_env, create_keybag, copy_keybag,
+    //    make_system_keybag); allow_sks=5/7 → 4; allow_sks=4/6 → 3; allow_sks=3 → 2.
+    let records = if o.identity { 5 } else if o.keybag || o.loadkeybag { 4 } else if o.nulldkey || o.mskb { 3 } else { 2 };
     let need = sks_ipc::OUT_SIZE * records;
     let mut rec = vec![0u8; need];
     let n = f.read(&mut rec).map_err(|e| format!("lecture du verdict : {e}"))?;
-    let outname = if o.keybag {
+    let outname = if o.identity {
+        "sks_identity_outcome.bin"
+    } else if o.keybag {
         "sks_keybag_outcome.bin"
     } else if o.loadkeybag {
         "sks_loadkeybag_outcome.bin"
@@ -523,13 +606,24 @@ fn run(o: &Opts) -> Result<i32, String> {
     };
     save(&o.out_dir, outname, &rec[..n]);
     if n < need {
-        let mode = if o.keybag { 5 } else if o.loadkeybag { 7 } else if o.nulldkey { 4 } else if o.mskb { 6 } else { 3 };
+        let mode = if o.identity { 9 } else if o.keybag { 5 } else if o.loadkeybag { 7 } else if o.nulldkey { 4 } else if o.mskb { 6 } else { 3 };
         return Err(format!("enregistrement trop court ({n} o < {need} o) : /dev/sep_sks n'est pas dans le bon mode (allow_sks={mode})"));
     }
     let (gcv, gcraw) = getcap_verdict(&rec[..sks_ipc::OUT_SIZE])?;
     let (sev, seraw, sesnap) = setenv_verdict(&rec[sks_ipc::OUT_SIZE..sks_ipc::OUT_SIZE * 2])?;
     print!("{}", describe_getcap_verdict(&gcv, gcraw));
     print!("{}", describe_setenv_verdict(&sev, seraw, &sesnap));
+    // J16 (allow_sks=9): create_keybag (rec 2), copy_keybag (rec 3), make_system_keybag after copy (rec 4). Exit 0 iff
+    // make_system was marqué system.
+    if o.identity {
+        let (ckbv, craw, csnap) = createkeybag_verdict(&rec[sks_ipc::OUT_SIZE * 2..sks_ipc::OUT_SIZE * 3])?;
+        let (cpv, cpraw, cpsnap) = copykeybag_verdict(&rec[sks_ipc::OUT_SIZE * 3..sks_ipc::OUT_SIZE * 4])?;
+        let (mskbv, mraw, msnap) = mskb_after_copy_verdict(&rec[sks_ipc::OUT_SIZE * 4..sks_ipc::OUT_SIZE * 5])?;
+        print!("{}", describe_createkeybag_verdict(&ckbv, craw, &csnap));
+        print!("{}", describe_copykeybag_verdict(&cpv, cpraw, &cpsnap));
+        print!("{}", describe_mskb_verdict(&mskbv, mraw, &msnap));
+        return Ok(if matches!(mskbv, MskbVerdict::MarkedSystem) { 0 } else { 1 });
+    }
     if o.nulldkey {
         let (ndv, ndraw, ndsnap) = nulldkey_verdict(&rec[sks_ipc::OUT_SIZE * 2..sks_ipc::OUT_SIZE * 3])?;
         print!("{}", describe_nulldkey_verdict(&ndv, ndraw, &ndsnap));
