@@ -1,0 +1,2 @@
+create sweep n°1 (account="albert" handle_y=0x0000000000000000) → ÉCHEC (PARAM -11 = statut signé ≠ 0) mot 0x00000000f5038112
+create sweep n°2 (account="albert" handle_y=0x0000000000000001) → SUCCÈS PARAM=0 handle=0x00000001 mot 0x005c000000048112

@@ -3816,3 +3816,19 @@ Vu / fait :
   une cause au moins aussi probable (si 0x64=-1 = « handle parent = aucun », notre 0 = argument invalide = BadArgument).
 - **À faire (driver)** : (1) corriger 0x60=0, 0x64=-1 ; (2) 0x58 non-nul (candidat 1, accepté au getcap/setenv) ;
   (3) PAS besoin de rejouer la fenêtre 03. Re-run matériel = go Albert (classe neuve).
+
+## 2026-12-06 — J15 — ★ CREATE_KEYBAG NATIF RÉUSSI (mur J4 franchi) ★ (run matériel, ALARM, go Albert)
+- Run `pending/j15_sks_create_keybag_fixed.sh` (create-only, sweep « albert », handle_y balayé {0,1,-1}, allow_sks=8).
+  Log `logs/20261206-160920_j15-sks-create-keybag-fixed`. Store sauvegardé `…-230441.avant-j15-160920`.
+- **VU (matériel, n=1)** : boot SEPOS, xART frais, sks/skdl/scrd ouverts, getcap RÉPONDU (v2), set_env ACCEPTÉ, sbio VIVANT.
+  create_keybag (corps corrigé : disc 1, **0x60=0, 0x64=0xffffffff**, blob « albert » 6 o) :
+    - essai n°1 `handle_y=0` → `< TAG 0x81 PARAM 0xf5 (-0xb)` = ÉCHEC (comme J10-J14) ;
+    - essai n°2 **`handle_y=1` → `< TAG 0x81 PARAM 0x00 DATA 0x005c0000` = SUCCÈS**, handle **0x00000001** rendu à OOL B +0x58.
+  Sweep stoppé au 1er succès (jamais >1 keybag). **0 SAVE** (store inchangé, service réactivable). Pas de panic, Mac sain.
+- **INTERPRÉTÉ** : le mur -0xb de J10→J14 venait de DEUX bugs cumulés côté AP, tous deux corrigés en J15 :
+  (1) inversion `0x60`/`0x64` (on envoyait 0xffffffff/0 au lieu de 0/0xffffffff — erreur table §11, cause franche) ;
+  (2) `handle_y` (OOL 0x58) **nul** : le SEP exige un handle non-nul (handle_y=0 → -0xb, handle_y=1 → OK). handle_y est
+  un identifiant de handle **choisi par l'AP** (macOS y laissait un pointeur résiduel) → **aucune identité macOS requise :
+  la création native d'un keybag est possible de bout en bout sous Linux.** C'est le verrou qui bloquait tout depuis J10.
+- SUITE (code à câbler, non fait) : `copy_keybag` (0x02) puis `make_system_keybag` (0x0d) sur ce handle pour lier
+  l'identité d'appareil (séquence macOS VU 12-06), puis enrôlement/match. Chaque étape = classe neuve → go Albert + reboot.
