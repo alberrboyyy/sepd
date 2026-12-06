@@ -193,5 +193,117 @@ userclient/coreauthd. Les entrées exactes (arg2/arg3, forme du secret) ne sont 
   coreauthd reste à faire (remonter apfs-fuse/ipsw).
 - **Nonce/session exacts = INCONNU** : l'anti-rejeu est DÉDUIT du vocabulaire ACL, pas lu dans un flux.
 - Rien ici n'est `vérifié` (statut matériel) : tout fait binaire est `source: kext`/`source: userland`.
+
+---
+
+## 7. (2026-12-06) Recoupement OOL capturé : token+ACM tels qu'émis — corrige §0 (source: kext + VU trace)
+
+2026-12-06 — reverseur (Opus 4.8, capstone). **Nouveauté décisive** : la trace
+`traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll` a **capturé l'OOL EP 0x08 ET EP 0x12** (répertoire
+`sep.log.ool/`, fichiers `<seq>_<ep>_<A|B>.bin` ; `seq` = n° du message mailbox = index(0-based)+1). **C'est la première
+fois que le contenu OOL 0x12 est lisible** (les §0-6 et `sks_protocol.md` disaient « OOL 0x12 jamais capturé »). J'ai donc
+pu recouper, octet près, ce que §0 ne faisait que déduire — et le résultat **corrige la thèse « le token est forgé par le
+SEP via `authentication_token_create` »** pour le chemin réellement emprunté par cet enrôlement.
+**Portée : FORME uniquement. Tout blob sensible (token, secret, clé, UUID, contexte ACM) est masqué (seul un hash
+tronqué/une longueur est noté). Aucun octet de secret extrait.** Convention VU/INTERPRÉTÉ/INCONNU.
+
+### 7.1 Ce qui N'EST PAS émis — VU (trace entière)
+- **`authentication_token_create` (TAG fil 0x1c) est ABSENT de toute la trace** (0 occurrence de `EP=0x12 TAG=0x1c`,
+  tous marks confondus : login, création de compte, enroll, unlock, refus). Le mapping TAG 0x1c = `authentication_token_create`
+  est VU (table `_get_process_table`, `sks_ipc_negotiation.md` §2). → **Le chemin CredentialSet (`usingAuthToken=0`,
+  le cas réel de cet enrôlement) ne fait PAS forger de jeton par le keystore.** La thèse §0 vaut, au mieux, pour le
+  chemin `usingAuthToken=1` (non exercé ici) ; elle ne décrit pas la production du CredentialSet.
+- **`ACMContextCreate` n'est PAS une op EP 0x12.** Désassemblage de `_LibCall_ACMContextCreate`
+  (@0xfffffe00092fabc8, bundle **`com.apple.driver.AppleCredentialManager`**, VU) : il invoque un transport RMIO
+  (`blraa x24,x17` disc `0xc82`, sélecteur `w1=0x24`) et renvoie un `ACMHandleWithPayload` (chaîne VU). C'est donc une
+  op du **SEP endpoint `scrd` (EP 0x0a)**, pas du keystore `sks` (EP 0x12). Son OOL **n'a pas été capturé** (tracer
+  `ool=on(eps=0x08,0x12)`) → **forme octet du contexte ACM = toujours INCONNUE côté fil.** Ce qui est VU : les ops
+  `scrd` encadrent l'enroll (TAG mailbox `0x01`, TYPE = sélecteur RMIO) ; 212 requêtes `scrd` TAG 0x01 sur la trace.
+
+### 7.2 D'où vient réellement le CredentialSet (le token 16 o du 0x03) — VU (trace, recoupement d'octets)
+Le token 16 o de `enroll_indata_v2_t` (+0x10, sbio 0x03, seq 3329, userID 502, `usingAuthToken=0`, `tokenLength=16`) a
+été recherché (par **égalité d'octets**, jamais imprimé) dans tout l'OOL capturé. **Il apparaît exactement là** (VU) :
+
+| seq | ts | EP | op | offset | rôle |
+|---|---|---|---|---|---|
+| 3319 | 1796517204.9 | 0x12 | **`verify_secret` (TAG 0x21)**, requête | +0x74 | **blob #2 de la requête verify_secret** |
+| 3329 | 1796517205.0 | 0x08 | **`commandStartEnroll` (0x03)** | +0x2c (=gt +0x1c+0x10) | champ `token`/CredentialSet |
+| 3536 | 1796517271.1 | 0x08 | **`commandStartMatch` (0x27)** | +0x38 | dans le **contexte ACM** passé par 0x27 |
+| 3556,3576,3596,… | enroll | 0x08 | **0x06** (`_lastImageProcessingParams`) | +0xb3 | dans le **bloc contexte ACM** (+0x4c.., cf. `sbio_enroll.md` §10.3) |
+
+→ **Il n'y a qu'UN seul credential de 16 o**, et c'est l'AP (coreauthd/ACM) qui le détient : il est **présenté au
+keystore** (blob #2 de `verify_secret`), **recopié tel quel** dans le CredentialSet du 0x03, et **embarqué dans le
+contexte ACM** véhiculé par 0x27 puis 0x06. **Du point de vue du keystore (EP 0x12), c'est une ENTRÉE, pas une sortie** :
+il n'apparaît dans **aucune réponse** `<` (la réponse de `verify_secret`, seq 3320, = en-tête + état, 0x60 o, sans token).
+Son origine amont (scrd/`ACMCredentialCreate` @0x92fc690, ou génération locale coreauthd) **n'est pas tracée** (OOL scrd
+absent) → **INTERPRÉTÉ** ; ce qui est **VU** = c'est un input AP commun à verify_secret + 0x03 + contexte ACM.
+
+### 7.3 `verify_secret` (TAG 0x21) — forme VU (le vrai point d'unlock+credential)
+Requête seq 3319 (`DATA=0x008c…`, 0x8c o), corps après l'en-tête IPC générique de 0x54 o (en-tête v2 ; digest/ts/proc
+masqués) — **VU** :
+
+| offset | champ | valeur VUE | statut |
+|---|---|---|---|
+| +0x54 | champ d'op | **1** (≠ l'état 0 des autres ops ; sens op-propre) | VU |
+| +0x58 | u64 session/req-id | `0x2db5b3bb_4fa8e8d9` (octets hauts constants dans la session, octets bas **monotones** par requête) | VU valeur ; INTERPRÉTÉ = handle de session + compteur |
+| +0x60 | u32 handle keybag | **`0xfffffe0a` = −502** (keybag de session de l'userID 502) | VU |
+| +0x64 | blob #1 | **len 0x6 (6 o)**, MASQUÉ = **secret à vérifier** (dérivé du code/passcode — INTERPRÉTÉ) | VU forme |
+| +0x70 | blob #2 | **len 0x10 (16 o)**, MASQUÉ = **le credential/token** (= CredentialSet du 0x03) | VU forme |
+| +0x84 | u32 ×2 | 0, 0 | VU |
+
+Réponse seq 3320 (0x60 o) = en-tête + champ d'op (1) + zéros → **acceptation, aucun token rendu**. **VU.**
+
+### 7.4 Le reste du trafic EP 0x12 de l'enroll = session trousseau (keychain) — forme VU
+Toutes ces ops partagent le préfixe de corps `{+0x54 état 0 ; +0x58 u64 session ; +0x60 handle keybag −502}`
+puis des champs propres (VU) :
+
+| op (TAG) | requête (forme VU) | réponse (forme VU) | lecture |
+|---|---|---|---|
+| `copy_keybag_uuid` (0x06) | préfixe seul | blob[0x10] = **UUID keybag** (constant `d9aa16a0…` sur toute la trace, MASQUÉ) | identité du keybag user (16 o), ≠ le token |
+| `kc_wrap` (0x08) | +0x64 u32 classe=**7** + blob[0x20]=clé 32 o (MASQUÉ) + blob[0] vide | blob[0x28]=**40 o enveloppés** + u32 classe=7 | wrap AES (32→40) d'items trousseau sous le keybag user |
+| `kc_unwrap` (0x45) | +0x64 blob[0x7]=contexte 7 o (MASQUÉ) + blob ~0x28=blob enveloppé | blob[0x20]=clé 32 o + blob[0x10]=16 o annexes (MASQUÉS) | unwrap inverse (40→32) |
+| `get_device_state` (0x19) | préfixe court (0x68) | 0xd8 (état keybag/verrou) | polling d'état, le plus fréquent |
+
+→ Ce bloc est l'**activité trousseau normale de securityd/coreauthd** qui accompagne la création du credential bio
+**après** l'unlock keybag ; ce n'est **pas** une forge de jeton.
+
+### 7.5 Séquence ORDONNÉE réelle (AP→SEP) pour obtenir l'autorisation d'enroll — VU (trace)
+```
+  (keybag déjà déverrouillé : prérequis, cf. l'autre reverse ; passcode credential posé AVANT)
+  EP 0x12  get_device_state (0x19)                     poll d'état
+  EP 0x12  verify_secret (0x21)   req{ handle=-502, secret[6o], credential[16o] }  → resp état-only   [VU]
+  EP 0x0a  scrd RMIO (TAG 0x01)   (ACMContextCreate/…, OOL NON capturé)            → ACMHandleWithPayload [VU présence]
+  EP 0x08  sbio 0x03 commandStartEnroll  enroll_indata{ userID=502, usingAuthToken=0, tokenLength=16, token=credential[16o] }  [VU]
+  EP 0x08  sbio 0x27 commandStartMatch   matchInit.acmContext (contient le credential[16o])            [VU]
+  … boucle de poses : 0x23→0x06(acmContext)→0x65→0x07→0x28→0x08→0x22 …
+```
+
+### 7.6 Ce qu'un driver natif doit fournir / ce que le SEP rend — synthèse
+- **À fournir (entrées AP)** : (a) un **handle keybag de session** (ici −502, attribué par le SEP à l'unlock — **non
+  reproductible en dur**) ; (b) un **u64 de session/req-id** (idem, attribué à l'ouverture de session) ; (c) le **secret
+  6 o** (dérivé du passcode) pour `verify_secret` ; (d) **le credential 16 o** (CredentialSet), que l'AP détient depuis
+  la couche ACM/coreauthd (origine scrd/local — opaque ici), à placer **identiquement** dans `verify_secret` blob #2, le
+  CredentialSet du 0x03, et le contexte ACM des 0x27/0x06.
+- **Ce que le SEP rend d'exploitable** : sur EP 0x12, **rien de neuf** pour le token — `verify_secret` ne renvoie qu'un
+  **état** (accepté). L'UUID keybag (0x06) et les wraps (0x08/0x45) sont du trousseau. **Le contexte ACM externe** est
+  rendu par **scrd (EP 0x0a)**, forme non capturée.
+- **Correspondance 0x03/0x27** : le même credential 16 o VU dans `verify_secret` = le `token` du 0x03 = le fragment
+  intégré au contexte ACM des 0x27/0x06. **Un seul objet à obtenir**, pas deux (pas de jeton + ACM séparés sur 0x12).
+
+### 7.7 VU vs INTERPRÉTÉ vs opaque (honnêteté)
+- **VU (trace)** : absence totale de 0x1c ; le credential 16 o = input partagé verify_secret↔0x03↔ACM ; formes
+  de `verify_secret`/`kc_wrap`/`kc_unwrap`/`copy_keybag_uuid`/`get_device_state` ; handle keybag −502 ; u64 session.
+- **VU (kext)** : `ACMContextCreate`/`ACMCredentialCreate` vivent dans `AppleCredentialManager` (transport RMIO, EP 0x0a
+  `scrd`), pas dans le keystore.
+- **INTERPRÉTÉ** : rôle secret-6o = passcode ; u64 = session+compteur ; origine amont du credential 16 o (scrd/coreauthd).
+- **OPAQUE / pilotable** : la **forme octet du contexte ACM** (OOL scrd non capturé) et la **fabrication du credential
+  16 o** restent opaques — mais **pilotables** une fois la session keystore ouverte et le keybag déverrouillé (prérequis
+  traité par l'autre reverse). Le mur n'est donc **pas** « forger un jeton SEP » (il n'y en a pas sur 0x12 pour ce
+  chemin) ; c'est **obtenir le credential 16 o de la couche ACM et ouvrir une session keystore déverrouillée**.
+- **INCONNU** : capter l'OOL `scrd` (EP 0x0a) trancherait la forme du contexte ACM ; une trace avec `eps=…,0x0a` le
+  donnerait (lecture seule). Rien ici n'est `vérifié` (binaire + trace hors-ligne).
+
+*Reverseur, 2026-12-06. `source: kext` = `macos/kernel.macho` ; VU trace = `20261206-012002_…-enroll` (OOL inclus).
+Aucune clé/secret/credential/UUID/octet de contexte ACM extrait — formes et hashes tronqués uniquement.*
 </content>
 </invoke>

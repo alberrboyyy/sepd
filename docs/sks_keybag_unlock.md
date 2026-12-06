@@ -179,9 +179,138 @@ politique interne au SEP** (le kext ne lit jamais, à la réception, un verdict 
 **matériel** (classe neuve → go d'Albert), pas au désassemblage.
 
 ### Points ouverts (honnêtes)
-- Contenu octet des OOL 0x32/0x48/0x41/0x18 : **jamais capturé** (seules les tailles/sélecteurs sont VU).
+- Contenu octet des OOL 0x32/0x48/0x41/0x18 : **jamais capturé** (seules les tailles/sélecteurs sont VU). → **LEVÉ 2026-12-06** (OOL 0x12 enfin capturé, §6).
 - Valeur « absent » rendue par `fv_get_blob_state` : INCONNU.
-- Format du blob d'entrée de `create_keybag` : INCONNU.
+- Format du blob d'entrée de `create_keybag` : INCONNU. → **PRÉCISÉ 2026-12-06** (§6.4 : variante 1 porte un **secret/passcode**).
 - `make_system_keybag` déclenche-t-il un SAVE xART ? survit-il à un reboot ? INCONNU (hors bundle).
 - Le SEP ungate-t-il sbio sur un keybag créé par Linux, ou exige-t-il le keybag d'identité d'appareil d'origine ? INCONNU.
 - 0x32/0x48/0x41/0x18 réellement contournables au bring-up (le SEP accepte-t-il la suite sans eux) ? À tester (go d'Albert).
+
+---
+
+## 6. 2026-12-06 — OOL 0x12 CAPTURÉ : séquence de déverrouillage décodée **sur le fil** (`source: kext` + VU trace)
+
+Agent reverseur (ALARM, Opus 4.8, capstone, hors-ligne, lecture seule). **Nouveauté majeure** : la capture
+`traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll/` a **enfin dumpé les tampons OOL A/B de l'EP 0x12**
+(`sep.log.ool/*_12_A.bin` = requête AP→SEP, `*_12_B.bin` = réponse). Tous les `INCONNU « OOL 0x12 jamais capturé »`
+des sessions précédentes sont donc **tranchés au niveau octet**. Trace sous **hyperviseur macOS 13.x**
+(`meta.txt kernel: macos/kernel.macho`) → le binaire de référence `macos/kernel.macho` **correspond exactement** à la
+trace, ce qui fiabilise tous les recoupements. Convention : **VU** = lu dans la trace (octets) ou au désassemblage ;
+**DÉDUIT** = interprété ; **INCONNU** = non tranché. **Aucun secret extrait** : les octets de credential/clé vus dans
+les corps sont **rédigés** (jamais recopiés ici) ; le **short name** de compte (identifiant, non secret) est, lui,
+déjà documenté ailleurs dans le repo (`messages.md` §A) donc cité tel quel.
+
+> **Auto-correction honnête** : un premier jet de cette section lisait le blob ASCII des corps keybag comme « le
+> passcode » → **FAUX**. Recoupé avec l'analyse existante (`messages.md` §A, `applekeystored_identity.md`) : ce blob
+> ASCII est le **short name du compte** (identifiant d'utilisateur), **pas** un secret. Le **mot de passe en clair
+> n'apparaît JAMAIS sur l'EP 0x12.** La présente version corrige le verdict.
+
+### 6.1 Table TAG fil → opération — VU (table d'ops du binaire)
+`_get_process_table` (@0xfffffe00099757b4) → table @0xfffffe0007dc6c18, 0x54 entrées de 0x48 o ; entrée[code]+0x10 =
+pointeur (fixup chaîné, rebase `0xfffffe0007004000`) → codeur `_code_ipc_<nom>`. Mapping **VU** (recoupe les tailles de
+la trace) :
+
+| TAG | op | TAG | op | TAG | op |
+|---|---|---|---|---|---|
+| 0x01 | create_keybag | 0x08 | kc_wrap | 0x21 | **verify_secret** |
+| 0x02 | copy_keybag | 0x09 | unwrap_pfk_data | 0x22 | perform_operation |
+| 0x03 | load_keybag | 0x0a | null_d_key | 0x23 | get_configuration |
+| **0x04** | **change_lock_state** | 0x0d | make_system_keybag | 0x24 | set_configuration |
+| 0x05 | unload_keybag | 0x10 | new_pfk_data | 0x41 | fv_unwrap_vek |
+| 0x06 | copy_keybag_uuid | **0x18** | **device_state_transition** | 0x45 | kc_unwrap |
+| 0x07 | **change_secret** | 0x19 | get_device_state | 0x48 | fv_get_blob_state |
+
+(Corrige les incertitudes de `sks_protocol.md` §1.3 : 0x04 = change_lock_state, 0x21 = verify_secret, 0x07 = change_secret.)
+
+### 6.2 Grille des corps keybag (après en-tête IPC 0x54, little-endian) — VU
+Offsets **fil**. Le 1er blob `{len,data}` est toujours le **short name** du compte (ASCII, identifiant **non secret**).
+Les secrets (quand il y en a) sont des **blobs binaires** séparés (rédigés) :
+
+| offset | create_keybag (0x01, variante 1) | change_lock_state (0x04, unlock) | device_state_transition (0x18, unlock) | verify_secret (0x21) |
+|---|---|---|---|---|
+| +0x54 | 1 (discriminant variante) | 0 (état) | 0 (état) | 1 (discriminant) |
+| +0x58 | u64 session (lot parent) | u64 session | u64 session | u64 session |
+| +0x60 | 0 | **handle keybag** (ex. -502) | **handle keybag** (ex. -501) | **handle keybag** (-501/-502) |
+| +0x64 | **-1** (alloue neuf) | **cible verrou = 0** (UNLOCK) | **cible = 0** (unlock) | blob#1 len |
+| +0x68 | blob#1 = **short name** | blob = **short name** | u64 = 0 (réservé) | blob#1 = **short name** |
+| +0x70 | blob#2 len=0 (pas d'import) | — | blob = **short name** | (si présent) blob#2 len=0x10 = **credential 16 o (binaire, rédigé)** |
+
+Recoupe les signatures C++ **symbolisées** (VU) : `change_lock_state(u64 handle,int,int,int*,const void* secret,uint len)`
+@0x9958e70, `create_keybag(u64,uint,const u8*,uint,const u8*,uint,int*,int)` @0x99595c0 (**deux** couples `{ptr,len}`),
+`unlock_the_device(…,OSData* secret,…)` @0x9954ad0. **NB** : le paramètre nommé `secret` de ces API porte, **dans la
+trace**, le **short name** (pas le mot de passe) ; le credential réel entre par un **autre canal** (6.3). La grille
+d'octets de 0x18 recoupe celle dérivée à l'aveugle en 27.2.1 (`sks_unlock_token.md` §1.3) — **désormais VU sur le fil**.
+
+### 6.3 OÙ entre le vrai credential — VU (le mot de passe clair n'est JAMAIS sur 0x12)
+Les deux déverrouillages observés (keybag existant **et** keybag neuf) sont **précédés et conditionnés** par
+`fv_unwrap_vek` (0x41) qui, lui, **porte le matériel de clé FileVault** (VU, corps `001704_12_A`) :
+- blob DER `aks_params` (SET/SEQ, clé `options`, OCTET STRING) ;
+- le **short name** (ASCII) ;
+- **deux enregistrements de clé enveloppés** (DER, ~0xa1 et ~0x8b o, structures `30 81 … 80 01 … 81 20/10 …`) = le
+  **VEK/KEK du volume APFS**, **scellés, lus du disque macOS** (secrets — **rédigés**, non recopiés).
+
+→ C'est `fv_unwrap_vek` qui **authentifie la session** (via les blobs de volume dérivés du mot de passe côté
+APFS/CoreStorage **userland**, pas sur 0x12). Les `change_lock_state`/`device_state_transition` qui suivent ne portent
+**que le short name** et **chevauchent cette session déjà authentifiée** → ils émettent la **notif unlock `< TAG 0x00`**.
+Un **credential binaire 16 o** apparaît en plus dans le `verify_secret` d'enrôlement (`003319_12_A`, win04) : c'est un
+**secret dérivé** (digest/handle, **rédigé**) calculé **userland (ACM/securityd)** avant d'arriver au keystore — sa
+**dérivation n'est PAS visible sur 0x12**.
+
+### 6.4 Les DEUX séquences observées — VU trace
+**(A) Keybag EXISTANT (login admin, fen.01, handle -501 = uid 501, DÉDUIT)** :
+`fv_unwrap_vek`(0x41, `000547`) → notif unlock volume → `load_keybag`(0x03, `000592`, 0x678 o = blob keybag du disque)
+→ `make_system_keybag`(0x0d) → `unload_keybag`(0x05) → `change_lock_state`(0x04) → **`device_state_transition`(0x18,
+`000600`)** (handle -501, cible 0, short name) → **notif unlock `< TAG 0x00 TYPE 0x01`**.
+
+**(B) Keybag NEUF (login compte neuf, fen.03, handle -502 = uid 502, DÉDUIT)** :
+`fv_unwrap_vek`(0x41, `001704`, porte VEK/KEK du volume partagé) → notif unlock → **`create_keybag`(0x01, `001759`,
+variante 1)** (handle -1 = alloue, blob#1 = short name, blob#2 vide — **aucun secret posé dans le create**) → `copy_keybag`
+(0x02, resp 0x5dc/0x654 = le blob keybag) → `make_system_keybag`(0x0d, handle -502) → **`change_lock_state`(0x04,
+`001769`)** (handle -502, cible 0, short name) → **notif unlock `< TAG 0x00 TYPE 0x01`** + `< TAG 0x04 TYPE 0x01`.
+
+Les deux chemins sont **ancrés sur `fv_unwrap_vek` (FileVault)**. Aucun déverrouillage « passcode direct, sans FileVault »
+n'est observé (le Mac de test est FileVault-activé : tout login passe par 0x41).
+
+### 6.5 VERDICT (mission) — nuancé et honnête
+- **Le mot de passe en clair n'est JAMAIS sur l'EP 0x12.** Donc l'idée « passer le passcode comme OCTET STRING brut et
+  déverrouiller » n'est **pas** ce que fait macOS. Le blob ASCII des corps keybag = **short name** (identifiant
+  reproductible, non secret).
+- **Rejouer la séquence macOS = NON (confirme et renforce §5).** Le seul chemin de déverrouillage observé
+  **passe par `fv_unwrap_vek` (0x41)**, qui porte des **enregistrements de clé FileVault scellés, propres au volume
+  APFS macOS, lus du disque** — **absents sous Linux** (pas de volume FileVault) et secrets. Les `0x04`/`0x18` qui
+  émettent la notif unlock ne font que **chevaucher la session déjà authentifiée par 0x41** ; isolés, rien ne prouve
+  qu'ils déverrouillent.
+- **Lien avec SecureToken / secret macOS : partiellement OUI.** Le credential effectif est soit (a) des blobs de volume
+  dérivés du mot de passe **côté userland/APFS** (SecureToken/CoreStorage), soit (b) un **credential binaire 16 o dérivé
+  userland (ACM)** — **dans les deux cas la dérivation est hors 0x12**, donc **non tranchable par ce binaire** et
+  potentiellement liée à un état macOS non reproductible tel quel.
+- **Chemin natif alternatif = PLAUSIBLE mais NON DÉMONTRÉ.** La **grammaire** des ops existe pour poser un secret puis
+  déverrouiller **sans** FileVault : `change_secret` (**0x07**, VU) pour poser un secret sur notre keybag natif (créé
+  variante 4, sans secret), puis `change_lock_state` (**0x04**, cible 0) ou `device_state_transition` (**0x18**) avec le
+  credential correspondant. **MAIS** : (i) ce chemin n'est **jamais observé** dans la trace ; (ii) la **forme octet du
+  secret** attendu par `change_secret`/l'unlock **sans** FileVault est **INCONNUE** (jamais capturée — le seul secret
+  binaire vu, les 16 o du `verify_secret`, vient de l'ACM userland) ; (iii) savoir si ce secret est **dérivable d'un mot
+  de passe sur l'AP** ou exige l'**ACM/SecureToken** = **INCONNU** (hors binaire SKS).
+- **Donc : unlock natif du keybag REPRODUCTIBLE = INCERTAIN (penche NON par copie, PEUT-ÊTRE par la voie
+  `change_secret`+`change_lock_state`).** Reproductible : le **transport 0x12**, les **grilles d'octets**, le **short
+  name**, les **TAG/cibles**. **Non reproductible / non tranché** : le **matériel de credential** (blobs FileVault de
+  volume = mur dur ; ou credential ACM 16 o = dérivation userland inconnue). Le mur est **le credential, pas le
+  transport**.
+
+### 6.6 PROCHAIN VERROU (correction importante) — `authentication_token_create` (0x1c) JAMAIS émis
+`authentication_token_create` (**TAG 0x1c**) **n'apparaît nulle part dans toute la capture — y compris pendant
+l'enrôlement Touch ID RÉUSSI** (fen.04 : l'EP 0x12 ne voit que `copy_keybag_uuid` 0x06, `kc_wrap` 0x08, `get_device_state`
+0x19, `kc_unwrap` 0x45 — **aucun** 0x1c, **aucun** 0x18, et un `verify_secret` 0x21 OK portant le credential 16 o). →
+L'hypothèse « enrôlement = faire forger un AuthToken par le SEP via SKS 0x1c » (`acm_token.md`, `sks_unlock_token.md`,
+commit « verrou = forge keystore ») est **à REVOIR** : sur ce matériel l'enrôlement s'est fait **sans** 0x1c. Le jeton de
+`commandStartEnroll` provient d'un **autre chemin** (probable : le **credential issu du `verify_secret`**/de l'unlock, et
+le `kc_wrap`/`kc_unwrap` 0x08/0x45 qui emballe la clé bio dans le keybag — `messages.md` §B). **À instruire sur les OOL
+0x12 de la fen.04, désormais disponibles.** C'est le vrai prochain verrou.
+
+### 6.7 Points ouverts (honnêtes)
+- Forme octet de `change_secret` (0x07) et d'un unlock **sans FileVault** : **INCONNU** (jamais tracé).
+- Le credential binaire 16 o (`verify_secret` win04) : dérivable d'un mot de passe sur l'AP, ou ACM/SecureToken ? **INCONNU** (dérivation userland, hors 0x12).
+- `fv_unwrap_vek` (0x41) est-il un **préalable obligatoire** à l'acceptation du keybag utilisateur, ou contournable en seal frais natif ? **INCONNU** (seul chemin observé = via FileVault).
+- Le SEP acceptera-t-il `create_keybag`/`change_secret`/unlock **natifs** (hors userclient macOS) ? **matériel** (classe neuve → go d'Albert).
+- Jeton d'enrôlement sans 0x1c (6.6) : d'où vient-il ? **À reverser sur les OOL 0x12 fen.04.**
+- Rien ici n'est `vérifié` (statut matériel) : tout est `source: kext` + VU trace.
