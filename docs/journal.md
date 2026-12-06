@@ -3860,3 +3860,17 @@ Vu / fait :
   par `xart_gate`) — attendu, macOS sacrifiable. Classe neuve (copy + persistance d'identité) → **1er run = go d'Albert + reboot**.
 - **INCONNU (→ go Albert)** : handle_y doit-il être le MÊME pour les 3 ops ? copy est-il obligatoire avant make_system ?
   l'identité est-elle liée au short-name/-uid exact ? (docs/sks_native_plan.md §J16.4).
+
+## 2026-12-06 — J16 — ★★ VOIE IDENTITÉ COMPLÈTE NATIVE RÉUSSIE (create+copy+make_system) ★★ (run matériel, ALARM, go Albert)
+- Run `pending/j16_sks_make_system.sh` (allow_sks=9, run --identity ; compte « albert », uid 1000, handle_y=1).
+  Log `logs/20261206-171309_j16-sks-make-system`. Store sauvegardé `…-230441.avant-j16-171309`.
+  (1er essai 170930 avait échoué probe -22 : garde allow_sks restée à 0..8 ; corrigée 0..9, commit 7334563.)
+- **VU (matériel, n=1)** — enchaînement dans UN run, tous PARAM 0 :
+  - getcap RÉPONDU (v2), set_env ACCEPTÉ ;
+  - `> create_keybag` (corps J15 : disc 1, 0x60=0, 0x64=0xffffffff, blob « albert », handle_y=1) → `< TAG 0x81 PARAM 0` handle **0x1** (OOL B +0x58) ;
+  - `> copy_keybag` (TAG 0x02, état 0, handle_y 1, handle chargé 0x1 réinjecté par le noyau) → `< TAG 0x82 PARAM 0 DATA 0x05dc0000` = **keybag sérialisé 0x5dc o rendu** (tags DATA/VERS/TYPE/UUID) ;
+  - `> make_system_keybag` (TAG 0x0d, TYPE 0x05, état 0, handle chargé 0x1, **neg_uid 0xfffffc18 = -1000**, blob vide) → `< TAG 0x8d PARAM 0 DATA 0x00580001` = **« marqué system »** ;
+  - sbio VIVANT. **0 SAVE** (store inchangé).
+- **INTERPRÉTÉ** : la voie d'identité d'appareil du keystore (create → copy → make_system) fonctionne **entièrement en natif sous Linux**, sans macOS. C'était LE verrou du projet (mur J4/keybag, bloquant depuis J10). Les octets copy/make_system étaient corrects dans sep-proto (vérifiés au hexdump 001763/001765, pas d'inversion cette fois). handle_y=1 réutilisé pour les 3 ops (OK).
+- **0 SAVE ⇒ identité NON persistée** ce run (pas scellée xART) : elle vit dans l'état SEP courant, perdue au reboot. La persistance viendra avec l'enrôlement (qui, lui, déclenche des SAVE, cf. capture 12-06 / handler_0x13.md §6).
+- SUITE (phase enrôlement, nécessite session humaine) : init capteur complète (chemin J8, sbio déjà vivant) → `handleEnrollment` (0x08) avec doigt → export gabarit (0x6c) → match (0x09). Puis persistance + intégration libfprint/PAM. Chaque classe neuve = go Albert ; le match = doigt = EXPÉRIENCE HUMAINE.

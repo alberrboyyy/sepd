@@ -1,0 +1,1 @@
+voie identité : compte « albert » uid=1000 handle_y=1 (défauts J15) ; create → copy → make_system
