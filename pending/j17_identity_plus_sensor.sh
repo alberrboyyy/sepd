@@ -116,7 +116,7 @@ grep -q "^allow_sbio_params:.*3 = " <<<"$PARM" || die "$J17/sep_native.ko sans a
 grep -q "^sbio_open:" <<<"$PARM" || die "$J17/sep_native.ko sans sbio_open"
 # Outils userland. sks_setenv : le support de `run --identity` est garanti par la sha256 épinglée (WANT_SKS = binaire
 # J16/J17 relu ; l'usage ne liste pas les sous-options). sbiod : --upto pass2 est visible dans l'usage (comme j5c).
-"$J17/sbiod" 2>&1 | grep -q -- "pass2" || die "$J17/sbiod sans --upto pass2 (binaire J5c/J8 ?)"
+{ "$J17/sbiod" 2>&1 || true; } | grep -q -- "pass2" || die "$J17/sbiod sans --upto pass2 (binaire J5c/J8 ?)"
 
 # --- état fraîch + service désactivé -------------------------------------------------------------------------------
 [ -e /etc/sep-touchid/disabled ] || die "/etc/sep-touchid/disabled absent : désactiver le service (touch) puis reboot d'abord"
