@@ -211,3 +211,126 @@ Flot principal (VU) :
 *Rédigé par le reverseur, 2026-11-22. Aucune donnée biométrique/clé/gabarit extraite. Tout `source: kext`
 (lecture hors-ligne de `macos/kernel.macho`). VU = lu dans le binaire ; hypothèse = interprétation de rôle.
 Aucune expérience matérielle → rien n'est `vérifié`.*
+
+---
+
+## 10. (2026-12-06) Passe d'enrôlement RÉELLE recoupée trace↔binaire : armement, producteur du 0x06, 0x28
+
+2026-12-06 — reverseur (Opus 4.8). Nouvelle **trace d'enrôlement complète** disponible :
+`traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll` (création d'un nouveau compte userID 502 puis enrôlement
+Touch ID, fenêtre `04_touchid_enroll`). **Première trace où l'on VOIT une passe d'enrôlement sur le fil** (les §3-9
+ci-dessus étaient kext-seul + matchs). But : trancher si le payload `0x06` et l'armement enroll sont **reproductibles
+côté AP**. Sources : trace (VU) + `macos/kernel.macho` bundle `com.apple.driver.AppleMesaSEPDriver` (source: kext) +
+`docs/acm_token.md` / `docs/biometrickit_protocol.md`. Rien lancé, rien `vérifié`.
+
+### 10.1 La séquence d'une passe d'enrôlement — VU (trace, fenêtre enroll)
+
+Chaque pose, répétée 13× dans cette trace, est **exactement** (une transaction `type=0xfc` par opcode) :
+```
+0x23 → 0x06 → 0x65 (0x7200 o, 2 frags fe/fd) → 0x07 → 0x28 → 0x08 (handleEnrollment) → 0x22
+```
+C'est la **même micro-séquence que le match** (sbio_sequence §3) **plus un `0x28`** inséré entre 0x07 et 0x08.
+Le `0x1e` du match est **absent** des passes d'enroll (remplacé par 0x28). **VU.**
+
+### 10.2 CE QUI ARME l'enroll = `0x03` (commandStartEnroll), BIEN émis sur le fil — VU (corrige une hypothèse)
+
+**Correction d'une crainte de la mission** (« le 0x03 n'est pas émis par macOS ») : il **l'EST**. Un **unique** `0x03`
+apparaît dans toute la trace, **~53 s avant la 1re pose** (pas juste avant), **accepté** (réponse `TAG=0xfc`, pas
+`0xff`). Son OOL (payload `gt_packet_t` +0x1c, `enroll_indata_v2_t` 0x44 o) lu en trace — **VU** :
+
+| champ | offset struct | valeur VUE (trace) |
+|---|---|---|
+| flags | +0x00 | 0 |
+| userID | +0x04 | **502 (0x1f6)** = le nouveau compte |
+| usingAuthToken | +0x08 | **0 → CredentialSet** (pas AuthToken) |
+| tokenLength | +0x0c | **16** |
+| token/credential | +0x10 | **16 octets NON nuls** (valeur non extraite) |
+
+→ L'armement 0x03 **porte un CredentialSet valide non nul** (contraste avec le J6a nul → `0xff`). Il est **précédé et
+suivi d'une rafale EP 0x12** (keystore IPC : TAG 0x19/0x08/0x45, TYPE séquentiel 0xe0→0xf9 = numéros d'IPC SKS). Donc
+l'armement réel = `déblocage/activité keystore (EP 0x12)` **puis** `0x03 + CredentialSet`. **VU.** L'enroll n'est donc
+PAS armé par un opcode sbio « caché » ; il l'est par `0x03`, dont la **charge** est le mur (cf. 10.4).
+
+### 10.3 PRODUCTEUR du `0x06` (`_lastImageProcessingParams`) — source: kext (décisif)
+
+Chaîne de construction établie dans le binaire (asserts VU dans `com.apple.driver.AppleMesaSEPDriver`) :
+
+- `asyncCaptureHandler` (0xfffffe0009785f10) **construit et émet le `0x06`** : il lit le membre
+  `_lastImageProcessingParams` (**ptr `[this+0x1dc8]`, longueur `[this+0x1dd0]`**, VU) et l'envoie comme payload du
+  `gt_packet_t` 0x06. Dans cette même branche, il **assert `_lastImageProcessingParams` ET `_matchFlagsACMContextLength`**
+  (chaînes VU) → le payload 0x06 **inclut un contexte ACM** (longueur + octets).
+- `commandStartMatch` (0xfffffe0009790d8c, opcode **0x27**) **peuple ces membres** depuis son argument userspace
+  `matchInit` : asserts VU `matchInit->data.acmContext.length` et `matchInit && matchInit->data.acmContext.length && …`,
+  flags `kMatchingFlagMatchForUnlock / …ForCredential / …ForExtendEnroll`. L'**acmContext vient donc de l'userspace**
+  (couche ACM/coreauthd), pas du SEP ni d'un registre. `commandStartMatch` est utilisé **aussi en enroll** (branche
+  « extend enrollment », chaîne `Dirt on sensor detected [during match for extend enroll…` dans `handleMatch`).
+
+**Recoupement trace↔binaire (VU, le point qui tranche).** Sur les 13 passes, j'ai comparé le payload `0x06` (hash par
+régions, **octets jamais extraits**) :
+- **en-tête +0x00..+0x4b = paramètres de traitement d'image** : quasi tout nul, deux flags octet (`+0x04`, `+0x10`) et
+  un **compteur `+0x40`** (tick monotone, **différent à chaque passe**), `+0x44` = n° de session (=5, constant),
+  `+0x48` = abandons (=0). **Reproductible AP** (flags + compteur).
+- **bloc variable +0x4c..+0xa6 (~91 o, inclut la zone haute-entropie +0x97..+0xa6 « nonce par-verrou »)** :
+  **CONSTANT sur les passes 0→6, puis change en bloc à la passe 7, et re-constant 7→12.** La bascule tombe **exactement**
+  sur le **seul `0x27` (commandStartMatch) de la fenêtre** (émis à la frontière 6/7, après la sauvegarde du 1er
+  sous-gabarit : catacomb 0x6c/0x37 + xART EP 0x13 + lockout 0x70). → **le bloc +0x4c.. est le contexte ACM rechargé par
+  `0x27`.** C'est la triangulation : `0x27 (acmContext in) → _lastImageProcessingParams → 0x06 (acmContext out)`.
+
+**Le « nonce par-verrou » est donc démystifié** : ce n'est **ni** une valeur générée par sbio/SEP qu'on lirait sur
+EP 0x08 pour la ré-émettre, **ni** un aléa libre choisi par l'AP, **ni** un registre matériel — c'est le **matériel
+de contexte ACM** (forme externe sérialisée), **produit par la pile d'auth de l'AP (coreauthd / AppleCredentialManager,
+`ACMContextCreate`)** et **validé par le keystore du SEP** (ACL liée à la base bio `bio_catacomb_uuid`/`bio_database_hash`,
+bornée en âge/usage → anti-rejeu, cf. `acm_token.md` §3). **source: kext** (chaîne de construction) + VU (trace :
+constance par session, bascule sur 0x27).
+
+**VERDICT producteur 0x06 — reproductible côté AP : OUI *mécaniquement*, mais conditionné au keystore SEP.** Le `0x06`
+lui-même est **100 % construit par l'AP** (membre driver), donc un driver natif peut le fabriquer ; **mais** sa partie
+ACM (+0x4c..) exige un **contexte ACM valide**, que seul le **SEP keystore forge** après unlock keybag. Pas
+d'octets à inventer, pas de capture à rejouer aveuglément (anti-rejeu) : il faut **obtenir le contexte ACM par le SEP**.
+
+### 10.4 `0x28` (dans `cacheCaptureData`) — rôle, charge, reproductibilité — VU + source: kext
+
+- `cacheCaptureData(bool)` (0xfffffe000979dcf8) émet trois opcodes : **0x28** (`GetLoggingType`, asserts
+  `loggingType.data` / `loggingType.size == sizeof(uint8_t)` → sortie **1 octet**), puis 0x58, 0x5a. **source: kext.**
+- **Trace (VU)** : le `0x28` de chaque passe a une **requête vide** et reçoit **`< TAG=0xff`** (trame d'erreur GT),
+  **code d'erreur = `0x16`** lu à **OOL +0x10** de la réponse. Et pourtant **l'enroll se poursuit** jusqu'au succès.
+  → le `0x28`/`GetLoggingType` est une **requête de logging bénigne, non bloquante** : le SEP répond « indisponible »
+  (0x16), le kext **tolère** l'erreur et continue vers `0x08`. **Entrée nulle → totalement reproductible / ignorable.**
+  (Ce `0x28` ≠ l'octet d'état keybag `0x28` des notifications TAG 0x01 ; homonymie, lien non établi.)
+
+### 10.5 `0x08` (handleEnrollment) et la finalisation de sous-gabarit — VU (trace)
+
+Le `0x08` d'une passe réussie déclenche, côté SEP→AP, des **notifications keybag TAG 0x01** (`TYPE 0x04/0x15/0x00/0x08`,
+DATA = userID 501/502) — cohérent avec §5 (progression + mise à jour d'état). À la **fin d'un sous-gabarit**
+(frontière 6/7), on voit la **persistance complète** : `0x6c/0x37` (catacomb), **EP 0x13** (« Saving xART », TAG
+0x29→0x2f), **0x70** (SaveBioLockoutRecord), puis `0x27` (ré-arme). **VU.** Donc un enroll natif devra, à chaque
+sous-gabarit, **router les SAVE xART (EP 0x13, route native déjà éprouvée) et persister catacomb+lockout côté AP**.
+
+### 10.6 VERDICT STRATÉGIQUE — enrôlement natif atteignable ? par quel chemin ?
+
+**Atteignable en termes de PROTOCOLE sbio (tout est piloté par l'AP), MAIS verrouillé par le même mur ACM/keystore que
+le jeton 0x03 (`acm_token.md`).** Rien de nouveau n'est « interne au SEP et non reproductible » côté *séquence* ; le seul
+secret non calculable hors SEP est l'**autorisation** (CredentialSet du 0x03 + contexte ACM du 0x06/0x27), **forgée par
+le keystore SEP après déblocage keybag**. Chemin concret pour un driver natif :
+
+1. **EP 0x12 (SKS) — le préalable jamais fait en natif** : ouvrir sks, négocier l'en-tête IPC (`get_capabilities`),
+   **débloquer le keybag** (passcode → `verify_secret`/`fv_unwrap_vek`), puis **faire forger par le SEP** (a) un
+   **CredentialSet / AuthToken** (`authentication_token_create`) et (b) un **contexte ACM** (forme externe,
+   `ACMContextCreate` + credentials). ⇒ voir `sks_native_plan.md`, `acm_token.md` §5. **C'est LE verrou restant.**
+2. **sbio `0x03`** commandStartEnroll avec `enroll_indata_v2_t` { userID, usingAuthToken, tokenLength, token=CredentialSet }
+   (format VU §10.2). Octets du credential = la sortie keystore de l'étape 1 (jamais inventés).
+3. **sbio `0x27`** commandStartMatch avec `matchInit->data.acmContext` → remplit `_lastImageProcessingParams`.
+4. **Boucle de poses (DOIGT HUMAIN)** : `0x23 → 0x06` (rejoue `_lastImageProcessingParams` : en-tête AP + contexte ACM de
+   l'étape 1/3) `→ 0x65` (image réelle, impossible à simuler) `→ 0x07 → 0x28` (bénin) `→ 0x08` (lire `enrollment_info_t`,
+   progression/complete) `→ 0x22`, **jusqu'à `enrollment_info_t.+0xbfe = complete`**.
+5. **À chaque sous-gabarit** : persister catacomb (0x6c/0x37) + **SAVE xART (EP 0x13, route native éprouvée)** + lockout
+   (0x70), puis re-`0x27`.
+
+**Prochain verrou unique et précis** : **le déblocage keybag + la forge ACM/CredentialSet sur EP 0x12** (étape 1), que
+la route native n'a **jamais** exercée en écriture. Une fois ce contexte obtenu du SEP, **le reste de l'enrôlement est du
+protocole AP déjà cartographié** (ici VU) + un doigt humain. Ce n'est pas un format à deviner : c'est une **sortie du SEP
+conditionnée à un unlock keybag**. **Rien ici n'est `vérifié`** (lecture binaire + trace hors-ligne).
+
+*Reverseur, 2026-12-06. Protocole uniquement. Aucune clé / credential / acmContext / octet d'entropie extrait (régions
+sensibles hashées, jamais imprimées). `source: kext` = `macos/kernel.macho` ; VU = lu dans la trace
+`20261206-012002_hv-13_7_8-newacct-keybag-enroll`.*

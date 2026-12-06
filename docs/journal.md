@@ -3915,3 +3915,30 @@ Vu / fait :
 - **Code (honnête, aucun émetteur neuf)** : `sep-proto::bio` — `ENROLL_CYCLE` corrigé à la séquence VU (plus de 0x1e ; 0x28/0x22 présents), ajout `ENROLL_VERIFY` + parseur read-only `parse_export` (en-tête `LTFC` du 0x6c). 0x06/0x28 restent `Payload::Unknown`. `kmod/sep_native.rs` : garde J18 levée (`allow_sks==9 && allow_sbio_relay && allow_sbio_params==3 && allow_sbio_bio==1`), en-tête de module mis à jour ; **aucun pilote d'enrôlement**. `sbiod`/`sks_setenv` inchangés (J18 = `sks_setenv run --identity` puis `sbiod run --upto enroll-start`, déjà existants).
 - **Tests hors matériel** : `sep-proto` 89 tests lib verts (2 nouveaux `bio`) ; intégration 21/22 (`step5_57_commands_on_all_captures` échoue aussi sur l'arbre PROPRE — préexistant) ; clippy 1 warning `manual_range_contains` préexistant. Pas de `.ko` compilé (rebuild ALARM = Albert).
 - **Livrables** : `pending/j18_enroll.sh` (modèle J17 + `allow_sbio_bio=1` + `--upto enroll-start` ; binaires `/home/albert/kbuild/j18` ; WANT_* = `REMPLIR_APRES_BUILD_ALARM`) ; `docs/hypotheses.md` « EXPÉRIENCE HUMAINE — sonde d'enrôlement J18 » (protocole doigt) ; `docs/sks_native_plan.md` §J18. **1er run = go d'Albert + session humaine** (classe combinée neuve + DOIGT ; SAVE xART attendu côté identité, macOS sacrifiable).
+
+## 2026-12-06 — reverseur (Opus 4.8) : passe d'enrôlement RÉELLE recoupée trace↔binaire (0x06 / armement / 0x28)
+
+Trace nouvelle `traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll` (nouveau compte uid 502 + enrôlement Touch ID) :
+**1re trace où une passe d'enroll est VUE sur le fil.** Section complète : `docs/sbio_enroll.md` §10. Corrige plusieurs
+hypothèses du journal précédent.
+
+- **`0x03` EST émis** (VU) : un unique `0x03 commandStartEnroll` ~53 s avant la 1re pose, **accepté** (`TAG=0xfc`), OOL
+  `enroll_indata_v2_t` lu : userID=502, **usingAuthToken=0 (CredentialSet)**, tokenLength=16, token = **16 o non nuls**
+  (credential réel). Précédé/suivi d'une rafale EP 0x12 (keystore IPC). ⇒ l'armement = activité keystore + `0x03` +
+  CredentialSet valide, pas un opcode caché. (Corrige « 0x03 absent du fil ».)
+- **Producteur du `0x06` tranché (source: kext + VU)** : `asyncCaptureHandler` émet le 0x06 depuis `_lastImageProcessingParams`
+  (`[this+0x1dc8]`/`+0x1dd0`), asserts `_lastImageProcessingParams` + `_matchFlagsACMContextLength` ; `commandStartMatch`
+  (opcode **0x27**) remplit ce membre depuis `matchInit->data.acmContext` fourni par l'**userspace (coreauthd/ACM)**.
+  Recoupe trace : le bloc variable du 0x06 (+0x4c..+0xa6, dont la zone « nonce par-verrou » +0x97) est **constant
+  passes 0→6, bascule à la passe 7 exactement sur le seul `0x27` de la fenêtre**. ⇒ le « nonce par-verrou » **n'est PAS**
+  une valeur SEP à lire/rejouer ni un aléa libre : c'est le **contexte ACM** (forme externe), produit par la pile d'auth
+  AP et **validé par le keystore SEP** (anti-rejeu, ACL liée à la base bio). En-tête 0x06 +0x00..+0x4b = flags image +
+  compteur = reproductible AP.
+- **`0x28` (VU + source: kext)** : `cacheCaptureData` → `GetLoggingType` (sortie 1 o) ; en trace, requête vide, réponse
+  **`TAG=0xff` code 0x16** à chaque passe, **enroll continue quand même** → query logging bénigne, non bloquante,
+  ignorable, reproductible.
+- **VERDICT** : enrôlement natif **atteignable côté protocole** (sbio 100 % piloté AP : `0x03`→`0x27`→boucle
+  `23 06 65 07 28 08 22` jusqu'à `enrollment_info_t.complete`, SAVE xART/catacomb/lockout par sous-gabarit). **Seul mur
+  restant = EP 0x12** : débloquer le keybag + faire **forger le CredentialSet + le contexte ACM par le SEP keystore**
+  (`authentication_token_create` / `ACMContextCreate`, cf. `acm_token.md` §5, `sks_native_plan.md`). Jamais exercé en
+  natif. Pas d'octets à inventer, pas de capture à rejouer (anti-rejeu). + doigt humain pour `0x65`. Rien `vérifié`.
