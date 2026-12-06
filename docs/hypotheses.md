@@ -1462,6 +1462,55 @@ Statut : PRÉPARÉE, JAMAIS LANCÉE. 1er run = « go » d'Albert **+ session hum
      /etc/sep-touchid/disabled` + reboot. ⚠️ L'identité (make_system) peut casser Touch ID macOS + FileVault (macOS
      sacrifiable, acté Albert 2026-11-22).
 
+## EXPÉRIENCE A / J19 — déverrouillage NATIF du keybag (sans FileVault) — 2026-12-06, Claude (orchestration)
+Statut : **PRÉPARÉE (protocole), CODE À FINIR, JAMAIS LANCÉE.** 1er run = **« go » d'Albert + reboot** (classe neuve :
+écriture keystore 0x12 `change_secret`/`change_lock_state`). **Pas de doigt, pas forcément le mot de passe macOS** (le
+secret est le NÔTRE). Power-cycle/reboot = Albert. C'est le **préalable dur** de l'enrôlement natif (cf. `acm_token.md`
+§6 note, `sks_keybag_unlock.md` §6.5) : prouver qu'on sait amener NOTRE keybag (créé variante 4 « sans secret » en
+J15/J16) à l'état **déverrouillé** depuis Linux, sans passer par `fv_unwrap_vek`(0x41) = blobs FileVault du volume
+(absents sous Linux).
+
+- **Pourquoi « à refaire »** : une 1re prépa avait été entamée puis interrompue par un reboot avant d'être codée/lancée.
+  On repart propre.
+
+- **Découpage en deux sous-expériences, du moins cher au plus cher (fail-closed entre les deux) :**
+  - **A1 — `change_lock_state`(0x04, cible 0) SEUL, sur notre keybag J16, sans secret posé.** N'utilise **que des octets
+    VU** (grille `sks_keybag_unlock.md` §6.2 : état 0 @+0x54, u64 session @+0x58, handle keybag @+0x60, **cible verrou = 0**
+    @+0x64, blob short name @+0x68). Question tranchée : **un keybag natif créé « sans secret » se déverrouille-t-il par
+    un simple `0x04` cible 0 (notif unlock `< TAG 0x00 TYPE 0x01`), ou le SEP exige-t-il d'abord un secret ?** C'est la
+    sonde la moins chère et **100 % codable depuis du VU** (émetteur `change_lock_state` à ajouter dans `sep-proto`,
+    grille connue).
+  - **A2 — `change_secret`(0x07, poser un secret S de NOTRE choix) puis `change_lock_state`(0x04, credential dérivé de S).**
+    Ne se tente que **si A1 montre qu'un secret est requis**. **DÉPEND du reverse en cours** de la grille d'octets de
+    `change_secret`(0x07) (`sks_keybag_unlock.md` §7, agent reverseur 2026-12-06) : tant que cette grille n'est pas VU, on
+    **n'émet pas** 0x07 (règle « jamais d'octets inventés »). Point ouvert possible (§6.7) : le credential attendu par le
+    `0x04` d'unlock pourrait n'être pas S brut mais un digest/handle dérivé **hors binaire SKS** → à confirmer par le
+    reverse ; si c'est le cas, A2 est repoussée et noté comme mur.
+
+- **Ce que A tranche (enjeu projet)** : si A1 **ou** A2 déverrouille notre keybag natif, le **dernier préalable** de
+  l'enrôlement natif tombe (il ne resterait que la donnée ACM — en cours de reverse §10 `acm_token.md` — et le doigt).
+  Si **ni** A1 **ni** A2 ne déverrouille (SEP exige un chemin FileVault/ACM non reproductible), c'est un **mur dur**
+  documenté, et DFU redevient le plan de repli pour l'enrôlement.
+
+- **Filet AVANT run (comme toute écriture SEP)** : image disque OS (`alarm_p5.img`) + backup perso d'Albert + DFU ;
+  fail-closed à la 1re incohérence ; `make_system`/écriture keystore peut casser Touch ID macOS + FileVault (macOS
+  sacrifiable, acté Albert 2026-11-22). Store sauvegardé avant (SAVE xART possible côté identité).
+
+- **CONSIGNES COURTES À ALBERT (quand le code A1 sera prêt)** :
+  1. `touch /etc/sep-touchid/disabled` puis reboot normal ; lancer le script J19 en root. **Aucun doigt, aucune action
+     physique** pendant le run.
+  2. Lire la réponse : **notif unlock `< TAG 0x00`** = déverrouillé (succès A1) ; **TAG d'erreur** = secret requis
+     (bascule A2, à préparer) ; **silence/Halted** = fail-closed.
+  3. Quelle que soit la réponse : **ne pas relancer** ; power-cycle (Albert) avant tout autre run. Journaux dans
+     `logs/<horodatage>_j19-keybag-unlock/`.
+  4. Après : si le store a divergé (SAVE), ne pas réactiver le service avant décision ; sinon `rm
+     /etc/sep-touchid/disabled` + reboot.
+
+- **Reste à coder (hors hardware, en cours/à faire)** : émetteur `change_lock_state`(0x04) dans `sep-proto::sks_keybag`
+  (grille VU §6.2) + exposition via `sks_setenv`/outil dédié ; garde kmod `sep_native.rs` (valeur `allow_sks` dédiée,
+  fail-closed, jamais combinée au relais capteur) ; `pending/j19_keybag_unlock.sh` (en-tête but/risque/résultat).
+  L'émetteur `change_secret`(0x07) n'est codé **qu'après** la grille VU du reverse §7. **Aucun octet inventé.**
+
 ## 2026-11-22 — agent reverseur (Opus 5.5) — BLOCAGE filtre de sécurité, mission biometrickitd (docs/mission_pc_biometrickit.md)
 - La session de reverse de biometrickitd / BiometricSupport (macOS 27.2.1, IPSW public) a été **coupée par le filtre
   de sécurité du modèle** pendant un désassemblage de `__TEXT.__text` de biometrickitd. Conformément à la consigne

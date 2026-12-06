@@ -314,3 +314,114 @@ le `kc_wrap`/`kc_unwrap` 0x08/0x45 qui emballe la clé bio dans le keybag — `m
 - Le SEP acceptera-t-il `create_keybag`/`change_secret`/unlock **natifs** (hors userclient macOS) ? **matériel** (classe neuve → go d'Albert).
 - Jeton d'enrôlement sans 0x1c (6.6) : d'où vient-il ? **À reverser sur les OOL 0x12 fen.04.**
 - Rien ici n'est `vérifié` (statut matériel) : tout est `source: kext` + VU trace.
+
+---
+
+## 7. (2026-12-06) change_secret (0x07) : grille d'octets reversée + faisabilité unlock natif
+
+Agent reverseur (ALARM, Opus 4.8, capstone, **hors-ligne, lecture seule**). Cible : `macos/kernel.macho`
+(fileset, bundle `com.apple.driver.AppleSEPKeyStore`, build 13.7.8 / kexts 27.2.1). **`source: kext`.**
+Convention : **VU** = lu au désassemblage (adresse/symbole/immédiat/registre) ; **INTERPRÉTÉ** = déduit des
+noms/types démanglés/flot ; **INCONNU** = non tranché par ce binaire. **Aucun octet de secret/clé/credential
+extrait** (aucun n'est d'ailleurs présent dans un binaire statique — ce sont des pointeurs/longueurs d'exécution).
+Lève le point ouvert §6.7 « forme octet de change_secret jamais tracée » : la **forme est désormais reversée**
+(statiquement), **pas** tracée sur le fil.
+
+### 7.1 Les trois fonctions de change_secret (0x07) — VU (symboles présents en 27.2.1)
+| rôle | symbole | adresse | fait VU |
+|---|---|---|---|
+| métier | `AppleKeyStore::change_password(...)` | 0xfffffe0009958ee4 | **4 couples `{ptr,len}`** dans la signature démanglée |
+| builder noyau | `__ipc_change_secret_v1` | 0xfffffe000996e098 | remplit la struct + **submit sélecteur `w1=#7`** (= TAG fil 0x07) |
+| codec (sérialiseur) | `_code_ipc_change_secret` | 0xfffffe0009976900 | sérialise la **variante 1** (= 4 blobs), via les mêmes primitives `__word`/`__lword`/`__blob` que §0 |
+
+Signature démanglée (VU, mangle Itanium `__ZN13AppleKeyStore15change_passwordEyiPKhjS1_jS1_jS1_jh17generation_optionPi`) :
+`change_password(u64 handle, int, const u8* p1, uint l1, const u8* p2, uint l2, const u8* p3, uint l3, const u8* p4, uint l4, u8, generation_option, int* out)`
+→ **UN handle u64 + quatre couples `{ptr,len}` p1..p4** + deux petits scalaires (`u8`, `generation_option`) + un `int*` d'état.
+(À comparer : `change_lock_state(u64 handle,int,int,int*,const void* secret,uint len)` = **un seul** blob.)
+
+Il existe aussi `AppleKeyStore::change_secret_epilogue(u64 handle,int,const void* secret,uint len)` @0xfffffe0009962728,
+mais c'est un **op compagnon distinct** : il soumet le **sélecteur 0x0e** (VU `mov w3,#0xe`), **pas** 0x07 — à ne pas
+confondre avec la grille 0x07 ci-dessous. INTERPRÉTÉ : post-traitement qui re-pousse le nouveau secret dans le keybag système.
+
+### 7.2 Grille d'octets du corps IPC de change_secret (0x07) — VU
+Offsets dans la **struct message** (base = struct, discriminant à +0x50), relevés **directement** sur les `str` du
+builder `__ipc_change_secret_v1` et recoupés sur les `add x4,x21,#…` du codec `_code_ipc_change_secret`. Little-endian.
+La struct est **toujours sérialisée en variante 1** (builder : `mov w8,#1 ; str w8,[sp,#0x70]` → disc=1 → le codec prend
+la branche à 4 blobs @0xfffffe0009976a80). Provenance = argument de `change_password` (VU register-tracing).
+
+| offset struct | type (primitive VU) | provenance (arg `change_password`) | rôle | statut |
+|---|---|---|---|---|
+| +0x50 | u32 `__word` | constante builder | **discriminant = 1** (fixe pour 0x07) | VU (constante) |
+| +0x58 | u64 `__lword` (0x…b9c) | `handle` (arg `y`) | **handle keybag** (le nôtre) | VU type + provenance ; nom INTERPRÉTÉ |
+| +0x60 | u32 `__word` (0x…9e8) | `int` (arg 2) | flag/type (sous-sélecteur) | VU type ; rôle INTERPRÉTÉ |
+| +0x68 / +0x70 | **blob** `{ptr,u32 len}` (0x…a44) | p1 / l1 | **blob#1 = ancien/actuel secret** | VU blob ; rôle INTERPRÉTÉ |
+| +0x78 / +0x80 | **blob** `{ptr,u32 len}` | p2 / l2 | **blob#2 = nouveau secret S** | VU blob ; rôle INTERPRÉTÉ |
+| +0x88 / +0x90 | **blob** `{ptr,u32 len}` | p3 / l3 | blob#3 = auxiliaire (short name OU credential secondaire) | VU blob ; rôle INCONNU |
+| +0x98 / +0xa0 | **blob** `{ptr,u32 len}` | p4 / l4 | blob#4 = auxiliaire (device/ACM) | VU blob ; rôle INCONNU |
+| +0xa4 | u32 `__word` | `generation_option`/flags | option de génération | VU type ; valeur INTERPRÉTÉE |
+| +0xa8 | u32 `__word` | `u8`/flag | flag | VU type |
+| +0xac | u32 `__word` | `*int*` (in/out) | mot d'état (entrée/sortie) | VU type |
+
+Points VU importants :
+- **Quatre blobs**, pas deux : l'op porte un **ancien** secret (blob#1) **et** un **nouveau** (blob#2), plus deux
+  auxiliaires (blob#3/#4). C'est le schéma classique « change_password(old → new) ».
+- **Le kext ne hache / ne dérive PAS les blobs.** `AppleKeyStoreHelper::secretFromInput` (@0xfffffe000994da00, VU) ne fait
+  que **marshaller** l'entrée en `OSData` (OSDynamicCast + copie d'octets, `OSData::withBytes`) — **aucun digest/KDF** côté
+  AP. Le builder recopie **ptr/len verbatim** dans la struct. → Les octets des blobs secrets **transitent bruts** ; toute
+  dérivation éventuelle est **soit userland (ACM/SecureToken), soit interne au SEP** (hors ce binaire).
+- **Sur NOTRE keybag** (créé « variante 4, sans secret », J15/J16) : le handle (+0x58) = notre handle ; blob#1
+  (ancien secret) = **vide/longueur 0** (pas de secret posé) ; blob#2 (nouveau secret) = **S, octets de NOTRE choix**.
+  Les blobs secrets sont donc **nos octets**, pas un secret Apple à extraire.
+
+### 7.3 Confirmation change_lock_state (0x04) sur le binaire — VU
+Builder `__ipc_change_lock_state` @0xfffffe000996dcec : submit **sélecteur `w1=#4`** (VU). Même codec-prologue que 0x07
+(`_code_ipc_change_lock_state` @0xfffffe0009976258). Stores VU du builder (base struct = sp ici) :
+
+| offset struct | type | provenance | rôle | statut |
+|---|---|---|---|---|
+| +0x50 | u32 | constante | **état/disc = 0** (branche unlock) | VU |
+| +0x58 | u64 | `handle` (arg `y`) | **handle keybag** | VU type+provenance |
+| +0x60 | u32 | `int` arg2 | flag/sous-sélecteur | VU type |
+| +0x64 | u32 | `int` arg3 | **cible verrou = 0 (UNLOCK)** | VU type ; valeur INTERPRÉTÉE |
+| +0x68 / +0x70 | **blob** `{ptr,u32 len}` | `const void* secret, uint len` | **credential présenté** | VU |
+| +0x74 | u32 | `*int*` | état | VU |
+| +0x78 | u64 | stack | réservé/contexte | VU |
+
+Réponse à la question posée : le paramètre `const void* secret, uint len` de `change_lock_state` @0x9958e70 est un
+**blob générique passé tel quel** au +0x68. **Il PEUT porter un vrai credential binaire** — ce n'est pas câblé au short
+name. Dans la trace §6.2/§6.4 il **portait le short name** uniquement **parce que** la session était **déjà authentifiée
+par `fv_unwrap_vek` (0x41)** en amont (§6.3) : le 0x04 ne faisait que chevaucher cette session. **Pour déverrouiller un
+keybag sur lequel on a posé S via 0x07, c'est ce blob +0x68 qui doit porter le credential correspondant à S.** (VU que le
+champ accepte un blob arbitraire ; INTERPRÉTÉ que « correspondant à S » suffit — voir verdict.)
+
+> Note de convention d'offsets : la grille §6.2 (lue sur le **fil**) place le handle à +0x60 ; ici (offsets **struct**, lus
+> sur les `str` du builder) le handle u64 est à +0x58 et le discriminant à +0x50. C'est la **même disposition** à la
+> convention d'offset près (struct vs fil, décalage du mot discriminant) — pas une contradiction. Les **rôles** restent :
+> discriminant, handle, flags, cible=0, puis blob(s).
+
+### 7.4 VERDICT — codabilité de l'unlock natif « change_secret(S) → change_lock_state(cible 0, S) »
+- **Codable à partir d'octets VU — pour le TRANSPORT et les GRILLES : OUI.** Les deux corps IPC (0x07 et 0x04) sont
+  entièrement reversés (types de chaque champ, offsets, discriminant, sélecteurs `w1=#7`/`w1=#4`), et **aucun champ n'est
+  un secret Apple** : le handle est le nôtre, les blobs secrets sont **nos octets** (S de notre choix), le kext les
+  transporte **bruts, sans dérivation** (`secretFromInput` VU). On peut donc **construire les messages** sans inventer
+  d'octet et sans extraire quoi que ce soit.
+- **Champ dont la dérivation reste INCONNUE (hors binaire SKS) :** la **relation entre le credential posé (blob#2 de 0x07)
+  et le credential présenté (+0x68 de 0x04)**. Deux inconnues qui ne se tranchent PAS dans ce kext :
+  1. **Format/dérivation attendu par le SEP** : le SEP accepte-t-il un credential **brut auto-choisi** sur un keybag
+     « sans secret », et compare-t-il **octet à octet** (brut == brut), ou exige-t-il un digest/format précis (ex. dérivé
+     ACM comme les 16 o du `verify_secret` §6.3) ? Cette politique est **interne au SEP** → **INCONNU**, matériel.
+  2. **Rôle exact de blob#3/#4 de 0x07** (auxiliaires) : short name ? contexte ACM/device obligatoire ? **INCONNU**
+     (dispatch userclient non reversé ici). S'ils sont requis et doivent venir d'un composant userland (ACM), c'est le
+     seul endroit où un octet non-maîtrisé pourrait entrer.
+- **En une phrase :** la séquence est **codable au niveau message** à partir d'octets VU (grilles + S = nos octets, pas de
+  crypto AP pour *construire* les trames), et le **seul verrou résiduel** est une **question de politique interne au SEP**
+  (accepte-t-il un credential brut auto-posé et le compare-t-il tel quel ?) plus le **rôle des blobs auxiliaires #3/#4**,
+  tous deux **non tranchables par ce binaire** → à valider sur **matériel** (classe neuve → go d'Albert).
+
+### 7.5 Points ouverts (honnêtes)
+- Rôle précis de blob#3/#4 de change_secret (short name vs credential ACM/device obligatoire) : **INCONNU** (dispatch
+  userclient `handleUserClientCommandGated` non reversé ici).
+- Le SEP accepte-t-il un credential **brut auto-posé** (S de notre choix) et le compare-t-il **tel quel** à l'unlock, ou
+  impose-t-il une dérivation/format : **INCONNU** (politique interne SEP, matériel).
+- Forme **tracée sur le fil** de 0x07 : toujours **jamais capturée** (ici reversée **statiquement** seulement).
+- Rien ici n'est `vérifié` (statut matériel) : tout est **`source: kext`** (VU statique) + INTERPRÉTÉ/INCONNU explicites.

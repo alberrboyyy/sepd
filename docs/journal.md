@@ -4015,8 +4015,37 @@ hypothèses du journal précédent.
 - **Ouvert** : origine exacte de la prop 0xd (AP-posée vs SEP-scellée) = INCONNU ; égalité octet bloc LACS == ~91 o sbio
   = non prouvée ; **écart de version 26B131 (macOS 26) ↔ 13.7.8 à revérifier** (API stable mais sélecteurs/offsets lus sur 26).
 
+## 2026-12-06 — REPRISE (Claude orchestration, autonomie / Albert absent 20 min, « oui pour tout » offline, ZÉRO écriture hardware)
+- Cadre posé par Albert : agir en autonomie sur l'**offline uniquement**, **aucune écriture SEP ni action hardware** (le
+  run d'enrôlement/J19 = session humaine + power-cycle = Albert), poser les questions à la fin. HEAD = 6f7f165.
+- **Plan de reprise reframé** (le DFU n'est plus l'étape 1 — reverse libACM 2026-12-06 : forme ACM reversable hors-ligne) :
+  les 2 inconnues dures restantes sont **offline et reversables**, donc faites pendant l'absence :
+  1. **Origine de la prop 0xd** (le `seed` du bloc ACM) : AP-posée ⇒ enrôlement natif constructible-AP confirmé ;
+     SEP-scellée ⇒ mur crypto. + **revérif 13.7.8** des sélecteurs scrd 0x13/0x24/0x25, prop 0xd, label `"acm_transport"`
+     (faits §9 lus sur cache macOS 26). → **agent reverseur lancé** (Opus 4.8), écrit `acm_token.md` §10.
+  2. **Grille d'octets de `change_secret`(0x07)** (jamais tracée, §6.7) = préalable pour coder l'unlock natif du keybag
+     sans inventer d'octets. → **agent reverseur lancé** (Opus 4.8), écrit `sks_keybag_unlock.md` §7.
+- **J19 / expérience A préparée** (protocole) dans `hypotheses.md` : unlock natif du keybag J16 sans FileVault, découpé
+  **A1** (`change_lock_state` 0x04 cible 0 SEUL, 100 % VU §6.2) puis **A2** (`change_secret` 0x07 + 0x04, dépend du
+  reverse §7). 1er run = go Albert + reboot, pas de doigt. Code émetteurs 0x04/0x07 à écrire en un passage une fois les
+  grilles confirmées (règle « protocole avant de coder »). Rien lancé, rien commité, rien `vérifié`.
+- SUITE (à la synthèse, quand les 2 reverses rendent) : selon verdict prop 0xd, coder soit la séquence d'enrôlement natif
+  complète (scrd ContextCreate→credential→verify_secret→AddCredential→external form→sbio 0x03/0x27/boucle) soit le mur
+  documenté ; coder A1/A2 ; 1 question d'ordonnancement à Albert.
+
 ## 2026-12-06 — Reverse forme externe ACM (acm_token.md §9) : PAS de mur crypto — enrôlement natif constructible AP (sans DFU)
 - `ACMContextGetExternalForm` ne chiffre RIEN localement : roundtrip SCRD cmd 0x13 → rend un HANDLE 16 o (réf. de contexte SEP), pas un bloc ~91 o chiffré (corrige §8.2). Reconstruction inverse = SEP sel 0x25 + 16 o.
 - Le bloc chiffré ~91 o de sbio 0x27/0x06 = fait PAR L'AP (AES-GCM CommonCrypto, KDF label "acm_transport"), clé dérivée d'un SEED = `ACMContextGetData(prop 0xd)` obtenu via scrd. AUCUNE clé constante locale NI clé SEP-scellée dans le chemin userland.
 - VERDICT : forme externe + contexte ACM = **constructibles côté AP (OUI)** ; aucun secret SEP non reproductible. Le seul préalable = celui déjà connu (keybag déverrouillé + contexte autorisé conditionnant la délivrance du seed/handle). → **enrôlement natif sans DFU reste la voie ; DFU = dernier recours.**
 - OUVERT (honnête) : (a) origine de prop 0xd (AP-posée vs SEP-scellée) = à trancher par xref `ACMContextSetData`/`_Exec_ACMContextGetData` dans kernel.macho ; (b) égalité octet "LACS externalize == 91 o sbio" non prouvée ; (c) ÉCART VERSION : cache dyld = macOS 26 (26B131), capture = 13.7.8 / kexts 27.2.1 → sélecteurs 0x13/0x25, prop 0xd, label "acm_transport" à REVÉRIFIER sur 13.7.8 avant usage octet. Rien `vérifié`.
+
+## 2026-12-06 — reverseur (Opus 4.8, offline) : prop 0xd TRANCHÉE = AP-posée → enrôlement natif constructible-AP (acm_token.md §10)
+- Cible `macos/kernel.macho` (version **confirmée VU 13.7.8** / xnu-8796.141.3 ; le label « 26B131 » de §8/§9 = cache dyld, pas le kernel). `source: kext`, VU/INTERPRÉTÉ, **rien `vérifié`**, aucun octet secret.
+- **VERDICT** : la prop/`data` **0xd (le seed du contexte ACM) = AP-posée/AP-lisible, PAS SEP-scellée**. `_Exec_ACMContextGetData`→`_Storage_GetDataProperty`→`memmove` = lecture storage pure (aucun KDF/RNG/clé scellée) ; seul écrivain interne `_Storage_SetData` appelé par `_Exec_ACMContextSetData` (AP, RMIO sel 0x28) et `verifyConstraintKeyRef` (pose la prop **8**, pas 0xd) ; l'aléa SEP (`_read_random`) nourrit l'ID de credential-set (16 o) et un défi 32 o, **jamais** 0xd. Gardien = ACL « keybag déverrouillé », pas un chiffrement. → **dernier mur crypto tombe ; reste préalable keybag déverrouillé (J19) + passcode + doigt.**
+- Revérif 13.7.8 (VU) : ContextCreate `w1=0x24` (fallback **0x14**, pas 0x1), CreateWithExternalForm `w1=0x25` entrée 16 o, GetData RMIO **sel 0x29**, SetData **sel 0x28**. INCONNU sur ce binaire (constantes **userland**, absentes de kernel.macho) : SCRD cmd 0x13, ID prop 0xd, label `"acm_transport"` → revérifiables seulement sur un cache dyld 13.7.8 (celui extrait = 26B131) ; n'affecte pas la constructibilité (relecture en clair). Non tranché : l'instruction qui pose 0xd la 1re fois (AP-setup vs import forme externe) = INTERPRÉTÉ, sans effet sur la relecture.
+
+## 2026-12-06 — reverseur (Opus 4.8, offline) : grille change_secret (0x07) reversée → unlock keybag natif codable depuis du VU (sks_keybag_unlock.md §7)
+- Cible `macos/kernel.macho` (AppleSEPKeyStore 27.2.1). `source: kext`, VU statique, **rien `vérifié`**, aucun octet secret.
+- **VU** : `change_secret` = `AppleKeyStore::change_password` (builder `__ipc_change_secret_v1`, submit `w1=#7`, disc 1) = **4 blobs** {ptr,len} : #1 ancien secret, **#2 = nouveau S**, #3/#4 auxiliaires (rôle INCONNU). Le kext **ne hache/dérive PAS** (`secretFromInput` = marshalling OSData) → S passe **brut** = nos octets. `change_lock_state` (submit `w1=#4`) confirmé : blob credential @+0x68 (porte le credential de S pour un unlock natif ; ne portait que le short name en trace car 0x41/FileVault avait déjà authentifié).
+- **VERDICT codabilité** : séquence « change_secret(poser S) → change_lock_state(cible 0, credential de S) » **codable au niveau message depuis du VU** (grilles complètes, sélecteurs, handle = le nôtre, secrets = nos octets bruts — rien à inventer/extraire). **Seul verrou résiduel = politique interne SEP** (matériel) : (1) S brut accepté/comparé octet-à-octet, ou digest/format exigé ? (2) rôle blob#3/#4 (short name vs contexte ACM/device userland obligatoire) ? → tranchés par l'expérience A2/J19 (classe neuve → go Albert).
+- Consolidation du plan : `sks_native_plan.md` **§J19** (grilles + découpage A1/A2 + carte du FINAL + inconnues hardware). Protocole run : `hypotheses.md` « EXPÉRIENCE A / J19 ». **Décision Albert : on documente, code+run au FINAL ensemble.** Rien codé, rien lancé.

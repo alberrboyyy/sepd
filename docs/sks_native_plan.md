@@ -937,3 +937,66 @@ l'écoute — tous déjà codés et testés.
 enrôlement ; l'identité (make_system) + le 0x03 peuvent déclencher des SAVE xART (vraie écriture SEP) et casser le Touch
 ID macOS (sacrifiable). Protocole doigt : `docs/hypotheses.md` « EXPÉRIENCE HUMAINE — sonde d'enrôlement J18 ». **1er run
 = go d'Albert + session humaine** (classe combinée neuve + DOIGT).
+
+## J19 — unlock NATIF du keybag (sans FileVault) + carte du « FINAL » enrôlement natif — 2026-12-06, rien lancé
+
+Consolidation après les 2 reverses du 2026-12-06 (`acm_token.md` §10 = origine prop 0xd ; `sks_keybag_unlock.md` §7 =
+grille `change_secret`). **Statut : DOCUMENTÉ. Code NON écrit (décision Albert : on documente, on code+run au final,
+ensemble).** `source: kext` (macos/kernel.macho 13.7.8 / AppleSEPKeyStore 27.2.1), VU statique, **rien `vérifié`**.
+
+### J19.1 Le verrou restant n'est plus crypto — il est « politique SEP », tranchable seulement matériel
+- **ACM (enrôlement)** : plus de mur crypto. La prop 0xd (seed du bloc ACM) est **AP-posée/AP-lisible** (`acm_token.md`
+  §10) → la forme externe + le contexte ACM sont **constructibles côté AP**. Il ne reste, côté enrôlement pur, que le
+  **passcode humain** et le **doigt**.
+- **Keybag (préalable dur)** : notre keybag natif (J15/J16, créé « variante 4, sans secret ») doit être **déverrouillé**
+  sans `fv_unwrap_vek`(0x41) (= blobs FileVault du volume, absents sous Linux). Le transport est **entièrement VU** ; les
+  seules inconnues sont **des décisions internes au SEP** (voir J19.4), pas des octets à inventer.
+
+### J19.2 Grilles VU (little-endian, corps après en-tête IPC ; source: kext `sks_keybag_unlock.md` §7)
+- **`change_secret` (TAG fil 0x07, builder `__ipc_change_secret_v1`, submit `w1=#7`, discriminant 1)** — poser un
+  secret S sur NOTRE keybag. Le kext **ne hache/ne dérive PAS** (`secretFromInput` = marshalling OSData) → S = nos octets
+  bruts. 4 blobs {ptr,len} : **#1 ancien secret** (vide, len 0, sur keybag sans secret) ; **#2 = S** (nos octets) ;
+  **#3/#4 auxiliaires** (rôle INCONNU : short name ou contexte ACM/device). Offsets struct (base disc @+0x50) : handle
+  u64 @+0x58, flag @+0x60, blob#1 @+0x68/+0x70, blob#2 @+0x78/+0x80, blob#3 @+0x88/+0x90, blob#4 @+0x98/+0xa0,
+  generation_option @+0xa4.
+- **`change_lock_state` (TAG fil 0x04, builder `__ipc_change_lock_state`, submit `w1=#4`)** — déverrouiller. État 0 @+0x50,
+  handle u64 @+0x58, flag @+0x60, **cible = 0 (UNLOCK)** @+0x64, **blob credential {ptr,len} @+0x68/+0x70** (param
+  `const void* secret,uint len` ; porte le credential de S dans notre cas ; ne portait que le short name dans la trace
+  macOS **parce que** 0x41 avait déjà authentifié la session en amont).
+- Note convention : §6.2 décrit les offsets *fil* (handle @+0x60), §7 les offsets *struct* (handle @+0x58) — décalage du
+  mot discriminant, pas une contradiction.
+
+### J19.3 Découpage expérience (la moins chère d'abord), protocole dans `hypotheses.md` « EXPÉRIENCE A / J19 »
+- **A1** = `change_lock_state`(0x04, cible 0) SEUL sur le keybag J16 **sans secret posé** (100 % VU). Tranche : un keybag
+  natif « sans secret » se déverrouille-t-il par un simple 0x04 cible 0 (notif `< TAG 0x00 TYPE 0x01`), ou un secret
+  est-il requis ?
+- **A2** = `change_secret`(0x07, poser S) puis `change_lock_state`(0x04, credential de S). Ne se tente que si A1 montre
+  qu'un secret est requis.
+- 1er run = **go Albert + reboot**, **pas de doigt**, pas forcément le mot de passe macOS. Gate kmod dédiée (valeur
+  `allow_sks` neuve, fail-closed, JAMAIS combinée au relais capteur ni à `allow_sbio_bio`). Filet AVANT : `alarm_p5.img` +
+  backup perso + DFU.
+
+### J19.4 Les 2 inconnues « politique SEP » (non-inventables, matériel uniquement)
+1. **Relation credential-posé (0x07 blob#2) ↔ credential-présenté (0x04 blob+0x68)** : le SEP accepte-t-il un credential
+   **brut auto-choisi** et le compare-t-il octet-à-octet, ou exige-t-il un digest/format précis (type les 16 o dérivés
+   ACM du `verify_secret` §6.3) ? → A2 le tranche.
+2. **Rôle de blob#3/#4 de `change_secret`** : short name (maîtrisé) ou **contexte ACM/device obligatoire** venu du
+   userland (= seul endroit où un octet non-maîtrisé entrerait) ? → dispatch userclient non reversé ; A2 le tranche.
+
+### J19.5 Carte du « FINAL » (l'ordre complet le jour venu — code + run ensemble)
+1. **Identité + capteur** (déjà VU/éprouvé J16+J17, code existant) : `sks_setenv run --identity` (keybag system) +
+   `sbiod` init capteur, en une session résidente.
+2. **Unlock keybag natif** = J19 (A1, sinon A2) — *code à écrire au final*.
+3. **Contexte ACM** (constructible-AP, `acm_token.md` §8.4/§10) : scrd `ContextCreate` (sel `w1=0x24`, fallback `0x14`) →
+   handle ; credential 16 o fabriqué AP local ; `sks verify_secret`(0x21){keybag, passcode, credential} ; scrd
+   `AddCredential`(sel 5) ; forme externe (handle 16 o via scrd) — *émetteur scrd 0x0a à écrire au final (INTERPRÉTÉ pour
+   la forme externe)*.
+4. **Enrôlement** (sbio 100 % piloté AP, `sbio_enroll.md` §10.6) : `0x03 commandStartEnroll` (credential) → `0x27`
+   (contexte ACM) → boucle poses `23 06 65 07 28 08 22` jusqu'à `enrollment_info_t.complete` → export 0x6c ; persistance
+   par sous-gabarit : catacomb 0x6c/0x37 + **SAVE xART EP 0x13 (route native éprouvée)** + lockout 0x70. **Doigt humain**.
+5. **libfprint/PAM** (plus tard).
+
+**Ce qui manque pour « on a tout » (honnête)** : rien d'offline de bloquant sur le keybag (grilles VU). Restent (a) les
+2 inconnues politique-SEP J19.4 = **matériel** ; (b) revérif des constantes **userland** 0x13/0xd/"acm_transport" sur un
+cache dyld **13.7.8** (celui extrait est 26B131) — n'affecte pas la constructibilité ; (c) le code émetteurs 0x04/0x07 +
+scrd 0x0a, écrit **au final**. Le doigt et le passcode = session humaine.

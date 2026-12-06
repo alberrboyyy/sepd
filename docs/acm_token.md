@@ -496,5 +496,105 @@ valeur posée par l'AP et stockée dans le contexte, ou graine scellée côté S
 *Reverseur, 2026-12-06. Forme/schéma uniquement. Aucun octet de seed/clé/credential/entropie/contexte ACM extrait
 (uniquement sélecteurs, tailles, et le label KDF constant `"acm_transport"`). `source: dyld` =
 `macos/ipsw27/out/26B131__MacBookPro18,2/dyld_shared_cache_arm64e*` (image `LocalAuthenticationCredentialServices`).*
+
+---
+
+## 2026-12-06 — §10 : prop 0xd tranchée + revérif 13.7.8
+
+2026-12-06 — reverseur (Opus 4.8, capstone). **Cible** : les handlers **SEP-side** de la propriété ACM (le `seed`
+lu par le chemin LACS `externalize`, §9.3) dans `macos/kernel.macho`, pour trancher le point ouvert §9.5
+(« origine de la prop 0xd = AP-posée vs SEP-scellée »), et revérifier sur **13.7.8** les constantes lues en §9 sur
+le cache 26B131. **Portée FORME/sélecteurs/labels uniquement. Aucun octet de seed/clé/credential/entropie/contexte
+ACM extrait.** Convention **VU** (lu au désassemblage) / **INTERPRÉTÉ** / **INCONNU**. `source: kext` =
+`macos/kernel.macho`. **Version confirmée VU** : `@(#)VERSION: Darwin Kernel Version 22.6.0 … root:xnu-8796.141.3.713.2~2
+RELEASE_ARM64_T6000` = **macOS 13.7.8** (c'est bien le kernel de la capture ; les §8/§9 qui écrivaient « kernel.macho =
+26B131 » se trompaient d'étiquette — le 26B131 était seulement le cache dyld). libACM est partagé AP↔SEP, donc les
+fonctions `_Exec_*` (face SEP/serveur) sont lisibles **dans ce binaire AP**. Rien n'est `vérifié` (lecture hors-ligne).
+
+### 10.0 VERDICT Q1 (en tête)
+
+**La propriété/`data` 0xd (le `seed`) = AP-posée / AP-lisible — PAS SEP-scellée. Aucun mur crypto à ce point.** Le
+handler SEP de lecture `_Exec_ACMContextGetData` est une **simple lecture de storage** (il renvoie les octets stockés
+verbatim) : **aucun KDF, aucun dérivateur crypto, aucun générateur d'aléa, aucune clé scellée** sur le chemin de
+lecture (VU). Le seul écrivain générique du store de `data` (`_Storage_SetData`) est **atteignable par l'AP** via le
+handler `_Exec_ACMContextSetData` (RMIO sel 0x28), **sans ACL ni filtre read-only par-propriété** sur le chemin
+d'écriture (VU) ; et **aucun chemin interne SEP n'écrit la prop 0xd** (le seul écrivain interne de `_Storage_SetData`
+pose la prop **8**, pas 0xd — VU). L'aléa SEP qui existe (`Util_GenerateRandom`→`_read_random`) ne sert qu'à l'**ID de
+credential-set** (16 o, `CreateCredentialSet`) et à un **défi key_ref** (32 o, `verifyConstraintKeyRef`), **ni l'un ni
+l'autre n'est écrit comme `data`-prop 0xd** (VU). → Même dans l'hypothèse où une valeur 0xd serait initialisée côté
+setup, **elle est rendue en clair à l'AP par le roundtrip scrd GetData** (lecture de storage, sans sceau) → l'AES-GCM
+de la « forme externalisée » LACS reste **reproductible côté AP**.
+
+**⇒ Le dernier verrou crypto tombe : enrôlement natif constructible-AP confirmé. Reste le préalable keybag déverrouillé
+(exp. A / J19) + le passcode humain** — c'est le seul gardien (la lecture de 0xd peut être soumise à l'ACL du contexte,
+cf. 10.2, = l'« état authentifié » déjà connu, pas un secret SEP non-exportable).
+
+*Honnêteté : je n'ai pas isolé l'instruction qui écrit la première fois `data[0xd]`. Ce qui est **VU** = (a) la lecture
+ne fait aucun crypto/sceau, (b) le store de `data` est écrit par l'AP sans filtre et aucun chemin interne n'y pose 0xd.
+L'origine exacte (AP-posée au setup vs importée via `LoadFromImage`/forme externe) reste **INTERPRÉTÉE** ; dans tous les
+cas, 0xd n'est **pas** un secret scellé minté par une clé SEP — il est AP-lisible/AP-contrôlable. Verdict non `vérifié`
+(hors-ligne).*
+
+### 10.1 Chaîne de lecture — `_Exec_ACMContextGetData` = lecture de storage pure (VU, décisif)
+
+- `_Exec_ACMContextGetData` @`0xfffffe00092a3a28` (VU) : désérialise la requête (`_LibSer_StorageGetData_Deserialize`
+  @`0xfffffe00092e5410`), résout le contexte (`_Storage_GetForContext` @`0xfffffe00092e7678`), puis appelle le cœur
+  `_Storage_GetDataProperty` @`0xfffffe00092e8554`.
+- `_Storage_GetDataProperty` (VU) : `_findSlot` @`0xfffffe00092e8120` → `_Storage_GetDataPropertyAddress`
+  @`0xfffffe00092e7d8c` → **`memmove`-like** (`0xfffffe00083f0a30`) qui **recopie les octets stockés** vers le tampon de
+  sortie. Chaîne de log VU : `'%s: %s: CS[%u] get data[%u|prop=%u] len=%u <%s>.\n'` (et variante `<sensitive>`). →
+  **lecture indexée (credential-set, data-index, prop) d'un blob stocké ; aucun appel crypto/KDF/RNG/clé scellée.** VU.
+- Côté AP, l'appel client `_LibCall_ACMContextGetData` @`0xfffffe00092fff30` fait un **roundtrip RMIO vers le SEP**
+  (`mov w1,#0x29 ; mov x17,#0xc82 ; blraa`) → **sélecteur SEP 0x29**. VU. C'est ce roundtrip que `_encryptionSeedForContext`
+  (§9.3) emprunte pour obtenir le `seed` ; il reçoit donc **les octets de storage en clair**.
+
+### 10.2 Écriture — `_Storage_SetData` est l'unique écrivain, et il est AP-facing (VU)
+
+- `_Storage_SetData` @`0xfffffe00092e8930` (VU) : logs `'CS[%u] set data[%u] len=%u <%s>'` / `'clear data[%u]'` /
+  `'set data[%u] <sensitive>'`. **Aucun `verifyACL`, aucun filtre read-only par-prop** sur ce chemin (VU).
+- `callers(_Storage_SetData)` (VU) = exactement **deux** sites : `_Exec_ACMContextSetData` @`0xfffffe00092a3d04`
+  (handler AP, RMIO client `_LibCall_ACMContextSetData` @`0xfffffe00092ffb98` → **sélecteur SEP 0x28**), et
+  `verifyConstraintKeyRef` @`0xfffffe00092bbca8` **avec `w2=#8`** (pose la prop **8**, liée au défi key_ref — pas 0xd).
+  → **le store de `data` (dont 0xd) est peuplé par l'AP ; aucun chemin interne SEP n'y écrit 0xd.** VU.
+- `_Storage_GetDataPropertyAddress` contient une branche **`verifyACL`** (chaîne VU @`0xfffffe0007311d9e`) prise quand
+  le champ « prop » haut de la requête vaut 0 → **la lecture d'une propriété peut exiger que l'ACL du contexte soit
+  satisfaite** (état authentifié). **INTERPRÉTÉ** : c'est le gardien « contexte autorisé / keybag déverrouillé » déjà
+  connu, pas un chiffrement du `seed`.
+
+### 10.3 L'aléa SEP existe mais ne nourrit pas 0xd (VU)
+
+- `Util_GenerateRandom` @`0xfffffe00092bfea0` → `_read_random` (`0xfffffe000855d12c`). `callers` (VU) :
+  `CreateCredentialSet` @`0xfffffe00092aea10` **×2 avec `w1=#0x10` (16 o)** et `verifyConstraintKeyRef` **`w1=#0x20`
+  (32 o)**.
+- `CreateCredentialSet` / `setupNewCredentialSet` (VU) : le 16 o aléatoire est un **identifiant unique de credential-set**
+  (régénéré jusqu'à non-collision via `memcmp` contre 2 sentinelles + lookup table), **stocké dans le champ de structure
+  du CS** (`ldur q0,[sp+0x68] ; stur q0,[sp+0x48]`), **pas** via `_Storage_SetData` → **ce n'est pas la `data`-prop 0xd**.
+  → l'entropie SEP sert l'identité du CS, non le `seed` lu par LACS. VU.
+
+### 10.4 Revérif 13.7.8 (Q2)
+
+| point (lu §9 sur 26B131) | 13.7.8 — `macos/kernel.macho` | statut |
+|---|---|---|
+| sel `ContextCreate` = **0x24** | `_LibCall_ACMContextCreate` @`0x92fabc8` : `mov w1,#0x24` (resp 0x15=21 o), **fallback `mov w1,#0x14`** (resp 0x11=17 o) après `kACMErrorBadParameter` | **VU 0x24** (fallback = **0x14** sur 13.7.8, pas 0x1 comme noté §8.1/§9) |
+| sel `CreateWithExternalForm` = **0x25**, entrée **16 o** | `_LibCall_ACMContextCreateWithExternalForm` @`0x92faf78` : `cmp x24,#0x10 ; b.ne err` puis `mov w1,#0x25 ; mov x17,#0xc82 ; blraa` (+ 2e RMIO `w1=0x12`) | **VU** (16 o + sel 0x25) |
+| sel `GetData` (roundtrip seed) | `_LibCall_ACMContextGetData` @`0x92fff30` : **`mov w1,#0x29`** RMIO | **VU** = sel **0x29** (le n° kernel RMIO ; distinct du n° de commande SCRD userland) |
+| sel `SetData` | `_LibCall_ACMContextSetData` @`0x92ffb98` : **`mov w1,#0x28`** RMIO | **VU** = sel **0x28** |
+| sel SCRD **0x13** = GetExternalForm (roundtrip) | `ACMContextGetExternalForm` **n'est pas un `_LibCall` kernel** (userland libACM/LACS) ; les sel RMIO kernel sont un **autre espace** (0x24/0x25/0x28/0x29) | **INCONNU sur ce binaire** (0x13 = commande SCRD côté userland, non lisible dans kernel.macho) |
+| ID de propriété **0xd** du seed | les handlers kernel Get/Set sont **génériques** (la prop vient du fil, pas d'immédiat `0xd` en dur) | **INCONNU sur ce binaire** (0xd = constante userland LACS/libACM ; VUE seulement sur le cache 26B131 §9.3) |
+| label KDF **`"acm_transport"`** | **absent** de `macos/kernel.macho` (grep chaînes = 0) ; le KDF→`ccaes_gcm_encrypt` est dans le userland CommonCrypto, pas le kernel | **INCONNU sur ce binaire** (confirmé userland-only ; VU sur 26B131 §9.2) |
+| taille handle « forme externe » = **16 o** | `cmp x24,#0x10 ; b.ne` dans `CreateWithExternalForm` @`0x92faf78` | **VU** = 16 o |
+
+### 10.5 Ce que je n'ai PAS pu trancher (honnête)
+
+- **Instruction exacte qui écrit `data[0xd]` la 1re fois** : non isolée. VU = aucun chemin interne SEP ne pose 0xd via
+  `_Storage_SetData`, et la lecture ne fait aucun crypto ; donc 0xd est AP-lisible/non-scellé — mais « AP-posée au setup »
+  vs « importée via forme externe/`LoadFromImage` » reste **INTERPRÉTÉ**.
+- **0x13 / 0xd / `"acm_transport"`** ne sont pas revérifiables sur `macos/kernel.macho` (ce sont des constantes
+  **userland** LACS/libACM) : leur revérif 13.7.8 exigerait le cache dyld **13.7.8** (pas celui en 26B131 déjà extrait).
+- Rien ici n'est `vérifié` (binaire hors-ligne) ; tout fait est `source: kext` (`macos/kernel.macho`), VU/INTERPRÉTÉ/INCONNU.
+
+*Reverseur, 2026-12-06. Forme/sélecteurs/labels uniquement. Aucun octet de seed/clé/credential/entropie/contexte ACM
+extrait. `source: kext` = `macos/kernel.macho` (bundle `com.apple.driver.AppleCredentialManager`, macOS 13.7.8 /
+xnu-8796.141.3).*
 </content>
 </invoke>
