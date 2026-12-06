@@ -1,53 +1,44 @@
-//! SKS (EP 0x12) IPC frames of experiment J10 (`docs/sks_native_plan.md` § J10): the device-identity keybag path,
-//! two chained transactions sent right after `get_capabilities` (0x4d) and `set_env` (0x2a), SKIPPING the two
-//! `perform_operation` and `null_d_key`:
-//!   1. `create_keybag`      (TAG fil 0x01) — creates a FRESH keybag from a class (no passcode) and RETURNS a handle;
-//!   2. `make_system_keybag` (TAG fil 0x0d) — binds that handle to the device identity (uuid), status only.
+//! SKS (EP 0x12) IPC frames of the device-identity keybag path (`docs/sks_native_plan.md` §13, J14), the create
+//! sequence sent right after `get_capabilities` (0x4d) and `set_env` (0x2a):
+//!   1. `create_keybag`      (TAG fil 0x01) — creates a FRESH keybag labelled by an account short name; RETURNS a handle;
+//!   2. `copy_keybag`        (TAG fil 0x02) — re-reads the fresh keybag (so the AP can persist it); handle plugged in;
+//!   3. `make_system_keybag` (TAG fil 0x0d) — binds the keybag to the device identity (handle + neg_uid); status only.
 //!
-//! **Change 2026-11-23 (session ALARM, J13)** — the J10 skeleton used to send `load_keybag` (TAG 0x03), which IMPORTS
-//! an existing keybag by uuid. The reverse of `applekeystored` (`docs/applekeystored_identity.md` §6) established that
-//! the real « create a new one » path for a non-macOS host is `create_keybag` (TAG fil 0x01) NUDE, not `load_keybag`.
-//! So `load_keybag` was DROPPED and `create_keybag` put in its place. Consequence for the uuid: `create_keybag` carries
-//! NO uuid (it takes a class); the 16-byte uuid is now the blob of `make_system_keybag` (`identity_load` requires a
-//! 16-byte OSData, `docs/applekeystored_identity.md` §6.3 — see the DÉDUIT note on `OFF_MSKB_UUID`).
+//! **AUTHORITATIVE SOURCE: the HV macOS capture of 2026-12-06** (`source: trace`,
+//! `traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll/sep.log.ool/001759_12_A.bin` and siblings), decoded
+//! byte-for-byte by the reverse engineer. This SUPERSEDES the earlier AP-kernelcache reading (`applekeystored_identity`
+//! §6/§8 "variant 4", 3 empty blobs, 16-byte uuid in make_system) which is WRONG for 13.7.8. The three native attempts
+//! (J10/J10b/J13) failed with -0xb/-0xd precisely because they sent empty blobs; the real `create_keybag` carries ONE
+//! NON-EMPTY blob = the account short name (the capture's was "anjali").
 //!
 //! No allocation, no `std`: this file is also included as is by the kernel module (`kmod/sep_native.rs`), which uses
-//! it to CHECK the two requests written by userspace and to finalize `make_system_keybag` (plug in the handle that
-//! `create_keybag` returned, then re-digest). It reuses the IPC header primitives of `sks_ipc` (same header layout,
-//! same v2 digest function).
+//! it to CHECK the requests written by userspace and to finalize the handle (plug in the handle `create_keybag`
+//! returned, then re-digest). It reuses the IPC header primitives of `sks_ipc` (same header layout, same v2 digest).
 //!
-//! **SKELETON — NOT RUNNABLE until the userland values exist.** Byte layout established by DISASSEMBLY
-//! (`docs/applekeystored_identity.md` §6/§8, `source: kext` 27.2.1, bundle `com.apple.driver.AppleSEPKeyStore`), VU:
-//!   - `__ipc_create_keybag_v4` @0xcf9a34 / codec `_code_ipc_create_keybag` @0xcde0e4: `create_keybag` is a VERSIONED
-//!     message. The u32 at OOL 0x54 (ctx+0x50) is the VARIANT DISCRIMINANT, not a "state"; macOS's nude create builder
-//!     writes it from the constant `04` (`__const` 0x7710098, VU §8.3) → VARIANT 4. Body of variant 4 (§8.5): header +
-//!     discriminant(u32=4) + handle_y(u64) + two u32 scalars (class + a 2nd field) + THREE empty blobs(len=0 each) +
-//!     `__fv_data` blob(len=0, u32) + a final u64(=0). The reply carries the SEP-assigned handle (a u32); the AP reads
-//!     it back. Create takes NO passcode. Flags (ctx+0x1c, header 0x20) stay 0 — the bit0 "encrypted" path is -0xd (§8.1).
-//!     **2026-11-23 (J14): the -0xd (0xf3) J10 refusal was a WRONG discriminant** — the old skeleton put 0 ("état") with
-//!     a 3-blob body (variant 3/4 shape), so the SEP decoded it as variant 0 (1 blob) and the frame did not fit (§8.4).
-//!     Fix = emit variant 4 byte-exact: discriminant 4, the two trailing fields (fv_data len 0 + final u64), length 0x80.
-//!   - `__ipc_make_system_keybag_v1` @0xcdbce4 / `_code_ipc_make_system_keybag` @0xce0134: header + state(u32=1,
-//!     the codec takes the state==1 branch) + handle_y(u64) + loaded_handle(u32) + type(u32) + blob{len=0x10, uuid 16} +
-//!     flag(u64=0). On the identity path the flag is 0 and the blob is the 16-byte device-identity uuid.
+//! **Byte layout — VU capture 2026-12-06 (little-endian; bodies after the 0x54-byte IPC v2 header):**
+//!   - `create_keybag` (0x78 bytes for a 6-byte name, DATA 0x00780000): discriminant/state u32 = 1 @0x54, handle_y u64 =
+//!     0 @0x58, parent u32 = 0xffffffff @0x60 ("no parent"), field2 u32 = 0 @0x64, blob1 {len @0x68 = name length, data
+//!     @0x6c = account short name}, blob2 len u32 = 0 (empty) as the last field. Reply TAG 0x81 PARAM 0 → the SEP handle
+//!     (= 1 in the capture) at OOL B +0x58.
+//!   - `copy_keybag` (0x64 bytes, DATA 0x00640000): header + state 0 + handle_y u64 + handle u32 @0x60 (the create
+//!     handle). Reply carries the keybag blob (0x5dc then 0x654 bytes). The exact request fields are DÉDUIT from the
+//!     0x64 length (to confirm with the reverse); the op's PRESENCE in the sequence is VU.
+//!   - `make_system_keybag` (0x6c bytes, DATA 0x006c0000): state u32 = 0 @0x54, handle_y u64 @0x58, loaded handle u32 =
+//!     the create handle @0x60, neg_uid u32 @0x64 (two's complement of the account uid; 0xfffffe0a for uid 502), blob
+//!     len u32 = 0 @0x68 (EMPTY — NO uuid). Reply TAG 0x8d PARAM 0 = marked system.
 //!
-//! **Ambiguity NOT resolved by the binary** (`docs/applekeystored_identity.md` §6.2/§6.4), documented, NOT guessed:
-//!   - `create_keybag` has TWO u32 scalars at 0x60/0x64; §6 does not say WHICH is the class enum. Both are coded here
-//!     as distinct free fields (`class` at 0x60, `field2` at 0x64) and both are supplied by the tool. If hardware
-//!     rejects, swap them. Neither VALUE is known (set by the Swift caller `AKSIdentity`, absent from the kernelcache).
-//!   - the SEP-assigned handle is read from OOL B at `OFF_RESP_HANDLE` (0x6c): the create reply OOL was never captured,
-//!     so this offset is kept from the former skeleton and is DEDUCED — to be confirmed on hardware.
-//!   - the uuid is an `identity_load` input (16-byte OSData, VU obligatory); §6.3 shows the make_system IPC body blob
-//!     as EMPTY, so placing the uuid in the make_system blob is DÉDUIT (to be confirmed on hardware).
+//! The two NAMED constants `CKB_DISCRIMINANT` (1) and `CKB_PARENT` (0xffffffff) are flagged "VU capture 2026-12-06, à
+//! confirmer avec le reverse" so they are trivial to adjust should the reverse revise them.
 //!
-//! The userland values are NOT derivable from the binary (`docs/sks_userland_values.md` of the PC), so the kernel gate
-//! NEVER checks their value: `uuid` (16 bytes), `class` (u32), `keybag_type` (i32, VU hint type <= -10), and `handle_y`
-//! (u64, OOL 0x58; a fresh create has no parent session handle → defaults to 0 in the tool). The `loaded_handle`
-//! (OOL 0x60 of `make_system_keybag`) is DYNAMIC: it is the handle the SEP returned from `create_keybag`, read at run
-//! time and plugged in by the kernel (`finalize_mskb`), never invented.
+//! **Userland inputs** (free, NOT checked in value by the kernel gate): the account short name (blob1 of `create_keybag`,
+//! any NON-EMPTY label — the capture's was the macOS short name; under Linux it is the ALARM username, a parameter), the
+//! account uid (→ neg_uid of `make_system`, a parameter), and `handle_y` (default 0). The `loaded_handle` (OOL 0x60 of
+//! copy/make_system) is DYNAMIC: the handle the SEP returned from `create_keybag`, read at run time and plugged in by the
+//! kernel (`finalize_copykeybag`/`finalize_mskb`), never invented. **INCONNU (classe neuve, go Albert):** whether the SEP
+//! binds enrolment to the exact short name / uid posted at creation.
 //!
-//! Written from the docs above (`source: kext`, NOT verified on hardware); nothing is copied from Apple code. Every
-//! scalar is little-endian. This whole path is a NEW write class → it only runs behind Albert's "go".
+//! `source: trace` (not yet re-verified on native Linux); nothing is copied from Apple code. Every scalar is
+//! little-endian. This whole path is a NEW write class → it only runs behind Albert's "go".
 use crate::sks_ipc::{
     cdhash_kind, frame_digest, CdhashKind, GetcapFields, CDHASH_LEN, DIGEST_LEN, EP_SKS, HDR_LEN_AP, OFF_ARG,
     OFF_CDHASH, OFF_DIGEST, OFF_F20, OFF_FLAGS, OFF_HLEN, OFF_STATE, OFF_TS, OFF_UID, OFF_UNIQUEID, OFF_VERSION,
@@ -63,57 +54,83 @@ pub const HDR_VERSION_V2: u32 = 2;
 pub const OFF_HANDLE_Y: usize = OFF_ARG; // 0x58
 pub const UUID_LEN: usize = 16;
 
-// --- create_keybag (TAG fil 0x01) ----------------------------------------------------------------------------------
+// --- create_keybag (TAG fil 0x01) — REAL BODY, J14 (source: trace 2026-12-06) ---------------------------------------
+// The byte-exact layout below is the reverse engineer's authoritative decode of the HV macOS capture
+// `traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll/sep.log.ool/001759_12_A.bin` (a `create_keybag` that the SEP
+// ACCEPTED, reply PARAM 0, handle 1). It SUPERSEDES the former "variant 4" skeleton (3 empty blobs + fv_data + final
+// u64), which was §8's reading of the AP kernelcache and is WRONG for 13.7.8. Body after the 0x54-byte IPC header:
+//   0x54 u32 = CKB_DISCRIMINANT (1)   — VU capture 2026-12-06 (was 4); a NAMED constant, easy to adjust with the reverse
+//   0x58 u64 = handle_y (0 on macOS: residual; a userland input here, default 0)
+//   0x60 u32 = CKB_PARENT (0xffffffff) — VU capture 2026-12-06 ("class = -1, no parent"); NAMED, easy to adjust
+//   0x64 u32 = 0 (field2, reserved)
+//   0x68 u32 = blob1 length = len(account short name)
+//   0x6c     = blob1 data   = the account short name (any NON-EMPTY label; "anjali" in the capture), 4-byte aligned
+//   then u32 = 0 (blob2 length, EMPTY) → END. NO 3rd blob, NO fv_data, NO final u64.
 pub const OP_CREATE_KEYBAG: u8 = 0x01;
-/// Third transaction of J10 (get_capabilities = 1, set_env = 2, create_keybag = 3).
+/// Third transaction of the native boot (get_capabilities = 1, set_env = 2, create_keybag = 3). NOTE: the capture's
+/// mailbox TYPE was 0x61 only because it was macOS's 97th transaction; the TYPE is our native transaction counter, not
+/// a captured constant, so it stays 3 here (it is not in the digested OOL body).
 pub const CKB_TXN: u8 = 0x03;
-/// Variant-4 body length: header 0x54 + discriminant 4 + handle_y 8 + class 4 + field2 4 + 3 blob lens (4×3) +
-/// fv_data len 4 + final u64 8 = 0x80 (§8.5). Was 0x7c (the wrong-discriminant J10 skeleton omitted the two trailing
-/// variant-4 fields and carried an 8-byte "flag" at 0x74 instead).
-pub const CKB_LEN: usize = 0x80;
+/// Account short-name length bounds for the FIXED 0x78 frame: a name of 5..=8 bytes aligns (align4) to an 8-byte blob1
+/// data region (0x6c..0x74), with blob2's length u32 at 0x74 → total 0x78 (the captured length for the 6-byte "anjali").
+/// Names ≤4 or >8 bytes would change the frame length and are not representable in this fixed-length skeleton.
+pub const CKB_ACCOUNT_MIN: usize = 5;
+pub const CKB_ACCOUNT_MAX: usize = 8;
+/// Body length for a 5..=8-byte account short name: header 0x54 + discriminant 4 + handle_y 8 + parent 4 + field2 4 +
+/// blob1 len 4 + blob1 data 8 (align4 of 5..8) + blob2 len 4 = 0x78 (VU capture 2026-12-06, "anjali" = 6 bytes).
+pub const CKB_LEN: usize = 0x78;
 pub const CKB_DATA: u32 = (CKB_LEN as u32) << 16;
-/// Variant discriminant of `create_keybag` (OOL 0x54 = ctx+0x50): macOS's nude create is VARIANT 4 (VU §8.3, builder
-/// writes the constant `04` from `__const` 0x7710098). This u32 is NOT a "state": `_code_ipc_create_keybag` switches on
-/// it (§8.2); a wrong value is the direct cause of the -0xd (0xf3) J10 refusal (§8.4).
-pub const CKB_DISCRIMINANT: u32 = 4;
-/// First u32 scalar (OOL 0x60). §6 does not pin down which of the two u32 is the class enum: coded here as the class.
-pub const OFF_CKB_CLASS: usize = 0x60;
-/// Second u32 scalar (OOL 0x64). The other of the ambiguous pair; a free userland value too.
+/// Discriminant / state word (OOL 0x54). VU capture 2026-12-06 = **1** (NOT the 4 the AP-kernelcache §8 predicted —
+/// that "variant 4" reading is wrong for 13.7.8). NAMED so it is trivial to adjust if the reverse revises it.
+pub const CKB_DISCRIMINANT: u32 = 1;
+/// Parent/class word (OOL 0x60). VU capture 2026-12-06 = **0xffffffff** ("class = -1, no parent keybag"). NAMED,
+/// trivial to adjust. (The former `class`/`field2` pair and the J13 sweep over them are RETIRED by this real decode.)
+pub const CKB_PARENT: u32 = 0xffff_ffff;
+/// Reserved u32 (OOL 0x64): 0 (no field2 in the real body).
 pub const OFF_CKB_FIELD2: usize = 0x64;
-/// Three blob lengths (empty on a fresh create), serialized compactly as three u32 lengths = 0.
-pub const OFF_CKB_BLOB1: usize = 0x68;
-pub const OFF_CKB_BLOB2: usize = 0x6c;
-pub const OFF_CKB_BLOB3: usize = 0x70;
-/// `__fv_data` blob length (OOL 0x74, u32): 0 on a nude create. VARIANT-4 field (§8.5), replaces the former 8-byte
-/// "flag" of the wrong J10 skeleton. The bit0 "encrypted" flag lives in the HEADER (0x20) and MUST stay 0 (§8.1).
-pub const OFF_CKB_FVLEN: usize = 0x74;
-/// Final u64 of the variant-4 body (OOL 0x78): 0. VARIANT-4 field (§8.5).
-pub const OFF_CKB_FINAL: usize = 0x78;
+pub const OFF_CKB_PARENT: usize = 0x60;
+/// blob1 length (OOL 0x68) = account short-name length.
+pub const OFF_CKB_BLOBLEN: usize = 0x68;
+/// blob1 data (OOL 0x6c) = the account short name (userland input, 4-byte aligned, zero-padded).
+pub const OFF_CKB_ACCOUNT: usize = 0x6c;
+/// blob2 length (OOL 0x74) = 0 (empty), the last field of the body.
+pub const OFF_CKB_BLOB2LEN: usize = 0x74;
 /// Reply TAG of `create_keybag` (= request | 0x80).
 pub const CKB_REPLY_TAG: u8 = OP_CREATE_KEYBAG | 0x80; // 0x81
-/// Offset in OOL B where the SEP-assigned handle is read back (u32). `docs/applekeystored_identity.md` §6.4 gives no
-/// capture of the create reply OOL, so this offset is kept from the former load skeleton: DEDUCED, confirm on hardware.
-pub const OFF_RESP_HANDLE: usize = 0x6c;
+/// Offset in OOL B where the SEP-assigned handle is read back (u32). VU capture 2026-12-06: the accepted reply
+/// (`001761_12_B.bin`, DATA 0x005c0000) carries handle = 1 at **OOL B +0x58** (the former +0x6c was a wrong deduction,
+/// and would have been beyond the 0x5c-byte reply anyway).
+pub const OFF_RESP_HANDLE: usize = 0x58;
 
-// --- make_system_keybag (TAG fil 0x0d) -----------------------------------------------------------------------------
+// --- make_system_keybag (TAG fil 0x0d) — REAL BODY, J14 (source: trace 2026-12-06) ---------------------------------
+// Reverse engineer's authoritative decode (same capture, `make_system_keybag` the SEP accepted, reply DATA 0x00580001).
+// It SUPERSEDES the former 0x84-byte skeleton (state 1 + 16-byte uuid blob + u64 flag). Body after the IPC header:
+//   0x54 u32 = MSKB_STATE (0)   — VU capture (was 1)
+//   0x58 u64 = handle_y (0, userland input default 0)
+//   0x60 u32 = loaded handle    — the handle `create_keybag` returned (= 1); the kernel plugs it in (`finalize_mskb`)
+//   0x64 u32 = neg_uid          — two's complement of the account uid (0xfffffe0a for uid 502); VU capture
+//   0x68 u32 = 0 (blob length, EMPTY: NO uuid — contradicts the former §6.3) → END. MSKB_LEN = 0x6c.
 pub const OP_MAKE_SYSTEM_KEYBAG: u8 = 0x0d;
-/// Fourth transaction of J10 (create_keybag = 3, make_system_keybag = 4).
+/// Fourth transaction of the native chained boot (create_keybag = 3, make_system_keybag = 4).
 pub const MSKB_TXN: u8 = 0x04;
-pub const MSKB_LEN: usize = 0x84;
+pub const MSKB_LEN: usize = 0x6c;
 pub const MSKB_DATA: u32 = (MSKB_LEN as u32) << 16;
+/// Loaded handle (OOL 0x60): the handle returned by `create_keybag`. The kernel writes it (`finalize_mskb`) and
+/// re-digests; never invented.
 pub const OFF_MSKB_LOADED: usize = 0x60;
-pub const OFF_MSKB_TYPE: usize = 0x64;
+/// Negative-uid word (OOL 0x64): two's complement of the account uid (VU capture: 0xfffffe0a for uid 502).
+pub const OFF_MSKB_NEGUID: usize = 0x64;
+/// Blob length (OOL 0x68): 0 (empty — the real body carries NO uuid).
 pub const OFF_MSKB_BLOBLEN: usize = 0x68;
-/// Device-identity uuid blob (16 bytes) at OOL 0x6c. DÉDUIT: §6.3 shows the make_system IPC body blob EMPTY, while
-/// `identity_load` requires a 16-byte OSData whose IPC placement is not pinned down — to be confirmed on hardware.
-pub const OFF_MSKB_UUID: usize = 0x6c;
-pub const OFF_MSKB_FLAG: usize = 0x7c;
-/// State word of `make_system_keybag` (OOL 0x54): 1 (codec takes the state==1 branch; VU const @0x770fec8).
-pub const MSKB_STATE: u32 = 1;
-/// Blob length (OOL 0x68): 0x10 = the 16-byte uuid (VU: `identity_load` `cmp w0,#0x10 ; b.ne`).
-pub const MSKB_BLOBLEN: u32 = 0x10;
-/// Flag (OOL 0x7c, u64): 0 on the identity path (VU x7 = 0).
-pub const MSKB_FLAG: u64 = 0;
+/// State word of `make_system_keybag` (OOL 0x54): 0 (VU capture 2026-12-06; was 1 in the former skeleton).
+pub const MSKB_STATE: u32 = 0;
+/// Blob length (OOL 0x68): 0 (empty, VU capture).
+pub const MSKB_BLOBLEN: u32 = 0;
+/// Two's complement of an account uid, the value the real `make_system_keybag` carries at OOL 0x64 (VU capture:
+/// uid 502 → 0xfffffe0a). A plain wrapping negation; the real uid under Linux is a userland input.
+pub const fn neg_uid(uid: u32) -> u32 {
+    0u32.wrapping_sub(uid)
+}
 /// Reply TAG of `make_system_keybag` (= request | 0x80).
 pub const MSKB_REPLY_TAG: u8 = OP_MAKE_SYSTEM_KEYBAG | 0x80; // 0x8d
 
@@ -171,8 +188,12 @@ pub fn is_mskb_reply_standalone(w: &Word) -> bool {
     w.ep == EP_SKS && w.tag & 0x80 != 0 && w.ty == MSKB_TXN_STANDALONE
 }
 
-const _: () = assert!(CKB_LEN == 0x54 + 4 + 8 + 4 + 4 + 4 + 4 + 4 + 4 + 8);
-const _: () = assert!(MSKB_LEN == 0x54 + 4 + 8 + 4 + 4 + 4 + UUID_LEN + 8);
+// create_keybag (real body): header 0x54 + disc 4 + handle_y 8 + parent 4 + field2 4 + blob1 len 4 + blob1 data 8
+// (align4 of 5..=8) + blob2 len 4 = 0x78. make_system (real body): header 0x54 + state 4 + handle_y 8 + loaded 4 +
+// neg_uid 4 + blob len 4 = 0x6c.
+const _: () = assert!(CKB_LEN == 0x54 + 4 + 8 + 4 + 4 + 4 + 8 + 4);
+const _: () = assert!(OFF_CKB_ACCOUNT + CKB_ACCOUNT_MAX == OFF_CKB_BLOB2LEN);
+const _: () = assert!(MSKB_LEN == 0x54 + 4 + 8 + 4 + 4 + 4);
 const _: () = assert!(OFF_RESP_HANDLE + 4 <= crate::sks_ipc::OUT_SNAP);
 
 fn le32(b: &[u8], o: usize) -> Result<u32> {
@@ -242,35 +263,42 @@ pub const fn createkeybag_word() -> Word {
     Word::new(EP_SKS, OP_CREATE_KEYBAG, CKB_TXN, 0, CKB_DATA)
 }
 
-/// Builds the 0x80 bytes of `create_keybag` (variant 4). `handle_y`, `class` and `field2` are USERLAND values (no
-/// default here); the discriminant is 4, the three blobs are empty (fresh create), the fv_data blob is empty and the
-/// final u64 is 0 (nude create). The digest is computed last over the v2 base.
-pub fn encode_createkeybag(f: &KeybagFields, handle_y: u64, class: u32, field2: u32) -> [u8; CKB_LEN] {
+/// Builds the 0x78 bytes of the REAL `create_keybag` (source: trace 2026-12-06). `handle_y` is a userland value
+/// (default 0); `account` is the account short name (blob1, any NON-EMPTY label), whose length MUST be 5..=8 so the
+/// frame stays exactly 0x78 (CKB_ACCOUNT_MIN..=CKB_ACCOUNT_MAX). The discriminant is 1, the parent word is 0xffffffff,
+/// field2 is 0, blob2 is empty. The digest is computed last over the v2 base. Errors if `account` is out of range.
+pub fn encode_createkeybag(f: &KeybagFields, handle_y: u64, account: &[u8]) -> Result<[u8; CKB_LEN]> {
+    if account.len() < CKB_ACCOUNT_MIN || account.len() > CKB_ACCOUNT_MAX {
+        return Err(Error::OutOfRange("create_keybag account short-name length (want 5..=8)", account.len() as u64));
+    }
     let mut b = [0u8; CKB_LEN];
     write_header(&mut b, f);
-    b[OFF_STATE..OFF_STATE + 4].copy_from_slice(&CKB_DISCRIMINANT.to_le_bytes()); // variant discriminant = 4
+    b[OFF_STATE..OFF_STATE + 4].copy_from_slice(&CKB_DISCRIMINANT.to_le_bytes()); // discriminant = 1 (VU capture)
     b[OFF_HANDLE_Y..OFF_HANDLE_Y + 8].copy_from_slice(&handle_y.to_le_bytes());
-    b[OFF_CKB_CLASS..OFF_CKB_CLASS + 4].copy_from_slice(&class.to_le_bytes());
-    b[OFF_CKB_FIELD2..OFF_CKB_FIELD2 + 4].copy_from_slice(&field2.to_le_bytes());
-    // three blob lengths (0x68/0x6c/0x70), fv_data len (0x74) and final u64 (0x78) = 0: left zero.
+    b[OFF_CKB_PARENT..OFF_CKB_PARENT + 4].copy_from_slice(&CKB_PARENT.to_le_bytes()); // 0xffffffff (VU capture)
+    // field2 (0x64) = 0 (left zero).
+    b[OFF_CKB_BLOBLEN..OFF_CKB_BLOBLEN + 4].copy_from_slice(&(account.len() as u32).to_le_bytes());
+    b[OFF_CKB_ACCOUNT..OFF_CKB_ACCOUNT + account.len()].copy_from_slice(account);
+    // blob1 padding (up to 0x74) and blob2 length (0x74) = 0: left zero.
     let d = frame_digest(&b, HDR_VERSION_V2, OFF_STATE, CKB_LEN).unwrap_or([0; DIGEST_LEN]);
     b[OFF_DIGEST..OFF_DIGEST + DIGEST_LEN].copy_from_slice(&d);
-    b
+    Ok(b)
 }
 
-/// What the kernel gate reads back from a `create_keybag` request (the userland values, for the journal only).
+/// What the kernel gate reads back from a `create_keybag` request (for the journal only). The account short name is
+/// returned in a fixed buffer plus its length.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CreatekeybagReq {
     pub fields: KeybagFields,
     pub handle_y: u64,
-    pub class: u32,
-    pub field2: u32,
+    pub account_len: usize,
+    pub account: [u8; CKB_ACCOUNT_MAX],
 }
 
-/// Kernel gate on the 0x80 bytes of `create_keybag` (variant 4): exact length, the CONSTANT fields (header constants,
-/// discriminant 4, three blob lengths 0, fv_data length 0, final u64 0), the v2 digest recomputed, cdhash in one of the
-/// two documented AP forms. The userland values (handle_y, class, field2) are NOT constrained (they are free, supplied
-/// by the tool). Returns them for the log.
+/// Kernel gate on the 0x78 bytes of the real `create_keybag`: exact length, the CONSTANT fields (header constants,
+/// discriminant 1, parent 0xffffffff, field2 0, blob1 length in 5..=8, blob1 padding + blob2 length 0), the v2 digest
+/// recomputed, cdhash in one of the two documented AP forms. The userland values (handle_y, the account short name)
+/// are NOT constrained in value (free). Returns them for the log.
 pub fn check_createkeybag(b: &[u8]) -> Result<CreatekeybagReq> {
     if b.len() != CKB_LEN {
         return Err(Error::OutOfRange("create_keybag request length", b.len() as u64));
@@ -278,22 +306,25 @@ pub fn check_createkeybag(b: &[u8]) -> Result<CreatekeybagReq> {
     check_header_constants(b)?;
     let disc = le32(b, OFF_STATE)?;
     if disc != CKB_DISCRIMINANT {
-        return Err(Error::OutOfRange("create_keybag discriminant (0x54) != 4 (variant 4)", u64::from(disc)));
+        return Err(Error::OutOfRange("create_keybag discriminant (0x54) != 1 (VU capture 2026-12-06)", u64::from(disc)));
     }
-    for (o, what) in [
-        (OFF_CKB_BLOB1, "create_keybag blob 1 length (0x68) != 0"),
-        (OFF_CKB_BLOB2, "create_keybag blob 2 length (0x6c) != 0"),
-        (OFF_CKB_BLOB3, "create_keybag blob 3 length (0x70) != 0"),
-        (OFF_CKB_FVLEN, "create_keybag fv_data length (0x74) != 0"),
-    ] {
-        let v = le32(b, o)?;
-        if v != 0 {
-            return Err(Error::OutOfRange(what, u64::from(v)));
+    let parent = le32(b, OFF_CKB_PARENT)?;
+    if parent != CKB_PARENT {
+        return Err(Error::OutOfRange("create_keybag parent word (0x60) != 0xffffffff (VU capture)", u64::from(parent)));
+    }
+    let field2 = le32(b, OFF_CKB_FIELD2)?;
+    if field2 != 0 {
+        return Err(Error::OutOfRange("create_keybag field2 (0x64) != 0", u64::from(field2)));
+    }
+    let account_len = le32(b, OFF_CKB_BLOBLEN)? as usize;
+    if account_len < CKB_ACCOUNT_MIN || account_len > CKB_ACCOUNT_MAX {
+        return Err(Error::OutOfRange("create_keybag account blob length (0x68) not in 5..=8", account_len as u64));
+    }
+    // Everything after the account data up to the end (blob1 padding + the empty blob2 length) must be zero.
+    for (i, &x) in b[OFF_CKB_ACCOUNT + account_len..CKB_LEN].iter().enumerate() {
+        if x != 0 {
+            return Err(Error::OutOfRange("create_keybag padding/blob2 after the account name != 0", (OFF_CKB_ACCOUNT + account_len + i) as u64));
         }
-    }
-    let final_u64 = le64(b, OFF_CKB_FINAL)?;
-    if final_u64 != 0 {
-        return Err(Error::OutOfRange("create_keybag final u64 (0x78) != 0", final_u64));
     }
     let d = frame_digest(b, HDR_VERSION_V2, OFF_STATE, CKB_LEN)?;
     if b[OFF_DIGEST..OFF_DIGEST + DIGEST_LEN] != d {
@@ -303,7 +334,9 @@ pub fn check_createkeybag(b: &[u8]) -> Result<CreatekeybagReq> {
     if cdhash_kind(&fields.header()) == CdhashKind::Other {
         return Err(Error::Unexpected("cdhash (0x38) neither zeros nor SHA-1 of the unique id"));
     }
-    Ok(CreatekeybagReq { fields, handle_y: le64(b, OFF_HANDLE_Y)?, class: le32(b, OFF_CKB_CLASS)?, field2: le32(b, OFF_CKB_FIELD2)? })
+    let mut account = [0u8; CKB_ACCOUNT_MAX];
+    account[..account_len].copy_from_slice(&b[OFF_CKB_ACCOUNT..OFF_CKB_ACCOUNT + account_len]);
+    Ok(CreatekeybagReq { fields, handle_y: le64(b, OFF_HANDLE_Y)?, account_len, account })
 }
 
 /// `true` iff `w` is a reply to our `create_keybag` as the kext matches it: EP 0x12, TAG bit 7 set, TYPE = our txn.
@@ -325,8 +358,8 @@ pub fn is_createkeybag_reply_txn(w: &Word, ty: u8) -> bool {
     w.ep == EP_SKS && w.tag & 0x80 != 0 && w.ty == ty
 }
 
-/// Reads the SEP-assigned keybag handle from a `create_keybag` reply snapshot (OOL B), at `OFF_RESP_HANDLE` (DEDUCED,
-/// never captured). Only meaningful when the reply word had PARAM 0.
+/// Reads the SEP-assigned keybag handle from a `create_keybag` reply snapshot (OOL B), at `OFF_RESP_HANDLE` = 0x58
+/// (VU capture 2026-12-06: handle 1). Only meaningful when the reply word had PARAM 0.
 pub fn reply_handle(snap: &[u8]) -> Result<u32> {
     le32(snap, OFF_RESP_HANDLE)
 }
@@ -340,20 +373,18 @@ pub const fn mskb_word() -> Word {
     Word::new(EP_SKS, OP_MAKE_SYSTEM_KEYBAG, MSKB_TXN, 0, MSKB_DATA)
 }
 
-/// Builds the 0x84 bytes of `make_system_keybag`. `handle_y`, `keybag_type` and `uuid` are USERLAND values (no default);
-/// `loaded_handle` is the handle `create_keybag` returned (the tool puts a placeholder — default 0 — because the
-/// KERNEL plugs in the real one at send time via `finalize_mskb`, then re-digests). The uuid is the 16-byte blob
-/// (len 0x10). Digest computed last.
-pub fn encode_mskb(f: &KeybagFields, handle_y: u64, loaded_handle: u32, keybag_type: i32, uuid: &[u8; UUID_LEN]) -> [u8; MSKB_LEN] {
+/// Builds the 0x6c bytes of the REAL `make_system_keybag` (source: trace 2026-12-06). `handle_y` (default 0) and
+/// `neg_uid` (two's complement of the account uid, OOL 0x64) are USERLAND values; `loaded_handle` is the handle
+/// `create_keybag` returned (the tool puts a placeholder — default 0 — because the KERNEL plugs in the real one at
+/// send time via `finalize_mskb`, then re-digests). State is 0, the blob is EMPTY (no uuid). Digest computed last.
+pub fn encode_mskb(f: &KeybagFields, handle_y: u64, loaded_handle: u32, neg_uid: u32) -> [u8; MSKB_LEN] {
     let mut b = [0u8; MSKB_LEN];
     write_header(&mut b, f);
-    b[OFF_STATE..OFF_STATE + 4].copy_from_slice(&MSKB_STATE.to_le_bytes());
+    b[OFF_STATE..OFF_STATE + 4].copy_from_slice(&MSKB_STATE.to_le_bytes()); // state = 0 (VU capture)
     b[OFF_HANDLE_Y..OFF_HANDLE_Y + 8].copy_from_slice(&handle_y.to_le_bytes());
     b[OFF_MSKB_LOADED..OFF_MSKB_LOADED + 4].copy_from_slice(&loaded_handle.to_le_bytes());
-    b[OFF_MSKB_TYPE..OFF_MSKB_TYPE + 4].copy_from_slice(&keybag_type.to_le_bytes());
-    b[OFF_MSKB_BLOBLEN..OFF_MSKB_BLOBLEN + 4].copy_from_slice(&MSKB_BLOBLEN.to_le_bytes());
-    b[OFF_MSKB_UUID..OFF_MSKB_UUID + UUID_LEN].copy_from_slice(uuid);
-    // flag (0x7c) = 0: left zero.
+    b[OFF_MSKB_NEGUID..OFF_MSKB_NEGUID + 4].copy_from_slice(&neg_uid.to_le_bytes());
+    b[OFF_MSKB_BLOBLEN..OFF_MSKB_BLOBLEN + 4].copy_from_slice(&MSKB_BLOBLEN.to_le_bytes()); // 0, empty
     let d = frame_digest(&b, HDR_VERSION_V2, OFF_STATE, MSKB_LEN).unwrap_or([0; DIGEST_LEN]);
     b[OFF_DIGEST..OFF_DIGEST + DIGEST_LEN].copy_from_slice(&d);
     b
@@ -373,15 +404,14 @@ pub struct MskbReq {
     pub fields: KeybagFields,
     pub handle_y: u64,
     pub loaded_handle: u32,
-    pub keybag_type: i32,
-    pub uuid: [u8; UUID_LEN],
+    pub neg_uid: u32,
 }
 
-/// Kernel gate on the 0x84 bytes of `make_system_keybag`: exact length, the CONSTANT fields (header constants,
-/// state 1, blob length 0x10 = the uuid, flag 0), the v2 digest recomputed, cdhash in one of the two documented AP
-/// forms. NOT constrained: handle_y, type and uuid (userland, free) and loaded_handle (dynamic, overwritten by the
-/// kernel via `finalize_mskb`). The digest is checked over the bytes AS SUPPLIED (loaded_handle placeholder); the
-/// kernel re-digests after plugging in the real handle.
+/// Kernel gate on the 0x6c bytes of the real `make_system_keybag`: exact length, the CONSTANT fields (header
+/// constants, state 0, blob length 0), the v2 digest recomputed, cdhash in one of the two documented AP forms. NOT
+/// constrained: handle_y and neg_uid (userland, free) and loaded_handle (dynamic, overwritten by the kernel via
+/// `finalize_mskb`). The digest is checked over the bytes AS SUPPLIED (loaded_handle placeholder); the kernel
+/// re-digests after plugging in the real handle.
 pub fn check_mskb(b: &[u8]) -> Result<MskbReq> {
     if b.len() != MSKB_LEN {
         return Err(Error::OutOfRange("make_system_keybag request length", b.len() as u64));
@@ -389,15 +419,11 @@ pub fn check_mskb(b: &[u8]) -> Result<MskbReq> {
     check_header_constants(b)?;
     let state = le32(b, OFF_STATE)?;
     if state != MSKB_STATE {
-        return Err(Error::OutOfRange("make_system_keybag state (0x54) != 1", u64::from(state)));
+        return Err(Error::OutOfRange("make_system_keybag state (0x54) != 0", u64::from(state)));
     }
     let bloblen = le32(b, OFF_MSKB_BLOBLEN)?;
     if bloblen != MSKB_BLOBLEN {
-        return Err(Error::OutOfRange("make_system_keybag blob length (0x68) != 0x10 (uuid)", u64::from(bloblen)));
-    }
-    let flag = le64(b, OFF_MSKB_FLAG)?;
-    if flag != MSKB_FLAG {
-        return Err(Error::OutOfRange("make_system_keybag flag (0x7c) != 0", flag));
+        return Err(Error::OutOfRange("make_system_keybag blob length (0x68) != 0 (empty)", u64::from(bloblen)));
     }
     let d = frame_digest(b, HDR_VERSION_V2, OFF_STATE, MSKB_LEN)?;
     if b[OFF_DIGEST..OFF_DIGEST + DIGEST_LEN] != d {
@@ -407,14 +433,11 @@ pub fn check_mskb(b: &[u8]) -> Result<MskbReq> {
     if cdhash_kind(&fields.header()) == CdhashKind::Other {
         return Err(Error::Unexpected("cdhash (0x38) neither zeros nor SHA-1 of the unique id"));
     }
-    let mut uuid = [0u8; UUID_LEN];
-    uuid.copy_from_slice(&b[OFF_MSKB_UUID..OFF_MSKB_UUID + UUID_LEN]);
     Ok(MskbReq {
         fields,
         handle_y: le64(b, OFF_HANDLE_Y)?,
         loaded_handle: le32(b, OFF_MSKB_LOADED)?,
-        keybag_type: le32(b, OFF_MSKB_TYPE)? as i32,
-        uuid,
+        neg_uid: le32(b, OFF_MSKB_NEGUID)?,
     })
 }
 
@@ -426,10 +449,64 @@ pub fn is_mskb_reply(w: &Word) -> bool {
 /// Re-exported from `sks_ipc`: reply word shape (PARAM = signed status, DATA = len<<16 | call flags).
 pub use crate::sks_ipc::reply_word;
 
-/// VU constraint on `type` (`docs/applekeystored_identity.md` §6.4): `identity_load` rejects `type > -10`. This is a
-/// hint for the tool (the kernel gate does NOT enforce it — `type` is a free userland value); `true` = within range.
+/// LEGACY (pre-J14) hint kept only for the load_keybag tooling: the former make_system `type` field no longer exists
+/// in the real body (OOL 0x64 is now `neg_uid`). `identity_load` rejected `type > -10` in the AP kernelcache.
 pub fn type_in_vu_range(keybag_type: i32) -> bool {
     keybag_type <= -10
+}
+
+// =================================================================================================================
+// copy_keybag (TAG fil 0x02) — J14, INSERTED between create_keybag and make_system (source: trace 2026-12-06)
+// =================================================================================================================
+// The successful HV sequence is create_keybag(0x01) → copy_keybag(0x02) → make_system_keybag(0x0d) (reverse engineer,
+// capture seq 1759/1763/1766). `copy_keybag` re-reads the FRESH keybag so the AP can persist it to disk: request OOL
+// 0x64 bytes (DATA 0x00640000), reply carries the keybag blob (0x5dc then 0x654 bytes — messages.md EP 0x12 2026-12-06).
+// The request FIELD layout was not decoded byte-by-byte; the 0x64 length fits header(0x54) + state(4) + handle_y(8) +
+// handle(4). The handle is the one `create_keybag` returned → the kernel plugs it in (like make_system). DÉDUIT from the
+// size; the exact fields are to be confirmed with the reverse (docs/messages.md, applekeystored_identity.md §11).
+// NOTE: wiring copy_keybag into the kmod state machine (create → copy → make_system) is the remaining native step; this
+// module provides the frame so the driver can add it once hardware confirms copy_keybag is mandatory before make_system.
+pub const OP_COPY_KEYBAG: u8 = 0x02;
+/// Transaction counter of copy_keybag in the native chained boot (getcap 1, set_env 2, create 3, copy 4). When copy is
+/// wired in, make_system shifts to transaction 5 (it is 4 today, before copy is inserted).
+pub const COPY_TXN: u8 = 0x04;
+pub const COPY_LEN: usize = 0x64;
+pub const COPY_DATA: u32 = (COPY_LEN as u32) << 16;
+/// Loaded handle (OOL 0x60): the handle `create_keybag` returned; the kernel plugs it in and re-digests.
+pub const OFF_COPY_LOADED: usize = 0x60;
+/// Reply TAG of copy_keybag (= request | 0x80).
+pub const COPY_REPLY_TAG: u8 = OP_COPY_KEYBAG | 0x80; // 0x82
+
+const _: () = assert!(COPY_LEN == 0x54 + 4 + 8 + 4);
+
+/// The copy_keybag request word (TYPE = the native transaction counter when copy is wired in).
+pub const fn copykeybag_word(ty: u8) -> Word {
+    Word::new(EP_SKS, OP_COPY_KEYBAG, ty, 0, COPY_DATA)
+}
+
+/// Builds the 0x64 bytes of copy_keybag (DÉDUIT layout from the 0x64 length). `handle_y` default 0; `loaded_handle`
+/// is a placeholder the kernel overwrites via `finalize_copykeybag`. State 0. Digest last over the v2 base.
+pub fn encode_copykeybag(f: &KeybagFields, handle_y: u64, loaded_handle: u32) -> [u8; COPY_LEN] {
+    let mut b = [0u8; COPY_LEN];
+    write_header(&mut b, f);
+    // state (0x54) = 0 (left zero).
+    b[OFF_HANDLE_Y..OFF_HANDLE_Y + 8].copy_from_slice(&handle_y.to_le_bytes());
+    b[OFF_COPY_LOADED..OFF_COPY_LOADED + 4].copy_from_slice(&loaded_handle.to_le_bytes());
+    let d = frame_digest(&b, HDR_VERSION_V2, OFF_STATE, COPY_LEN).unwrap_or([0; DIGEST_LEN]);
+    b[OFF_DIGEST..OFF_DIGEST + DIGEST_LEN].copy_from_slice(&d);
+    b
+}
+
+/// Writes the real handle (the one `create_keybag` returned) into a copy_keybag request and re-digests. Kernel-side.
+pub fn finalize_copykeybag(b: &mut [u8; COPY_LEN], loaded_handle: u32) {
+    b[OFF_COPY_LOADED..OFF_COPY_LOADED + 4].copy_from_slice(&loaded_handle.to_le_bytes());
+    let d = frame_digest(b, HDR_VERSION_V2, OFF_STATE, COPY_LEN).unwrap_or([0; DIGEST_LEN]);
+    b[OFF_DIGEST..OFF_DIGEST + DIGEST_LEN].copy_from_slice(&d);
+}
+
+/// `true` iff `w` is a reply to copy_keybag with transaction counter `ty`: EP 0x12, TAG bit 7 set, TYPE = `ty`.
+pub fn is_copykeybag_reply(w: &Word, ty: u8) -> bool {
+    w.ep == EP_SKS && w.tag & 0x80 != 0 && w.ty == ty
 }
 
 // =================================================================================================================
@@ -568,12 +645,12 @@ mod tests {
     use crate::hash::sha256;
     use crate::sks_ipc::cdhash_no_process;
 
-    // ARBITRARY example values — « exemple de test, PAS les vraies » (the real uuid/class/type are unknown).
+    // ARBITRARY example values — « exemple de test, PAS les vraies » (the real account short name/uid are unknown).
     const EX_TS: u64 = 0x1122_3344_5566_7788;
     const EX_HANDLE_Y: u64 = 0x4242_4242_4242_4242;
-    const EX_CLASS: u32 = 0x0000_0002;
-    const EX_FIELD2: u32 = 0x0000_0000;
-    const EX_TYPE: i32 = -16;
+    const EX_ACCOUNT: &[u8] = b"tester"; // 6 bytes, like the captured "anjali"
+    const EX_UID: u32 = 502;
+    const EX_NEGUID: u32 = 0xffff_fe0a; // neg_uid(502), VU capture 2026-12-06
     fn ex_uuid() -> [u8; UUID_LEN] {
         let mut u = [0u8; UUID_LEN];
         for (i, x) in u.iter_mut().enumerate() {
@@ -601,117 +678,120 @@ mod tests {
 
     #[test]
     fn words_and_lengths() {
-        assert_eq!(createkeybag_word(), Word::new(0x12, 0x01, 0x03, 0x00, 0x0080_0000));
-        assert_eq!(mskb_word(), Word::new(0x12, 0x0d, 0x04, 0x00, 0x0084_0000));
-        assert_eq!(CKB_LEN, 0x80);
-        assert_eq!(MSKB_LEN, 0x84);
+        assert_eq!(createkeybag_word(), Word::new(0x12, 0x01, 0x03, 0x00, 0x0078_0000));
+        assert_eq!(mskb_word(), Word::new(0x12, 0x0d, 0x04, 0x00, 0x006c_0000));
+        assert_eq!(CKB_LEN, 0x78);
+        assert_eq!(MSKB_LEN, 0x6c);
         assert_eq!(CKB_REPLY_TAG, 0x81);
         assert_eq!(MSKB_REPLY_TAG, 0x8d);
+        assert_eq!(copykeybag_word(COPY_TXN), Word::new(0x12, 0x02, 0x04, 0x00, 0x0064_0000));
+        assert_eq!(COPY_REPLY_TAG, 0x82);
     }
 
     #[test]
     fn createkeybag_layout_and_reread() {
         let f = fields();
-        let b = encode_createkeybag(&f, EX_HANDLE_Y, EX_CLASS, EX_FIELD2);
+        let b = encode_createkeybag(&f, EX_HANDLE_Y, EX_ACCOUNT).unwrap();
         assert_eq!(le32(&b, 0x00).unwrap(), 0x50);
         assert_eq!(le32(&b, 0x14).unwrap(), 2);
         assert_eq!(le64(&b, 0x18).unwrap(), EX_TS);
-        assert_eq!(le32(&b, 0x54).unwrap(), 4); // discriminant = variant 4
+        assert_eq!(le32(&b, 0x54).unwrap(), 1); // discriminant = 1 (VU capture)
         assert_eq!(le64(&b, 0x58).unwrap(), EX_HANDLE_Y); // handle_y
-        assert_eq!(le32(&b, 0x60).unwrap(), EX_CLASS);
-        assert_eq!(le32(&b, 0x64).unwrap(), EX_FIELD2);
-        assert_eq!(le32(&b, 0x68).unwrap(), 0); // blob 1 len
-        assert_eq!(le32(&b, 0x6c).unwrap(), 0); // blob 2 len
-        assert_eq!(le32(&b, 0x70).unwrap(), 0); // blob 3 len
-        assert_eq!(le32(&b, 0x74).unwrap(), 0); // fv_data len (variant 4)
-        assert_eq!(le64(&b, 0x78).unwrap(), 0); // final u64 (variant 4)
+        assert_eq!(le32(&b, 0x60).unwrap(), 0xffff_ffff); // parent = -1
+        assert_eq!(le32(&b, 0x64).unwrap(), 0); // field2
+        assert_eq!(le32(&b, 0x68).unwrap(), EX_ACCOUNT.len() as u32); // blob1 len
+        assert_eq!(&b[0x6c..0x6c + EX_ACCOUNT.len()], EX_ACCOUNT); // account short name
+        assert_eq!(le32(&b, 0x74).unwrap(), 0); // blob2 len (empty), last field
         let r = check_createkeybag(&b).unwrap();
-        assert_eq!((r.fields, r.handle_y, r.class, r.field2), (f, EX_HANDLE_Y, EX_CLASS, EX_FIELD2));
+        assert_eq!((r.fields, r.handle_y, r.account_len), (f, EX_HANDLE_Y, EX_ACCOUNT.len()));
+        assert_eq!(&r.account[..r.account_len], EX_ACCOUNT);
+        // Account lengths out of the 5..=8 range are refused by the builder.
+        assert!(encode_createkeybag(&f, EX_HANDLE_Y, b"ab").is_err());
+        assert!(encode_createkeybag(&f, EX_HANDLE_Y, b"nineletters").is_err());
     }
 
     #[test]
     fn mskb_layout_and_reread() {
         let f = fields();
-        let b = encode_mskb(&f, EX_HANDLE_Y, 0, EX_TYPE, &ex_uuid());
-        assert_eq!(le32(&b, 0x54).unwrap(), 1); // state const 1
+        let b = encode_mskb(&f, EX_HANDLE_Y, 0, EX_NEGUID);
+        assert_eq!(le32(&b, 0x54).unwrap(), 0); // state = 0 (VU capture)
         assert_eq!(le64(&b, 0x58).unwrap(), EX_HANDLE_Y); // handle_y
         assert_eq!(le32(&b, 0x60).unwrap(), 0); // loaded handle placeholder
-        assert_eq!(le32(&b, 0x64).unwrap() as i32, EX_TYPE); // type
-        assert_eq!(le32(&b, 0x68).unwrap(), 0x10); // blob len = uuid
-        assert_eq!(&b[0x6c..0x7c], &ex_uuid());
-        assert_eq!(le64(&b, 0x7c).unwrap(), 0); // flag
+        assert_eq!(le32(&b, 0x64).unwrap(), EX_NEGUID); // neg_uid
+        assert_eq!(le32(&b, 0x68).unwrap(), 0); // blob len = 0 (empty)
+        assert_eq!(b.len(), 0x6c);
         let r = check_mskb(&b).unwrap();
-        assert_eq!((r.fields, r.handle_y, r.loaded_handle, r.keybag_type, r.uuid), (f, EX_HANDLE_Y, 0, EX_TYPE, ex_uuid()));
+        assert_eq!((r.fields, r.handle_y, r.loaded_handle, r.neg_uid), (f, EX_HANDLE_Y, 0, EX_NEGUID));
+        assert_eq!(neg_uid(EX_UID), EX_NEGUID);
     }
 
-    /// Full-request fingerprint vs an independent Python/hashlib construction (session ALARM 2026-11-23,
-    /// `/tmp/kbvec/vec.py`). Values are the ARBITRARY example set, NOT the real userland values.
+    /// Full-request fingerprint vs an independent Python/hashlib construction (session ALARM 2026-12-06, J14 real body,
+    /// `scratchpad/kbvec_real.py`). Values are the ARBITRARY example set, NOT the real userland values.
     #[test]
     fn requests_match_independent_construction() {
-        let ckb = encode_createkeybag(&fields(), EX_HANDLE_Y, EX_CLASS, EX_FIELD2);
-        // Variant-4 body (discriminant 4, fv_data len 0, final u64 0, length 0x80), computed independently in
-        // `/tmp/claude-1000/.../scratchpad/kbvec4.py` (session ALARM 2026-11-23, J14).
-        assert_eq!(&ckb[0x04..0x14], &hex16("d0427aebdce10db55b328ee85dd5d447"));
-        assert_eq!(sha256(&ckb), hex32("982010bf12390b1c7c39070054c3ebfdc89730cebc5ad01fe5655588e9e31740"));
+        let ckb = encode_createkeybag(&fields(), EX_HANDLE_Y, EX_ACCOUNT).unwrap();
+        assert_eq!(&ckb[0x04..0x14], &hex16("402cda70aa32519aa29dde5873b50d71"));
+        assert_eq!(sha256(&ckb), hex32("d8ac316343dd7804f310d9d2f4950394f104eed1a83764f7ce5006c51818469d"));
 
-        let mskb = encode_mskb(&fields(), EX_HANDLE_Y, 0, EX_TYPE, &ex_uuid());
-        assert_eq!(&mskb[0x04..0x14], &hex16("d186ead7fd1410b8151f600e73ea8e29"));
-        assert_eq!(sha256(&mskb), hex32("260983793bbe663b9a70d97ebffee16bec8d1dc4e193c47576f49dc566b48746"));
+        let mskb = encode_mskb(&fields(), EX_HANDLE_Y, 0, EX_NEGUID);
+        assert_eq!(&mskb[0x04..0x14], &hex16("2143be8ce9dcd7c7b19466005e117c83"));
+        assert_eq!(sha256(&mskb), hex32("191e20dd2d43691e43639526c6941a899ad5b2d26ddcaa45b767f83409249010"));
     }
 
-    /// v2 digest base built field by field independently of the encoder (§1.6.3/§1.7.1): for v2 it is simply
-    /// SHA-256 of OOL bytes 0x14..end (header v2 + payload, contiguous), truncated to 16.
+    /// v2 digest base built independently of the encoder: for v2 it is simply SHA-256 of OOL bytes 0x14..end (header v2
+    /// + payload, contiguous), truncated to 16.
     #[test]
     fn digest_base_is_the_documented_v2_one() {
-        let b = encode_createkeybag(&fields(), EX_HANDLE_Y, EX_CLASS, EX_FIELD2);
+        let b = encode_createkeybag(&fields(), EX_HANDLE_Y, EX_ACCOUNT).unwrap();
         assert_eq!(&b[0x04..0x14], &sha256(&b[0x14..])[..16]);
-        let b2 = encode_mskb(&fields(), EX_HANDLE_Y, 0x1234_5678, EX_TYPE, &ex_uuid());
+        let b2 = encode_mskb(&fields(), EX_HANDLE_Y, 0x1234_5678, EX_NEGUID);
         assert_eq!(&b2[0x04..0x14], &sha256(&b2[0x14..])[..16]);
     }
 
     /// The kernel plugs in the real handle and re-digests: `finalize_mskb` must match a fresh `encode_mskb` with that
-    /// handle, and the re-digest must agree with the independent Python vector for handle 0xdeadbeef.
+    /// handle, and the re-digest must agree with the independent Python vector for handle 1 (the captured handle).
     #[test]
     fn finalize_matches_fresh_encode_and_python() {
-        let mut b = encode_mskb(&fields(), EX_HANDLE_Y, 0, EX_TYPE, &ex_uuid());
-        finalize_mskb(&mut b, 0xdead_beef);
-        assert_eq!(b, encode_mskb(&fields(), EX_HANDLE_Y, 0xdead_beef, EX_TYPE, &ex_uuid()));
-        assert_eq!(&b[0x04..0x14], &hex16("c5fd84961b48bf2de20d818be48d391d"));
-        assert_eq!(sha256(&b), hex32("7cb9ba6138cf7464950f27feea9265f296123245f19c61eb5ae48f0bb2000018"));
-        assert_eq!(check_mskb(&b).unwrap().loaded_handle, 0xdead_beef);
+        let mut b = encode_mskb(&fields(), EX_HANDLE_Y, 0, EX_NEGUID);
+        finalize_mskb(&mut b, 1);
+        assert_eq!(b, encode_mskb(&fields(), EX_HANDLE_Y, 1, EX_NEGUID));
+        assert_eq!(&b[0x04..0x14], &hex16("ddab8f3f86f466f7a9838c943e2a40e4"));
+        assert_eq!(sha256(&b), hex32("900a08254d71e514c0b8e70e4097d51a555140603f77703e34deabf982302c15"));
+        assert_eq!(check_mskb(&b).unwrap().loaded_handle, 1);
     }
 
     #[test]
     fn gates_refuse_constant_changes() {
-        // create_keybag: header constants, discriminant, three blob lengths, fv_data len, final u64 are checked;
-        // handle_y/class/field2 are NOT.
-        let good = encode_createkeybag(&fields(), EX_HANDLE_Y, EX_CLASS, EX_FIELD2);
-        for &o in &[0x00usize, 0x14, 0x20, 0x24, 0x4c, 0x54, 0x68, 0x6c, 0x70, 0x74, 0x78] {
+        // create_keybag: header constants, discriminant 1, parent 0xffffffff, field2 0, blob1 length, blob2 len 0 are
+        // checked; handle_y and the account short name are NOT.
+        let good = encode_createkeybag(&fields(), EX_HANDLE_Y, EX_ACCOUNT).unwrap();
+        for &o in &[0x00usize, 0x14, 0x20, 0x24, 0x4c, 0x54, 0x60, 0x64, 0x68, 0x74] {
             let mut b = good;
             b[o] ^= 0x01;
             assert!(check_createkeybag(&b).is_err(), "ckb offset {o:#x}");
         }
-        // handle_y (0x58), class (0x60) and field2 (0x64) are free: changing them (and re-digesting) is accepted.
-        let other = encode_createkeybag(&fields(), 0x99, 0xdead, 0xbeef);
+        // handle_y (0x58) and the account short name (0x6c) are free: changing them (and re-digesting) is accepted.
+        let other = encode_createkeybag(&fields(), 0x99, b"alarm").unwrap();
         let r = check_createkeybag(&other).unwrap();
-        assert_eq!((r.handle_y, r.class, r.field2), (0x99, 0xdead, 0xbeef));
+        assert_eq!((r.handle_y, r.account_len), (0x99, 5));
+        assert_eq!(&r.account[..5], b"alarm");
         // Contextual header field changed without re-digesting → refused (digest).
         let mut b = good;
         b[0x18] ^= 0x01;
         assert!(check_createkeybag(&b).is_err());
         assert!(check_createkeybag(&good[..CKB_LEN - 1]).is_err());
 
-        // make_system_keybag: header constants, state 1, blob length 0x10, flag 0 checked; handle_y/loaded/type/uuid NOT.
-        let good2 = encode_mskb(&fields(), EX_HANDLE_Y, 0, EX_TYPE, &ex_uuid());
-        for &o in &[0x00usize, 0x14, 0x20, 0x24, 0x4c, 0x54, 0x68, 0x7c] {
+        // make_system_keybag: header constants, state 0, blob length 0 checked; handle_y/loaded/neg_uid NOT.
+        let good2 = encode_mskb(&fields(), EX_HANDLE_Y, 0, EX_NEGUID);
+        for &o in &[0x00usize, 0x14, 0x20, 0x24, 0x4c, 0x54, 0x68] {
             let mut b = good2;
             b[o] ^= 0x01;
             assert!(check_mskb(&b).is_err(), "mskb offset {o:#x}");
         }
-        // handle_y/loaded/type/uuid free: a different type and uuid (and re-digest) is accepted.
-        let other2 = encode_mskb(&fields(), 0x7, 0x8, -42, &[0xee; UUID_LEN]);
+        // handle_y/loaded/neg_uid free: different values (and re-digest) accepted.
+        let other2 = encode_mskb(&fields(), 0x7, 0x8, 0xffff_fe09);
         let r2 = check_mskb(&other2).unwrap();
-        assert_eq!((r2.handle_y, r2.loaded_handle, r2.keybag_type, r2.uuid), (0x7, 0x8, -42, [0xee; UUID_LEN]));
+        assert_eq!((r2.handle_y, r2.loaded_handle, r2.neg_uid), (0x7, 0x8, 0xffff_fe09));
     }
 
     #[test]
@@ -722,9 +802,10 @@ mod tests {
         assert_eq!(reply_word(&w).status, 0);
         assert!(!is_createkeybag_reply(&Word::new(0x12, 0x01, 0x03, 0, 0))); // request, bit 7 clear
         assert!(!is_createkeybag_reply(&Word::new(0x12, 0x8d, 0x04, 0, 0))); // mskb reply (TYPE 4)
+        // Handle read back at OOL B +0x58 (VU capture 2026-12-06 = 1).
         let mut snap = [0u8; crate::sks_ipc::OUT_SNAP];
-        snap[OFF_RESP_HANDLE..OFF_RESP_HANDLE + 4].copy_from_slice(&0x0abc_def0u32.to_le_bytes());
-        assert_eq!(reply_handle(&snap).unwrap(), 0x0abc_def0);
+        snap[OFF_RESP_HANDLE..OFF_RESP_HANDLE + 4].copy_from_slice(&1u32.to_le_bytes());
+        assert_eq!(reply_handle(&snap).unwrap(), 1);
 
         // make_system_keybag reply: `< 0x12 TAG 0x8d TYPE 0x04 PARAM s DATA ...`. PARAM 0 = OK, != 0 = refus.
         let ok = Word::new(0x12, 0x8d, 0x04, 0x00, 0);
@@ -732,29 +813,49 @@ mod tests {
         assert_eq!(reply_word(&ok).status, 0);
         assert_eq!(reply_word(&Word::new(0x12, 0x8d, 0x04, 0xff, 0)).status, -1);
         assert!(!is_mskb_reply(&Word::new(0x12, 0x81, 0x03, 0, 0))); // ckb reply (TYPE 3)
+        // copy_keybag reply: TAG bit 7, TYPE = COPY_TXN.
+        assert!(is_copykeybag_reply(&Word::new(0x12, 0x82, COPY_TXN, 0, 0x05dc_0000), COPY_TXN));
+        assert!(!is_copykeybag_reply(&Word::new(0x12, 0x02, COPY_TXN, 0, 0), COPY_TXN)); // request, bit 7 clear
     }
 
-    /// The J14 correction (-0xd → variant 4): what WE emit must carry discriminant 4 and total length 0x80, and the
-    /// request word's DATA must be 0x00800000. Guards against regressing to the old 0 / 0x7c skeleton.
+    /// J14 (source: trace 2026-12-06): what WE emit must be the REAL body — discriminant 1, parent 0xffffffff, total
+    /// length 0x78, DATA 0x00780000. Guards against regressing to the wrong "variant 4" 0x80 skeleton.
     #[test]
-    fn create_keybag_is_variant_4_length_0x80() {
-        assert_eq!(CKB_DISCRIMINANT, 4);
-        assert_eq!(CKB_LEN, 0x80);
-        assert_eq!(CKB_DATA, 0x0080_0000);
-        let b = encode_createkeybag(&fields(), EX_HANDLE_Y, EX_CLASS, EX_FIELD2);
-        assert_eq!(b.len(), 0x80);
-        assert_eq!(le32(&b, OFF_STATE).unwrap(), 4); // discriminant we emit
-        assert_eq!(createkeybag_word().data, 0x0080_0000);
+    fn create_keybag_is_real_body_length_0x78() {
+        assert_eq!(CKB_DISCRIMINANT, 1);
+        assert_eq!(CKB_PARENT, 0xffff_ffff);
+        assert_eq!(CKB_LEN, 0x78);
+        assert_eq!(CKB_DATA, 0x0078_0000);
+        let b = encode_createkeybag(&fields(), EX_HANDLE_Y, EX_ACCOUNT).unwrap();
+        assert_eq!(b.len(), 0x78);
+        assert_eq!(le32(&b, OFF_STATE).unwrap(), 1); // discriminant we emit
+        assert_eq!(le32(&b, OFF_CKB_PARENT).unwrap(), 0xffff_ffff);
+        assert_eq!(createkeybag_word().data, 0x0078_0000);
+    }
+
+    /// copy_keybag (TAG 0x02) frame: 0x64 bytes, handle at 0x60, finalize re-digests.
+    #[test]
+    fn copykeybag_layout_and_finalize() {
+        let f = fields();
+        let mut b = encode_copykeybag(&f, EX_HANDLE_Y, 0);
+        assert_eq!(b.len(), 0x64);
+        assert_eq!(le64(&b, 0x58).unwrap(), EX_HANDLE_Y);
+        assert_eq!(le32(&b, 0x60).unwrap(), 0);
+        assert_eq!(&b[0x04..0x14], &sha256(&b[0x14..])[..16]);
+        finalize_copykeybag(&mut b, 1);
+        assert_eq!(le32(&b, 0x60).unwrap(), 1);
+        assert_eq!(&b[0x04..0x14], &sha256(&b[0x14..])[..16]);
+        assert_eq!(b, encode_copykeybag(&f, EX_HANDLE_Y, 1));
     }
 
     #[test]
     fn sweep_word_and_gate_vary_the_txn() {
         // The swept word carries the given transaction counter in `ty`; DATA/length/EP/TAG are the fixed create ones.
         assert_eq!(createkeybag_word_txn(3), createkeybag_word()); // first swept create = CKB_TXN = 3
-        assert_eq!(createkeybag_word_txn(4), Word::new(0x12, 0x01, 0x04, 0x00, 0x0080_0000));
-        assert_eq!(createkeybag_word_txn(0xff).data, 0x0080_0000);
+        assert_eq!(createkeybag_word_txn(4), Word::new(0x12, 0x01, 0x04, 0x00, 0x0078_0000));
+        assert_eq!(createkeybag_word_txn(0xff).data, 0x0078_0000);
         // The OOL body is independent of the counter (same bytes for any ty): the counter is NOT in the digest.
-        let a = encode_createkeybag(&fields(), EX_HANDLE_Y, EX_CLASS, EX_FIELD2);
+        let a = encode_createkeybag(&fields(), EX_HANDLE_Y, EX_ACCOUNT).unwrap();
         assert!(check_createkeybag(&a).is_ok());
         // Reply matcher keyed on the current counter.
         assert!(is_createkeybag_reply_txn(&Word::new(0x12, 0x84, 0x04, 0, 0), 4));
@@ -863,22 +964,22 @@ mod tests {
     /// J11 standalone: the STANDALONE word differs from the chained one ONLY in TYPE (0x03 vs 0x04); the OOL body an
     /// encoder emits is byte-identical (the TYPE is not in the digested bytes). A standalone make_system with a given
     /// userland `loaded_handle` is exactly `encode_mskb(..., loaded_handle, ...)` (no finalize); the independent
-    /// Python/hashlib vector of `finalize_matches_fresh_encode_and_python` (handle 0xdeadbeef) therefore pins it too.
+    /// Python/hashlib vector of `finalize_matches_fresh_encode_and_python` (handle 1) therefore pins it too.
     #[test]
     fn mskb_standalone_word_and_body() {
-        assert_eq!(mskb_word_standalone(), Word::new(0x12, 0x0d, 0x03, 0x00, 0x0084_0000));
+        assert_eq!(mskb_word_standalone(), Word::new(0x12, 0x0d, 0x03, 0x00, 0x006c_0000));
         assert_eq!(MSKB_TXN_STANDALONE, 0x03);
         // Same DATA / length as the chained word, different TYPE only.
         assert_eq!(mskb_word_standalone().data, mskb_word().data);
         assert_ne!(mskb_word_standalone().ty, mskb_word().ty);
         // The OOL body is the same encoder: standalone with loaded_handle = H equals the chained build with that H.
         let f = fields();
-        let standalone = encode_mskb(&f, EX_HANDLE_Y, 0xdead_beef, EX_TYPE, &ex_uuid());
-        assert_eq!(&standalone[0x04..0x14], &hex16("c5fd84961b48bf2de20d818be48d391d")); // same vector as finalize test
+        let standalone = encode_mskb(&f, EX_HANDLE_Y, 1, EX_NEGUID);
+        assert_eq!(&standalone[0x04..0x14], &hex16("ddab8f3f86f466f7a9838c943e2a40e4")); // same vector as finalize test
         assert!(check_mskb(&standalone).is_ok());
-        assert_eq!(check_mskb(&standalone).unwrap().loaded_handle, 0xdead_beef);
+        assert_eq!(check_mskb(&standalone).unwrap().loaded_handle, 1);
         // A standalone build with the default handle 0 is byte-identical to the chained placeholder-0 build.
-        assert_eq!(encode_mskb(&f, EX_HANDLE_Y, 0, EX_TYPE, &ex_uuid()), encode_mskb(&f, EX_HANDLE_Y, 0, EX_TYPE, &ex_uuid()));
+        assert_eq!(encode_mskb(&f, EX_HANDLE_Y, 0, EX_NEGUID), encode_mskb(&f, EX_HANDLE_Y, 0, EX_NEGUID));
     }
 
     #[test]

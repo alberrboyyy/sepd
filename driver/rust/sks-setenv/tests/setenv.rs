@@ -37,20 +37,18 @@ fn encoder_reread_by_gate() {
     }
 }
 
-/// J11 STANDALONE make_system_keybag: independent Python/hashlib reference (session ALARM 2026-11-23,
-/// `scratchpad/mskb_std_vec.py`) on ARBITRARY example values — PAS les vraies. ts = 0x1122334455667788,
-/// uniqueid 0, uid 0, cdhash = sha1(8 × 0x00), handle_y = 0x4242424242424242, loaded_handle (--mskb-handle) =
-/// 0xdeadbeef, type -16, uuid 00..0f. The v2 digest is sha256(bytes[0x14..0x84])[:16]. loaded_handle is sent AS IS
-/// (no kernel finalize in J11), so the full request is pinned by this vector.
-const PY_MSKB_STD_HEAD_0X70: &str = "50000000c5fd84961b48bf2de20d818be48d391d02000000887766554433221100000000000000000000000000000000000000000000000005fe405753166f125559e7c9ac558654f107c7e90000000000000000010000004242424242424242efbeaddef0ffffff1000000000010203";
-const PY_MSKB_STD_SHA256: &str = "7cb9ba6138cf7464950f27feea9265f296123245f19c61eb5ae48f0bb2000018";
+/// J11 STANDALONE make_system_keybag (REAL body, J14, source: trace 2026-12-06): independent Python/hashlib reference
+/// on ARBITRARY example values — PAS les vraies. ts = 0x1122334455667788, uniqueid 0, uid 0, cdhash = sha1(8 × 0x00),
+/// handle_y = 0x4242424242424242, loaded_handle (--mskb-handle) = 0xdeadbeef, neg_uid = 0xfffffe0a (= -502), empty blob.
+/// The v2 digest is sha256(bytes[0x14..0x6c])[:16]. loaded_handle is sent AS IS (no kernel finalize in J11).
+const PY_MSKB_STD_FULL: &str = "50000000d55d8c7e5351f49e95c0c1918aa244ee02000000887766554433221100000000000000000000000000000000000000000000000005fe405753166f125559e7c9ac558654f107c7e90000000000000000000000004242424242424242efbeadde0afeffff00000000";
+const PY_MSKB_STD_SHA256: &str = "2f9ce8c1b715b12189fdd2863d6a518177cc2f4aaf3cfa90d2f2638c5583b5bc";
 
 #[test]
 fn mskb_standalone_matches_independent_construction() {
-    let uuid: [u8; 16] = core::array::from_fn(|i| i as u8);
-    // build_mskb_standalone(): loaded_handle = --mskb-handle (here 0xdeadbeef), sent as is (no finalize).
-    let req = proto_kb::encode_mskb(&keybag_fields(0x1122_3344_5566_7788, 0, 0, CdhashMode::Sha1), 0x4242_4242_4242_4242, 0xdead_beef, -16, &uuid);
-    assert_eq!(hex(&req[..0x70]), PY_MSKB_STD_HEAD_0X70);
+    // build_mskb_standalone(): loaded_handle = --mskb-handle (here 0xdeadbeef), sent as is (no finalize); neg_uid = -502.
+    let req = proto_kb::encode_mskb(&keybag_fields(0x1122_3344_5566_7788, 0, 0, CdhashMode::Sha1), 0x4242_4242_4242_4242, 0xdead_beef, proto_kb::neg_uid(502));
+    assert_eq!(hex(&req), PY_MSKB_STD_FULL);
     assert_eq!(hex(&sep_proto::hash::sha256(&req)), PY_MSKB_STD_SHA256);
     // The kernel gate re-reads it, and the standalone describe applies the same gate.
     assert_eq!(proto_kb::check_mskb(&req).unwrap().loaded_handle, 0xdead_beef);

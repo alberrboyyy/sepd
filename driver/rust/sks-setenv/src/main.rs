@@ -2,8 +2,8 @@
 //!   sks_setenv build-getcap [CHAMPS] [--out FILE]   builds the 0x64-byte get_capabilities request (offline)
 //!   sks_setenv build-setenv [CHAMPS] [--cpx N] [--out FILE]  builds the 0x470-byte set_env request (offline)
 //!   sks_setenv build-nulldkey [CHAMPS] [--out FILE] builds the 0x60-byte null_d_key request (offline)
-//!   sks_setenv build-createkeybag KB [CHAMPS] [--out FILE]  builds the 0x80-byte create_keybag request (variant 4, offline)
-//!   sks_setenv build-mskb KB [CHAMPS] [--out FILE]  builds the 0x84-byte make_system_keybag request (offline);
+//!   sks_setenv build-createkeybag KB [CHAMPS] [--out FILE]  builds the 0x78-byte create_keybag request (J14 real body)
+//!   sks_setenv build-mskb KB [CHAMPS] [--out FILE]  builds the 0x6c-byte make_system_keybag request (offline);
 //!       with --mskb → the STANDALONE frame (J11, TYPE 0x03, loaded_handle = --mskb-handle); else the chained frame.
 //!   sks_setenv build-loadkeybag LKB [CHAMPS] [--out FILE]  builds the 0x74-byte load_keybag request (J12, offline)
 //!   sks_setenv check-getcap|check-setenv|check-nulldkey|check-createkeybag|check-loadkeybag|check-mskb [--mskb] FILE  applies the kernel gate (offline)
@@ -13,28 +13,22 @@
 //!       null_d_key, OR (with --keybag, allow_sks=5) create_keybag then make_system_keybag, OR (with --mskb,
 //!       allow_sks=6) a STANDALONE make_system_keybag, OR (with --loadkeybag, allow_sks=7) load_keybag then a
 //!       CHAINED make_system_keybag, OR (with --sweep, allow_sks=8) a SWEEP of create_keybag over the built-in
-//!       (class, field2) list (one write + one read per pair, STOP at the first PARAM 0), then reads/decodes verdicts.
-//!       --sweep needs NO secret userland value (create_keybag carries no uuid; class/field2 are the free fields swept).
-//! LKB (the J12 load_keybag userland values): REQUIRED --uuid HEX32 and --type N ONLY (no create_keybag → no --class).
-//!     Optional: --handle-y N (u64, OOL 0x58, default 0). load_keybag returns a handle (reply PARAM 0) that the kernel
-//!     plugs into the chained make_system_keybag, OR refuses (PARAM != 0 → a pre-existing identity is required).
+//!       ACCOUNT short-name list (one write + one read per name, STOP at the first PARAM 0), then reads/decodes verdicts.
+//!       --sweep needs NO secret userland value (create_keybag carries only a non-empty account short name).
+//! LKB (the J12 load_keybag userland values): REQUIRED --uuid HEX32 and --uid N. NOTE: the real load_keybag blob is a
+//!     serialized keybag (~0x678 bytes, reverse 2026-12-06), not a 16-byte uuid — this J12 frame is the old skeleton.
 //! CHAMPS: --clock monotonic|boottime|realtime (default monotonic) | --ts-us N ; --uniqueid N (default 0) ;
-//!         --uid N (default 0) ; --cdhash sha1|zero (default sha1)
+//!         --uid N (default 0; make_system OOL 0x64 carries its two's complement, neg_uid) ; --cdhash sha1|zero (default sha1)
 //! --cpx N: force cpx-encryption-mode (default = read /proc/device-tree/defaults/cpx-encryption-mode, else 0).
-//! KB (the J10 userland values — the real values are reversed on the PC):
-//!     REQUIRED (no default): --uuid HEX32 (16 bytes, dashes/colons allowed) ; --class N (u32, create_keybag OOL 0x60) ;
-//!     --type N (i32, make_system_keybag OOL 0x64, VU constraint <= -10).
-//!     Optional: --field2 N (u32, create_keybag OOL 0x64, default 0 ; the 2nd ambiguous u32) ; --handle N / --handle-y N
-//!     (u64, OOL 0x58 of both frames, default 0 — a fresh create has no parent session handle).
-//!     Any required one missing → error « valeurs userland à fournir — voir docs/sks_userland_values.md du PC » (nothing sent).
-//! MKB (the J11 STANDALONE make_system values): REQUIRED --uuid HEX32 and --type N ONLY (no create_keybag → no --class).
-//!     Optional: --mskb-handle N (u32, loaded_handle OOL 0x60, default 0 — the handle is UNKNOWN, tested with 0) ;
-//!     --handle-y N (u64, OOL 0x58, default 0). The loaded_handle is sent AS IS (the kernel does NOT finalize in J11).
-//!     AMBIGUITY (`docs/applekeystored_identity.md` §6.2/§6.4): §6 does not say which of create_keybag's two u32
-//!     (0x60/0x64) is the class enum — if the SEP rejects, swap --class and --field2.
+//! KB (the J14 create/make_system userland values — source: trace 2026-12-06):
+//!     --account STR (create_keybag blob1, account short name, 5..=8 bytes; default = the ALARM username, a GUESS) ;
+//!     --uid N (make_system neg_uid = -uid) ; --handle N / --handle-y N (u64, OOL 0x58 of the frames, default 0).
+//!     The account short name may be any NON-EMPTY label; INCONNU whether the SEP binds enrolment to the exact name/uid.
+//! MKB (the J11 STANDALONE make_system values): --uid N (→ neg_uid) ; --mskb-handle N (u32, loaded_handle OOL 0x60,
+//!     default 0 — the handle is UNKNOWN, tested with 0) ; --handle-y N. The loaded_handle is sent AS IS (no finalize).
 //! Exit code: run without --nulldkey/--keybag/--mskb/--loadkeybag/--sweep → 0 = set_env ACCEPTÉ ; --nulldkey → 0 =
 //!            null_d_key RÉPONDU ; --keybag / --mskb / --loadkeybag → 0 = make_system_keybag marqué system ; --sweep →
-//!            0 = one create_keybag returned a handle (PARAM 0), 1 = all pairs failed ; 1 = any other final verdict ;
+//!            0 = one create_keybag returned a handle (PARAM 0), 1 = all names failed ; 1 = any other final verdict ;
 //!            2 = usage/file/device.
 use sep_proto::sks_ipc;
 use sep_proto::sks_keybag::{self as proto_kb, UUID_LEN};
@@ -110,29 +104,19 @@ struct Opts {
     file: Option<PathBuf>,
     nulldkey: bool,
     keybag: bool,
-    /// J11 (allow_sks=6): emit a STANDALONE make_system_keybag (no create_keybag before it). Requires only uuid+type.
+    /// J11 (allow_sks=6): emit a STANDALONE make_system_keybag (no create_keybag before it). Requires only --uid.
     mskb: bool,
-    /// J12 (allow_sks=7): emit load_keybag (uuid → handle) then a CHAINED make_system_keybag. Requires only uuid+type.
+    /// J12 (allow_sks=7): emit load_keybag (uuid → handle) then a CHAINED make_system_keybag. Requires --uuid + --uid.
     loadkeybag: bool,
-    /// J13 (allow_sks=8): SWEEP create_keybag over (class, field2) pairs, one by one, STOP at the first PARAM 0. Needs
-    /// NO secret userland value (class/field2 are free, enumerated from the built-in sweep list).
+    /// J13/J14 (allow_sks=8): SWEEP create_keybag over candidate ACCOUNT short names, one by one, STOP at first PARAM 0.
     sweep: bool,
+    /// load_keybag (J12) blob, 16 bytes. Only load_keybag still uses it.
     uuid: Option<[u8; UUID_LEN]>,
-    class: Option<u32>,
-    field2: u32,
+    /// J14 create_keybag account short name (blob1, 5..=8 bytes). Default = the ALARM username (`CKB_DEFAULT_ACCOUNT`).
+    account: Option<Vec<u8>>,
     handle_y: u64,
     /// J11: the `loaded_handle` (OOL 0x60) of a standalone make_system — a USERLAND input (default 0, handle UNKNOWN).
     mskb_handle: u32,
-    keybag_type: Option<i32>,
-}
-
-/// Parses an i32 from decimal (with optional leading `-`) or `0x…` hex.
-fn num_i32(s: &str) -> Result<i32, String> {
-    let r = match s.strip_prefix("0x") {
-        Some(h) => i64::from_str_radix(h, 16),
-        None => s.parse::<i64>(),
-    };
-    r.ok().and_then(|v| i32::try_from(v).ok()).ok_or_else(|| format!("entier i32 invalide : {s}"))
 }
 
 /// Parses a 16-byte uuid from 32 hex digits (dashes and colons allowed, e.g. the canonical UUID form).
@@ -148,23 +132,19 @@ fn parse_uuid(s: &str) -> Result<[u8; UUID_LEN], String> {
     Ok(out)
 }
 
-const USERLAND_HINT: &str = "valeurs userland à fournir — voir docs/sks_userland_values.md du PC";
+const USERLAND_HINT: &str = "valeur userland à fournir — voir docs/sks_native_plan.md §13 (J14)";
+/// Default account short name = the ALARM username. A GUESS (common ALARM default), flagged for Albert to confirm;
+/// `--account` overrides it. 5 bytes → the fixed 0x78 frame. The real constraint is only "non-empty" (reverse 2026-12-06).
+const CKB_DEFAULT_ACCOUNT: &[u8] = b"alarm";
 
-/// Resolves the J10 userland values; a clear error (naming the missing one) if a REQUIRED one is absent. `handle_y`
-/// and `field2` have safe defaults (0) and are not required.
+/// Resolves the J14 create_keybag userland values; a clear error if the account short name is out of the 5..=8-byte
+/// range. `account` defaults to the ALARM username; `uid` (→ neg_uid of make_system) and `handle_y` default to 0.
 fn keybag_userland(o: &Opts) -> Result<KeybagUserland, String> {
-    let uuid = o.uuid.ok_or_else(|| format!("--uuid manquant : {USERLAND_HINT}"))?;
-    let class = o.class.ok_or_else(|| format!("--class manquant : {USERLAND_HINT}"))?;
-    let keybag_type = o.keybag_type.ok_or_else(|| format!("--type manquant : {USERLAND_HINT}"))?;
-    Ok(KeybagUserland { uuid, class, field2: o.field2, handle_y: o.handle_y, keybag_type })
-}
-
-/// J11 standalone make_system_keybag userland values: only `uuid` and `keybag_type` are required (no create_keybag →
-/// no `class`/`field2`). `handle_y` (0x58) and `mskb_handle` = `loaded_handle` (0x60) default to 0 (handle UNKNOWN).
-fn mskb_std_userland(o: &Opts) -> Result<([u8; UUID_LEN], i32), String> {
-    let uuid = o.uuid.ok_or_else(|| format!("--uuid manquant : {USERLAND_HINT}"))?;
-    let keybag_type = o.keybag_type.ok_or_else(|| format!("--type manquant : {USERLAND_HINT}"))?;
-    Ok((uuid, keybag_type))
+    let account = o.account.clone().unwrap_or_else(|| CKB_DEFAULT_ACCOUNT.to_vec());
+    if account.len() < proto_kb::CKB_ACCOUNT_MIN || account.len() > proto_kb::CKB_ACCOUNT_MAX {
+        return Err(format!("--account doit faire 5..=8 octets (reçu {}) : {USERLAND_HINT}", account.len()));
+    }
+    Ok(KeybagUserland { account, uid: o.uid, handle_y: o.handle_y })
 }
 
 fn num(s: &str) -> Result<u64, String> {
@@ -193,11 +173,9 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         loadkeybag: false,
         sweep: false,
         uuid: None,
-        class: None,
-        field2: 0,
+        account: None,
         handle_y: 0,
         mskb_handle: 0,
-        keybag_type: None,
     };
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -232,11 +210,9 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--loadkeybag" => o.loadkeybag = true,
             "--sweep" => o.sweep = true,
             "--uuid" => o.uuid = Some(parse_uuid(&val()?)?),
-            "--class" => o.class = Some(u32::try_from(num(&val()?)?).map_err(|_| "class > u32".to_string())?),
-            "--field2" => o.field2 = u32::try_from(num(&val()?)?).map_err(|_| "field2 > u32".to_string())?,
+            "--account" => o.account = Some(val()?.into_bytes()),
             "--handle" | "--handle-y" => o.handle_y = num(&val()?)?,
             "--mskb-handle" => o.mskb_handle = u32::try_from(num(&val()?)?).map_err(|_| "mskb-handle > u32".to_string())?,
-            "--type" => o.keybag_type = Some(num_i32(&val()?)?),
             x if !x.starts_with("--") && o.file.is_none() => o.file = Some(PathBuf::from(x)),
             x => return Err(format!("argument inconnu : {x}")),
         }
@@ -276,82 +252,62 @@ fn build_nulldkey(o: &Opts) -> Result<[u8; proto_nd::NULLDKEY_LEN], String> {
 
 fn build_createkeybag(o: &Opts) -> Result<[u8; proto_kb::CKB_LEN], String> {
     let kb = keybag_userland(o)?;
-    Ok(proto_kb::encode_createkeybag(&keybag_fields(ts_us(o)?, o.uniqueid, o.uid, o.cdhash), kb.handle_y, kb.class, kb.field2))
+    proto_kb::encode_createkeybag(&keybag_fields(ts_us(o)?, o.uniqueid, o.uid, o.cdhash), kb.handle_y, &kb.account)
+        .map_err(|e| format!("create_keybag : {e}"))
 }
 
-/// J13 sweep list of `field2` (OOL 0x64) values, in the order to try. Negative patterns first (reverse hint « <= -10 »
-/// in `docs/applekeystored_identity.md` §6.4), then small positives, then -1/-2. These are GUESSES: the real meaning of
-/// create_keybag's two u32 (0x60/0x64) is NOT pinned down at the binary (§6.2), so the sweep tries both fields free.
-const SWEEP_FIELD2: [u32; 10] = [
-    0xFFFF_FFF6, // -10
-    0xFFFF_FFF5, // -11
-    0xFFFF_FFF4, // -12
-    0xFFFF_FFF3, // -13
-    1,
-    2,
-    3,
-    4,
-    0xFFFF_FFFF, // -1
-    0xFFFF_FFFE, // -2
-];
-/// J13 sweep list of `class` (OOL 0x60) values. 4 classes × 10 field2 = 40 pairs.
-const SWEEP_CLASS: [u32; 4] = [1, 2, 3, 4];
-
-/// J13: the sweep pairs, in order (field2 outer so the most-likely negative field2 values are tried across all classes
-/// first). Each item is `(class, field2)`.
-fn sweep_pairs() -> Vec<(u32, u32)> {
-    let mut v = Vec::with_capacity(SWEEP_FIELD2.len() * SWEEP_CLASS.len());
-    for &field2 in &SWEEP_FIELD2 {
-        for &class in &SWEEP_CLASS {
-            v.push((class, field2));
-        }
-    }
-    v
+/// J14 sweep list of candidate ACCOUNT short names (5..=8 bytes), in the order to try. The real constraint is only
+/// "non-empty" (reverse 2026-12-06); whether the SEP binds enrolment to the exact short name is INCONNU, so the sweep
+/// tries a few plausible labels (the ALARM username first) and STOPS at the first PARAM 0.
+fn sweep_accounts() -> Vec<Vec<u8>> {
+    // Albert 2026-12-06 : 1er run create-only = UN SEUL nom de compte, « albert » (son user ALARM).
+    // On n'essaie pas d'autres labels : un seul create_keybag émis, stop. (Les fallbacks viendront si besoin.)
+    [b"albert"].iter().map(|a| a.to_vec()).collect()
 }
 
-/// J13: builds one create_keybag sweep record for the given (class, field2). create_keybag carries NO uuid (it takes a
-/// class), so the sweep needs NO secret userland value; `handle_y` is the usual default (0, a fresh create has no parent
-/// session handle). The kernel gate (`check_createkeybag`) accepts any class/field2 (they are free).
-fn build_createkeybag_sweep(o: &Opts, class: u32, field2: u32) -> Result<[u8; proto_kb::CKB_LEN], String> {
-    Ok(proto_kb::encode_createkeybag(&keybag_fields(ts_us(o)?, o.uniqueid, o.uid, o.cdhash), o.handle_y, class, field2))
+/// J14: builds one create_keybag sweep record for the given account short name. create_keybag carries NO secret;
+/// `handle_y` is the usual default (0). The kernel gate (`check_createkeybag`) accepts any non-empty 5..=8-byte name.
+fn build_createkeybag_sweep(o: &Opts, account: &[u8]) -> Result<[u8; proto_kb::CKB_LEN], String> {
+    proto_kb::encode_createkeybag(&keybag_fields(ts_us(o)?, o.uniqueid, o.uid, o.cdhash), o.handle_y, account)
+        .map_err(|e| format!("create_keybag (balayage) : {e}"))
 }
 
-/// J13: one-line verdict for a sweep iteration.
-fn describe_sweep_line(n: usize, class: u32, field2: u32, v: &sks_setenv::CreatekeybagVerdict, raw: u64) -> String {
+/// J14: one-line verdict for a sweep iteration.
+fn describe_sweep_line(n: usize, account: &[u8], v: &sks_setenv::CreatekeybagVerdict, raw: u64) -> String {
     use sks_setenv::CreatekeybagVerdict as V;
+    let a = String::from_utf8_lossy(account);
     match v {
-        V::Handle(h) => format!("create sweep n°{n} (class={class:#010x}, field2={field2:#010x}) → SUCCÈS PARAM=0 handle={h:#010x} mot {raw:#018x}\n"),
-        V::Refus(r) => format!("create sweep n°{n} (class={class:#010x}, field2={field2:#010x}) → ÉCHEC ({r}) mot {raw:#018x}\n"),
-        V::Silence => format!("create sweep n°{n} (class={class:#010x}, field2={field2:#010x}) → SILENCE\n"),
-        V::NotSent => format!("create sweep n°{n} (class={class:#010x}, field2={field2:#010x}) → NON ENVOYÉ\n"),
+        V::Handle(h) => format!("create sweep n°{n} (account=\"{a}\") → SUCCÈS PARAM=0 handle={h:#010x} mot {raw:#018x}\n"),
+        V::Refus(r) => format!("create sweep n°{n} (account=\"{a}\") → ÉCHEC ({r}) mot {raw:#018x}\n"),
+        V::Silence => format!("create sweep n°{n} (account=\"{a}\") → SILENCE\n"),
+        V::NotSent => format!("create sweep n°{n} (account=\"{a}\") → NON ENVOYÉ\n"),
     }
 }
 
 fn build_mskb(o: &Opts) -> Result<[u8; proto_kb::MSKB_LEN], String> {
     let kb = keybag_userland(o)?;
     // loaded_handle placeholder = 0 ; the kernel plugs in the real handle returned by create_keybag and re-digests.
-    Ok(proto_kb::encode_mskb(&keybag_fields(ts_us(o)?, o.uniqueid, o.uid, o.cdhash), kb.handle_y, 0, kb.keybag_type, &kb.uuid))
+    Ok(proto_kb::encode_mskb(&keybag_fields(ts_us(o)?, o.uniqueid, o.uid, o.cdhash), kb.handle_y, 0, proto_kb::neg_uid(kb.uid)))
 }
 
 /// J11: builds the STANDALONE make_system_keybag (allow_sks=6). `loaded_handle` = `--mskb-handle` (default 0) is the
-/// userland value sent AS IS (no kernel finalize); `handle_y` = `--handle-y`/`--handle` (default 0).
+/// userland value sent AS IS (no kernel finalize); `handle_y` = `--handle-y`/`--handle` (default 0); neg_uid from --uid.
 fn build_mskb_standalone(o: &Opts) -> Result<[u8; proto_kb::MSKB_LEN], String> {
-    let (uuid, keybag_type) = mskb_std_userland(o)?;
-    Ok(proto_kb::encode_mskb(&keybag_fields(ts_us(o)?, o.uniqueid, o.uid, o.cdhash), o.handle_y, o.mskb_handle, keybag_type, &uuid))
+    Ok(proto_kb::encode_mskb(&keybag_fields(ts_us(o)?, o.uniqueid, o.uid, o.cdhash), o.handle_y, o.mskb_handle, proto_kb::neg_uid(o.uid)))
 }
 
 /// J12: builds the load_keybag request (allow_sks=7). `handle_y` (OOL 0x58) defaults to 0; `uuid` (16 bytes) is the
-/// blob. Requires only --uuid (and --type, for the chained make_system that follows). No --class (no create_keybag).
+/// blob. Requires --uuid. NOTE (reverse 2026-12-06): the real load_keybag blob is a serialized keybag (~0x678 bytes),
+/// not a 16-byte uuid — this J12 frame is the old skeleton, kept compiling; see docs/sks_native_plan.md §13.
 fn build_loadkeybag(o: &Opts) -> Result<[u8; proto_kb::LKB_LEN], String> {
-    let (uuid, _keybag_type) = mskb_std_userland(o)?;
+    let uuid = o.uuid.ok_or_else(|| format!("--uuid manquant : {USERLAND_HINT}"))?;
     Ok(proto_kb::encode_loadkeybag(&keybag_fields(ts_us(o)?, o.uniqueid, o.uid, o.cdhash), o.handle_y, &uuid))
 }
 
 /// J12: builds the CHAINED make_system_keybag that follows load_keybag. `loaded_handle` placeholder = 0 (the kernel
-/// plugs in the handle load_keybag returned and re-digests). Requires only --uuid/--type (no --class).
+/// plugs in the handle load_keybag returned and re-digests); neg_uid from --uid.
 fn build_mskb_for_loadkeybag(o: &Opts) -> Result<[u8; proto_kb::MSKB_LEN], String> {
-    let (uuid, keybag_type) = mskb_std_userland(o)?;
-    Ok(proto_kb::encode_mskb(&keybag_fields(ts_us(o)?, o.uniqueid, o.uid, o.cdhash), o.handle_y, 0, keybag_type, &uuid))
+    Ok(proto_kb::encode_mskb(&keybag_fields(ts_us(o)?, o.uniqueid, o.uid, o.cdhash), o.handle_y, 0, proto_kb::neg_uid(o.uid)))
 }
 
 fn log(s: &str) {
@@ -412,8 +368,8 @@ fn run(o: &Opts) -> Result<i32, String> {
     if o.keybag {
         keybag_userland(o)?;
     }
-    if o.mskb || o.loadkeybag {
-        mskb_std_userland(o)?;
+    if o.loadkeybag && o.uuid.is_none() {
+        return Err(format!("--uuid manquant (load_keybag) : {USERLAND_HINT}"));
     }
     let t0 = Instant::now();
     let deadline = t0 + Duration::from_secs(o.wait_s);
@@ -445,24 +401,26 @@ fn run(o: &Opts) -> Result<i32, String> {
         }
     }
     // 2bis) SWEEP create_keybag (--sweep, allow_sks=8): once set_env was ACCEPTÉ, SKIPPING perform_operation,
-    //       null_d_key AND load_keybag. Writes create_keybag records ONE BY ONE ((class, field2) from the sweep list),
-    //       reading ONE outcome per write (lockstep), and STOPS at the first PARAM 0 (success) or when the list is
-    //       exhausted / the kernel no longer expects a record. create_keybag carries no uuid, so NO secret is needed.
+    //       null_d_key AND load_keybag. Writes create_keybag records ONE BY ONE (candidate ACCOUNT short names from the
+    //       sweep list), reading ONE outcome per write (lockstep), and STOPS at the first PARAM 0 (success) or when the
+    //       list is exhausted / the kernel no longer expects a record. create_keybag carries no secret.
     if o.sweep {
         if !se_accepted {
             return Err("set_env non ACCEPTÉ : balayage create_keybag impossible (rien envoyé)".into());
         }
-        let pairs = sweep_pairs();
-        log(&format!("balayage create_keybag : {} couple(s) (class, field2) à essayer, STOP au 1er PARAM 0", pairs.len()));
-        for (i, (class, field2)) in pairs.iter().copied().enumerate() {
+        let accounts = sweep_accounts();
+        log(&format!("balayage create_keybag : {} nom(s) de compte à essayer, STOP au 1er PARAM 0", accounts.len()));
+        for (i, account) in accounts.iter().enumerate() {
+            let account = account.as_slice();
             let n = i + 1;
-            let label = format!("create_keybag balayage n°{n} (class={class:#010x} field2={field2:#010x})");
-            let accepted = write_request(&mut f, &mut || build_createkeybag_sweep(o, class, field2).map(|b| b.to_vec()), deadline, &label)?;
+            let aname = String::from_utf8_lossy(account);
+            let label = format!("create_keybag balayage n°{n} (account=\"{aname}\")");
+            let accepted = write_request(&mut f, &mut || build_createkeybag_sweep(o, account).map(|b| b.to_vec()), deadline, &label)?;
             if !accepted {
                 log("le noyau n'attend plus de create_keybag (balayage terminé côté noyau : succès antérieur ou liste close) : arrêt");
                 return Ok(1);
             }
-            save(&o.out_dir, &format!("sks_sweep_{n:02}_c{class:08x}_f{field2:08x}_request.bin"), &build_createkeybag_sweep(o, class, field2)?);
+            save(&o.out_dir, &format!("sks_sweep_{n:02}_{aname}_request.bin"), &build_createkeybag_sweep(o, account)?);
             // Read ONE per-iteration outcome record (blocks until the kernel got the paired reply / silence).
             let mut rec = vec![0u8; sks_ipc::OUT_SIZE];
             let nr = f.read(&mut rec).map_err(|e| format!("lecture du verdict balayage n°{n} : {e}"))?;
@@ -473,17 +431,17 @@ fn run(o: &Opts) -> Result<i32, String> {
             if nr < sks_ipc::OUT_SIZE {
                 return Err(format!("verdict balayage n°{n} trop court ({nr} o < {} o) : /dev/sep_sks pas en mode allow_sks=8", sks_ipc::OUT_SIZE));
             }
-            save(&o.out_dir, &format!("sks_sweep_{n:02}_c{class:08x}_f{field2:08x}_outcome.bin"), &rec);
+            save(&o.out_dir, &format!("sks_sweep_{n:02}_{aname}_outcome.bin"), &rec);
             // Verdict ty-agnostique : le compteur de transaction incrémente par create (3, 4, 5, …), et le noyau a déjà
             // apparié la réponse sur ce compteur ; côté outil on ne vérifie pas le TYPE exact.
             let (v, raw, _snap) = createkeybag_sweep_verdict(&rec)?;
-            print!("{}", describe_sweep_line(n, class, field2, &v, raw));
+            print!("{}", describe_sweep_line(n, account, &v, raw));
             if let sks_setenv::CreatekeybagVerdict::Handle(h) = v {
-                log(&format!("BALAYAGE SUCCÈS : class={class:#010x} field2={field2:#010x} → handle={h:#010x} (STOP, aucun make_system, 1 keybag)"));
+                log(&format!("BALAYAGE SUCCÈS : account=\"{aname}\" → handle={h:#010x} (STOP, aucun make_system, 1 keybag)"));
                 return Ok(0);
             }
         }
-        log("balayage terminé : tous les couples ont échoué (aucun PARAM 0) ; le noyau passe au 0x73 (aucun keybag créé)");
+        log("balayage terminé : tous les noms ont échoué (aucun PARAM 0) ; le noyau passe au 0x73 (aucun keybag créé)");
         return Ok(1);
     }
     // 3) null_d_key (--nulldkey, allow_sks=4): the kernel accepts it only once set_env was ACCEPTÉ; the two

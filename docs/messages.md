@@ -942,6 +942,22 @@ le keybag utilisateur s'ouvre**, suivies de `fv_unwrap_vek`(0x41)×6 + `kc_unwra
 **0 notif**, aucun `kc_unwrap`, le keybag reste verrouillé (seulement `fv_unwrap_vek`×4 sans effet). Le signal « doigt
 reconnu » que lira le driver Linux = **`match_info_t+0x00 == uid` (≠ 0xffffffff)**.
 
+**C-bis. Précisions octet-près (2026-12-06, formalisation protocole pour relais J5/J6).** Totaux `gt_packet_t`
+(`+0x04`) lus dans les OOL (et non les comptes `nz` tronqués) :
+- **Enrôlement `0x08` `handleEnrollment`** : req A total `+0x04 = 0` (aucune entrée, `003393_08_A.bin`) ; resp B total
+  `0x0c98` (3224 o) = `enrollment_info_t` (recoupe `sbio_enroll.md`). La 7e passe (celle qui complète) déclenche des
+  notifs SEP→AP (`< TAG=0x01/0x02 TYPE=0x04/0x01/0x15/0x00/0x08`, `003490..` ) au lieu de la réponse `0xfc` simple.
+- **Export gabarit `0x6c` `PrepareSaveCatacomb`** : la req A (`003508_08_A.bin`) porte en charge `+0x00` (fichier 0x1c)
+  l'**uid demandé** `0x000001f6` (502) ; resp B total réel **`0x2cb4` (11444 o)** — le « 8102 o » du tableau B est le
+  `nz` dans la fenêtre OOL tronquée à 0x2000, pas la taille. Charge B : fichier `+0x1c` = magic **`4c 54 46 43` « LTFC »**,
+  `+0x20` u32 `0x0a` (version/compte), `+0x24` u32 uid `0x000001f6`, puis zéros jusqu'à `+0x3c`, puis haute entropie
+  (blob scellé). **Deux saveurs** par cycle d'export : uid 502 → `0x2cb4` o ; uid `0xffffffff` → `0x11c` o (catacomb
+  « global/vide »). **Interprété (hyp.)** : `LTFC` = conteneur catacomb ; l'id de gabarit (`6013adda…`) n'est PAS en
+  tête — il est enfoui dans la partie chiffrée (VU : zéros entre `+0x28` et `+0x3c`).
+- **match_info_t `0x09`** : offsets FICHIER exacts (en-tête `gt_packet_t` 0x1c) — `0x1c` u32 = verdict (uid 502 =
+  `0x000001f6`, succès ; `0xffffffff`, refus) ; `0x20`..`0x2f` (16 o) = id gabarit (`6013adda f73f4aca 8f8ef4ac 38b968d5`
+  succès ; zéros refus). Total `0x0ca2` (3234 o) VU identique succès et refus (`003567`/`004900_08_B.bin`).
+
 ### SBIO (0x08) — MULTI-TEMPLATE, persistance au reboot & ouverture du panneau Touch ID (2026-12-06, run-2)
 
 Trace : `traces/20261206-015145_hv-13_7_8-2nd-finger/` (reboot de l'invité puis reconnexion au MÊME compte uid 502,
@@ -986,3 +1002,81 @@ charge 0x2c o `01 00.. | .. | 01 00.. | 06 00..` (petits compteurs). Vu ×7 à l
 l'enrôlement #2 (polling). **Interprété (hyp.)** : énumère les **devices/capteurs** bio et leur état, pas les slots de
 gabarits — le nom kext (`GetBioDeviceList`) et la charge (liste de devices, pas d'ids) concordent. L'hypothèse « gestion
 multi-slot » n'est **pas** soutenue par la charge (aucune liste de slots/ids). Reste `hypothèse` (lecture de trace + nom kext).
+
+---
+
+## EP 0x12 (SKS) — séquence de CRÉATION DE KEYBAG RÉUSSIE sous HV — 2026-12-06 (agent reverseur, Opus 4.8)
+
+Trace : `traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll/` (macOS **13.7.8** sous HV m1n1), fenêtre
+`03_login_newaccount` (compte local neuf « anjali », **uid 502**). Décodage **octet-à-octet** des OOL
+(`sep.log.ool/*.bin`). `source: trace` = octets lus dans le dump ; `INTERPRÉTÉ` = sens déduit. En-tête IPC AP = 0x54 o
+(mot longueur 0x50 @0x00, condensé SHA-256/16 @0x04, version=2 @0x14, horodatage @0x18, drapeaux=0 @0x1c, bloc
+processus/cdhash) ; le **corps** commence à OOL **0x54** (= ctx+0x50). **Longueur utile = DATA>>16** : tout octet
+au-delà de cette longueur dans le buffer est du **résidu** (le tracer diffe les 0x2000 o entiers — les `changed`
+au-delà de la longueur sont des restes de l'op précédente, à ignorer).
+
+**DÉCOUVERTE MAJEURE (source: trace) : ce `create_keybag` 13.7.8 est de VARIANTE 1 (disc @0x54 = 1), PAS variante 4.**
+Il contredit directement le reverse 27.2.1 `applekeystored_identity.md` §8.3/§8.5 (« variante 4, const 04 »). Cause des
+refus natifs J10→J13 (-0xb/-0xd) : mauvaise variante + mauvaise classe + **blob1 vide** (le create exige un blob non
+vide, cf. §9.4 — confirmé ici : blob1 = le **short name** du compte).
+
+### Requête `create_keybag` — seq 1759, `> EP=0x12 TAG=0x01 TYPE=0x61 PARAM=0x00 DATA=0x00780000` (len 0x78)
+Fichier `001759_12_A.bin`. Corps (après en-tête, petit-boutien) — **source: trace** :
+
+| OOL off | taille | octets VU | sens |
+|---|---|---|---|
+| 0x54 | 4 | `01 00 00 00` | **discriminant/variante = 1** (PAS 4) |
+| 0x58 | 8 | `50 e7 a8 4f bb b3 b5 2d` | handle_y u64 = **RÉSIDU** (non dans `changed` ; ignoré par le create) |
+| 0x60 | 4 | `ff ff ff ff` | **classe = 0xffffffff (-1)** — INTERPRÉTÉ : « aucune classe/parent » (keybag utilisateur par défaut) |
+| 0x64 | 4 | `00 00 00 00` | field2 = 0 |
+| 0x68 | 4 | `06 00 00 00` | **blob1 : longueur = 6** |
+| 0x6c | 6 | `61 6e 6a 61 6c 69` = "anjali" | **blob1 données = short name du compte** (uid 502), bourrage jusqu'à 0x74 |
+| 0x74 | 4 | `00 00 00 00` | blob2 : longueur = 0 (vide) → fin |
+
+→ corps variante 1 = disc + handle_y(u64) + classe(u32) + field2(u32) + blob1{len,data} + blob2{len=0}. **Pas** de
+3e blob ni fv_data ni u64 de fin (contrairement à la variante 4 du reverse). len totale **0x78**.
+
+### Réponse `create_keybag` — seq 1761, `< EP=0x12 TAG=0x81 TYPE=0x61 PARAM=0x00 DATA=0x005c0000` (len 0x5c)
+Fichier `001761_12_B.bin`. PARAM=0 = succès. Corps — **source: trace** : `0x54 = 01 00 00 00` (disc écho=1),
+**`0x58 = 01 00 00 00` = HANDLE rendu = 1**. Reste à zéro. → **le handle est à l'offset 0x58**, PAS 0x6c.
+**Correction : `OFF_RESP_HANDLE = 0x58`** (le code natif lisait 0x6c).
+
+### `copy_keybag` — seq 1763/1764 (TAG 0x02)
+Req `001763_12_A.bin` `> TAG=0x02 TYPE=0x62 DATA=0x00640000` (len 0x64) : `0x54`=0 (disc), `0x58`=résidu,
+**`0x60`=`01 00 00 00` = handle du keybag (=1)**. Réponse `001764_12_B.bin` `< TAG=0x82 DATA=0x05dc0000` (len **0x5dc**,
+1132 o non nuls) = **le blob keybag complet relu** (source: trace). INTERPRÉTÉ : lit/exporte le keybag fraîchement créé.
+
+### `make_system_keybag` — seq 1765/1766 (TAG 0x0d) — lie l'identité d'appareil
+Req `001765_12_A.bin` `> TAG=0x0d TYPE=0x63 DATA=0x006c0000` (len 0x6c). Corps — **source: trace** :
+
+| OOL off | octets VU | sens |
+|---|---|---|
+| 0x54 | `00 00 00 00` | state/disc = **0** (le reverse/natif disait 1 ; 13.7.8 = 0) |
+| 0x58 | résidu | handle_y u64 (ignoré) |
+| 0x60 | `01 00 00 00` | **handle du keybag = 1** (celui rendu par create ; résidu de 1763 mais valeur = handle) |
+| 0x64 | `0a fe ff ff` | **type du keybag = 0xfffffe0a = -502 = -(uid)** (uid 502) ; satisfait la contrainte VU ≤ -10 |
+| 0x68 | `00 00 00 00` | blob = **vide (len 0)** → fin ; **AUCUN uuid 16 o** dans ce message (contredit §6.3) |
+
+Réponse `001766_12_B.bin` `< TAG=0x8d TYPE=0x63 PARAM=0x00 DATA=0x00580001` (len 0x58, **flag=1**), corps à zéro =
+succès (pas de handle rendu). **DÉCOUVERTE (source: trace) : le « type » de keybag utilisateur = -(uid)** — cohérent
+avec les keybags -501 (user) / -6 (volume) déjà documentés (`sks_protocol.md` §3). Le kext 27.2.1 le dérivait
+dynamiquement (§7.1) ; ici la valeur VU = **-uid**.
+
+### Suite (TAG 0x04 et au-delà) — aperçu (source: trace)
+Après make_system, rafale de **TAG 0x04** (set/get_configuration par keybag, nom non mappé) : 1767 (`0x60`=-502,
+`0x64`=-1), 1769 (`0x60`=-502, blob "anjali" @0x68, len 0x74), etc. — toutes référencent le keybag par **type -502**
+et parfois le short name. Intercalées : notifications SEP non sollicitées `< TAG=0x00/0x04 TYPE=0x01 DATA=0xfffffe0a`
+(= -502, notification de (dé)verrouillage du keybag -502, cf. §1.2 `sks_protocol.md`). Les ops nommées par la consigne
+(set_configuration 0x24, unload_keybag 0x05, create_signing_key 0x27, sign_remote_signing_key 0x28, copy_keybag_uuid
+0x06) apparaissent **plus loin** dans la trace (après l'enrôlement, seq 2465+) — non décodées octet-à-octet ici.
+
+### Corps EXACT à émettre nativement (synthèse pour le driver) — source: trace
+- **create_keybag (TAG 0x01)** : `0x54`=**1** ; `0x58`=0 (handle_y don't-care) ; `0x60`=**0xffffffff** ; `0x64`=0 ;
+  `0x68`=**len(nom)** ; `0x6c`=**octets du nom** (bourrage 4) ; puis u32 **0** (blob2 vide). len = 0x54 + 4+8+4+4 +
+  (4+align4(len_nom)) + 4. Pour nom 6 o → **len 0x78, DATA=0x00780000**. Recalculer le condensé d'en-tête.
+- **Handle rendu** : réponse, **OOL 0x58** (u32).
+- **make_system_keybag (TAG 0x0d)** : `0x54`=**0** ; `0x58`=0 ; `0x60`=**handle** (rendu par create) ; `0x64`=**-uid**
+  (i32, p.ex. -502) ; `0x68`=**0** (blob vide). len **0x6c, DATA=0x006c0000**. Pas d'uuid.
+
+**Points ouverts** : (a) sens exact de classe=-1 vs field2 (INTERPRÉTÉ) ; (b) le SEP lie-t-il l'enrôlement au short
+name / à -uid (politique, matériel, INCONNU) ; (c) ops 0x04/0x24/0x05/0x06/0x27/0x28 non décodées octet-à-octet.

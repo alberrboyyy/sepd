@@ -601,3 +601,53 @@ compteur de transaction), `sks_setenv` `0e1f69de3dbfcb0bf9c03ca83d164e84b37c2b07
 fournir** (`HANDLE_Y` a un défaut 0). **Après** : si 0 SAVE, `rm /etc/sep-touchid/disabled` + reboot ; sinon store du
 service périmé → décision d'Albert. **1er run = « go » d'Albert** (`pending/j13_sks_create_sweep.sh`) : script neuf, et
 un éventuel succès = création d'un keybag = classe d'écriture jamais testée. Re-runs autonomes ensuite.
+
+## 13. J14 : corps RÉEL de `create_keybag`/`make_system_keybag` (capture HV 2026-12-06) — code aligné, `allow_sks=5`
+
+Rédigé le 2026-12-06 (agent driver, session ALARM). **Source autoritative : la capture HV macOS 13.7.8**
+(`traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll/sep.log.ool/001759_12_A.bin` et siblings), décodée
+octet-à-octet par le reverseur. Elle **SUPERSÈDE** la lecture AP-kernelcache de §9 (« variante 4 », 3 blobs vides,
+uuid 16 o dans make_system), FAUSSE pour 13.7.8. **Cause enfin comprise du -0xb/-0xd de J10/J10b/J13** : nos corps
+natifs envoyaient des **blobs VIDES** ; le vrai `create_keybag` exige **UN blob1 NON VIDE = le nom de compte (short
+name)** (« anjali » dans la capture). `source: trace` ; rien lancé ; rien `vérifié` matériel.
+
+**Corps RÉEL (VU capture, little-endian ; corps après l'en-tête IPC v2 0x54 o) :**
+- `create_keybag` (TAG 0x01, 0x78 o pour un nom de 6 o, **DATA 0x00780000**) : disc/état u32 = **1** @0x54,
+  handle_y u64 = 0 @0x58, parent u32 = **0xffffffff** @0x60 (« aucun parent », = classe -1), field2 u32 = 0 @0x64,
+  blob1 {len @0x68, nom @0x6c}, blob2 len u32 = 0 (vide) en dernier champ. Réponse TAG 0x81 PARAM 0 → **handle = 1 à
+  OOL B +0x58** (pas +0x6c).
+- `copy_keybag` (TAG 0x02, 0x64 o, DATA 0x00640000) INSÉRÉ entre create et make_system (l'AP relit le keybag frais ;
+  réponses 0x5dc puis 0x654 o). Champs DÉDUIT de la longueur 0x64 (en-tête + état 0 + handle_y + handle @0x60).
+- `make_system_keybag` (TAG 0x0d, 0x6c o, **DATA 0x006c0000**) : état u32 = **0** @0x54, handle_y u64 @0x58, handle
+  chargé u32 @0x60 (= 1, réinjecté par le noyau), **neg_uid** u32 @0x64 (complément à deux de l'uid ; 0xfffffe0a pour
+  502), blob len = 0 @0x68 (**vide, AUCUN uuid**). Réponse TAG 0x8d PARAM 0 = marqué system.
+
+**Séquence réussie : create (0x01) → copy (0x02) → make_system (0x0d).**
+
+**Code aligné (ce run) :**
+- `sep-proto/src/sks_keybag.rs` : `create_keybag` réécrit (disc 1, parent 0xffffffff, UN blob nom de compte 5..=8 o,
+  `CKB_LEN` 0x80→**0x78**) ; `OFF_RESP_HANDLE` 0x6c→**0x58** ; `make_system_keybag` réécrit (état 0, neg_uid @0x64, blob
+  vide, `MSKB_LEN` 0x84→**0x6c**, plus d'uuid) ; `neg_uid(uid)` ajouté ; trame **`copy_keybag`** ajoutée (word,
+  encode, finalize, reply matcher). Constantes `CKB_DISCRIMINANT=1` et `CKB_PARENT=0xffffffff` NOMMÉES et commentées
+  « VU capture 2026-12-06, à confirmer avec le reverse ». Condensé v2 recalculé ; tout LE ; aucun code Apple copié.
+  `cargo test -p sep-proto` vert (85 tests, dont vecteurs Python indépendants recalculés pour le corps réel).
+- `sks-setenv` : `--account STR` (nom de compte, défaut = utilisateur ALARM) et `--uid N` (→ neg_uid) remplacent
+  `--uuid/--class/--field2/--type` pour la voie create/make_system ; le balayage (`--sweep`) essaie désormais des
+  **noms de compte** candidats (le vrai inconnu). `cargo test` vert.
+- `kmod/sep_native.rs` : accès aux champs supprimés (`class`/`field2`/`keybag_type`/`uuid` de make_system) retirés des
+  logs, DATA/longueurs mises à jour, handle lu à +0x58. **NON recompilé ici** (pas d'en-têtes noyau) → **rebuild +
+  clippy sur ALARM requis** avant tout run. **Le câblage de `copy_keybag` dans la machine à états (create → copy →
+  make_system) RESTE À FAIRE** ; la trame existe dans `sep-proto`. Si le SEP refuse make_system sans copy avant, c'est
+  l'étape à ajouter.
+
+**Script** : `pending/j14_sks_create_keybag_real.sh` (allow_sks=5, `run --keybag --account … --uid …`). **NON LANCÉ,
+ne s'auto-exécute pas** : il REFUSE de tourner tant que les sha256 des binaires recompilés ne sont pas remplis.
+**Classe d'écriture JAMAIS testée** (un `create_keybag` avec blob d'identité réel crée un keybag d'appareil côté SEP,
+territoire gigalocker/xART) → **1er run = « go » explicite d'Albert** (ligne rouge CLAUDE.md). Fail-closed ; filet
+alarm_p5.img + backup + DFU ; power-cycle = Albert.
+
+**INCONNU (matériel, go Albert)** : (a) quel identifiant exact mettre dans le blob sous Linux natif — « anjali » était
+le short name macOS ; le reverse l'INTERPRÈTE comme un simple label non vide (défaut = utilisateur ALARM), mais si le
+SEP **lie l'enrôlement au short-name/-uid exact** posé à la création, il faudra le bon (docs/applekeystored_identity.md
+§11). (b) `copy_keybag` est-il OBLIGATOIRE entre create et make_system (VU dans la séquence, pas prouvé requis). (c) les
+champs exacts du corps `copy_keybag` (DÉDUIT de la longueur 0x64).

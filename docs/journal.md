@@ -3700,3 +3700,85 @@ TAG fil 0x01 NU, pas `load_keybag`), le squelette J10 a été recodé.
   compteurs, pas d'ids). Hyp. « gestion multi-slot » NON soutenue par la charge. Reste `hypothèse`.
 - Enroll#2 (fen.02) VU : 427 msg EP 0x08 (handleEnrollment 0x08 `>`×10, export gabarit 0x6c `>`×13, 0x7c `>`×9, verif 0x09
   `>`×6) + 12 msg EP 0x13 (6 SAVE xART). Détail dans `docs/messages.md` (sections D–G, 2026-12-06 run-2).
+
+## 2026-12-06 — analyste — EP 0x13 (xART) pendant création keybag + enrôlement : classe « déjà éprouvée », gate OK sans extension
+- Traces `20261206-012002…newacct-keybag-enroll` et `20261206-015145…2nd-finger`. Lecture seule, 0 hardware. Détail +
+  réserves dans `docs/handler_0x13.md` §6. ⚠️ OOL de l'EP 0x13 NON capturé (ool eps=0x08,0x12) → on voit les mots SAVE et
+  leurs ACK, pas le blob B.
+- **VU** : sur TOUTE la capture, **aucun TYPE 0x13 hors de l'ensemble documenté**. Création keybag (fen.02) = 8 SAVE maître
+  (0x01) + 4 SAVE locker (0x06). Enrôlement #1 (fen.04) = 9 SAVE maître, **0 locker**. Enrôlement #2 (trace2) = 6 (+2) maître,
+  0 locker. Les SAVE sont tous `< TYPE=0x01/0x06` (ex. L2167/L2169/L6383), ACK = `> TYPE=0x00 PARAM=0x00 DATA=req.data&0xFFFFFF00`
+  (L2168/L2170/L6384) — **exactement** la forme de `xart_responder::AckSave` / `xart_gate::check_reply`. TAG = compteur
+  monotone (0x17→0x3f trace1 ; repart 0x17 au boot trace2).
+- **VERDICT (validation technique, pas une XP)** : notre `xart_gate`/`xart_responder` **accepterait ces SAVE tels quels, sans
+  extension** — même classe « route native / sbio-climb » éprouvée n=4 le 2026-11-22. Le NEUF = le **contenu** du blob
+  (vraie identité) qui est opaque pour le gate (persisté par le démon via `native_on_save`, déjà écrit = HYPOTHÈSE). Reste
+  `hypothèse` : le format interne du blob (OOL non capturé) et que servir cet état armé **arme sbio** au boot suivant.
+- **Réserves** : (a) `MAX_SAVES=48` — trace1 = 40 SAVE/session, un run création+multi-enrôlement+refus peut dépasser → Halt
+  (relever/paramétrer) ; (b) enrôlement = SAVE **MAÎTRE** partagé (0 locker) → re-scelle le master → **désync dual-boot**
+  probable (question §3 non tranchée, macOS sacrifiable acté).
+- **Persistance (VU)** : au boot de trace2, FETCH maître **servi non vide** + **0 SAVE avant login** (L99-223) ⇒ l'état enrôlé
+  est RESTAURÉ par FETCH, pas re-scellé (chaînage cross-reboot confirmé sur un état à vraie identité). `0x08 TYPE 0x54` présent
+  au boot de trace2 mais pas de trace1 (compte vierge) → INTERPRÉTÉ : re-push gabarit côté AP au boot.
+
+## 2026-12-06 — analyste — formalisation protocole enroll+match (octet-près) pour le relais J5/J6
+- Trace `20261206-012002…newacct-keybag-enroll` (compte neuf uid 502 « anjali »). Lecture seule, 0 hardware. Outil neuf :
+  `analysis/enroll_match_seq.py` (séquence ordonnée EP 0x08 par fenêtre marks, total `gt_packet_t` + verdict 0x09). Résultats
+  détaillés : `docs/j6_enroll_match_protocol.md` §8 (nouveau) et `docs/messages.md` section C-bis (2026-12-06).
+- **VU — enroll canonique (fen.04)** : PAS de `0x03 commandStartEnroll` sur le fil. 7 passes, chacune
+  `23 06(A=0x97) 65×2(A=0x7200) 07(B=0xc0) 28 08 22` ; `0x08 handleEnrollment` req A **vide** (`+0x04=0`), resp B total
+  **0x0c98** (3224 o = `enrollment_info_t`). 7e passe → rafale de notifs (`003490.._08_B`) au lieu du `0xfc` simple. Puis
+  finalisation (`2b 39 54 6b 79 6c 37 33 36 … 70 …`) + **6× auto-vérif 0x09** (le SEP re-matche le doigt frais, succès uid 502).
+- **VU — verdict 0x09 `match_info_t`** (total 0x0ca2, identique succès/refus) : fichier **+0x1c u32 = verdict** (succès
+  `0x000001f6` = uid 502 ; refus `0xffffffff`), **+0x20 16 o = id gabarit** (`6013adda f73f4aca 8f8ef4ac 38b968d5` ; zéros au
+  refus). **Correction** du §2 de j6 : le verdict = **l'uid du compte**, pas la constante 0x1f5 (c'était l'uid de l'ancien
+  user). id = **par-doigt** (2e doigt même uid = `21565f1a…`, différent). Succès = 1 transaction 0x09 ; refus = 5 retries (fen.07).
+- **VU — export 0x6c** : req A charge +0x00 = uid demandé `0x1f6` ; resp B total réel **0x2cb4** (11444 o ; le « 8102 » était le
+  `nz` tronqué à la fenêtre OOL 0x2000). Charge B : magic `4c 54 46 43` « LTFC » + u32 0x0a + uid + zéros jusqu'à +0x3c + blob
+  chiffré ; saveur uid 0xffffffff = 0x11c o (catacomb vide). id gabarit PAS en tête (enfoui, chiffré).
+- **VU — bio→keybag (EP 0x12)** : fen.03 `create_keybag`(0x01) **OK** (1re fois) + `copy_keybag`+`make_system_keybag`. fen.04
+  `copy_keybag_uuid`(0x06) après l'export, puis `kc_wrap`(0x08)×7 + `kc_unwrap`(0x45)×6 (fin d'enrôlement = scellement des clés
+  bio dans le keybag). Unlock succès (fen.06) : juste APRÈS le 0x09 succès, notif SEP→AP `< EP=0x12 TAG=0x00 DATA=0xfffffe0a`
+  (keybag ouvert) + `fv_unwrap_vek`. Refus (fen.07) : 0 notif, keybag fermé. **INTERPRÉTÉ** : le chemin macOS enroll+unlock
+  EXIGE un keybag ouvert → pour J5/J6 natif, keybag (EP 0x12) d'abord, puis enroll, puis match. Rien `vérifié` (0 run hors macOS).
+
+## 2026-12-06 — agent reverseur (Opus 4.8) : create_keybag RÉUSSI décodé (HV 13.7.8)
+Trace `traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll/`, fenêtre `03_login_newaccount` (compte neuf « anjali »,
+uid 502). Décodage octet-à-octet des OOL (lecture seule). Détail complet dans `docs/messages.md` (section EP 0x12
+« séquence de création de keybag réussie »). **VU (source: trace)** :
+- **`create_keybag` (seq 1759, TAG 0x01, len 0x78) est de VARIANTE 1** (disc @0x54 = **1**), **pas** variante 4 comme
+  le disait le reverse 27.2.1 (`applekeystored_identity.md` §8.3/§8.5). Corps : disc=1, handle_y@0x58=résidu(ignoré),
+  **classe@0x60 = 0xffffffff (-1)**, field2@0x64=0, **blob1@0x68 = {len 6, "anjali"}** (= short name du compte),
+  blob2@0x74 vide. → le create EXIGE un blob non vide (confirme la déduction §9.4 « BadArgument -0xb sur blob nul »).
+- **Handle rendu à l'offset 0x58** de la réponse (seq 1761 : 0x54=1, 0x58=1) — le code natif lisait 0x6c (FAUX).
+- **`make_system_keybag` (seq 1765, TAG 0x0d, len 0x6c)** : state@0x54=**0**, handle@0x60=1, **type@0x64 = -502 = -(uid)**,
+  blob@0x68 vide, **aucun uuid 16 o** (contredit §6.3). → « type de keybag utilisateur = -uid » (cohérent -501/-6 connus).
+- `copy_keybag` (0x02, 1763/1764) : réponse 0x5dc o = blob keybag relu.
+**INTERPRÉTÉ** : classe=-1 = « aucun parent » ; short name = label d'identité (le SEP clé le keybag par -uid, §2) ;
+liaison SEP enrôlement↔short name/uid = INCONNU (matériel). Correction du reverse ajoutée dans
+`applekeystored_identity.md` §11. Rien lancé, aucune écriture, rien `vérifié`.
+
+## 2026-12-06 — driver : code aligné sur le corps RÉEL de create_keybag/make_system (capture HV 2026-12-06)
+
+Agent : driver (session ALARM). Source : capture `traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll` (décode
+octet-à-octet du reverseur) + `docs/messages.md` (EP 0x12 2026-12-06) + `docs/applekeystored_identity.md` §11. LECTURE/
+ÉCRITURE DE CODE SEULEMENT — aucun `tools/*.sh`, aucun script `pending/`, aucun accès matériel/SEP. Rien `vérifié`.
+
+Vu / fait :
+- Le -0xb/-0xd de nos 3 essais natifs (J10/J10b/J13) = corps à **blobs VIDES** ; le vrai `create_keybag` exige **UN blob
+  non vide = le nom de compte** (short name « anjali » dans la capture). Détails et nouveau gabarit : `sks_native_plan.md`
+  §13 (nouvelle sous-section J14).
+- `driver/rust/sep-proto/src/sks_keybag.rs` réécrit au corps réel : `create_keybag` (disc 1, parent 0xffffffff, blob
+  nom de compte, 0x78 o), `OFF_RESP_HANDLE` → 0x58, `make_system_keybag` (état 0, neg_uid @0x64, blob vide, 0x6c o, plus
+  d'uuid), `neg_uid()` + trame `copy_keybag` (TAG 0x02) ajoutées. Constantes disc/parent NOMMÉES, commentées « VU
+  capture 2026-12-06, à confirmer avec le reverse ». `cargo test -p sep-proto` vert (85) ; vecteurs Python indépendants
+  recalculés. `sks-setenv` aligné (`--account`/`--uid`, balayage de noms de compte) ; `cargo test` vert. `kmod/
+  sep_native.rs` mis en cohérence (logs/DATA/longueurs, handle +0x58) — **NON recompilé ici (pas d'en-têtes noyau) →
+  rebuild+clippy ALARM requis** ; **câblage de `copy_keybag` dans la machine à états RESTE À FAIRE**.
+- Préparé (NON lancé) `pending/j14_sks_create_keybag_real.sh` (allow_sks=5). Classe d'écriture JAMAIS testée (keybag
+  d'appareil créé depuis un blob d'identité réel) → **1er run = go explicite d'Albert** ; le script refuse de tourner
+  tant que les sha256 des binaires recompilés ne sont pas remplis. Fail-closed ; filet alarm_p5.img+backup+DFU ;
+  power-cycle = Albert.
+- INCONNU (matériel) : l'identifiant exact à mettre dans le blob sous Linux natif (défaut = utilisateur ALARM ; le SEP
+  lie-t-il l'enrôlement au short-name/-uid exact ?) ; `copy_keybag` obligatoire ou non entre create et make_system ;
+  champs exacts de `copy_keybag` (DÉDUIT de la longueur 0x64).

@@ -699,3 +699,40 @@ donnée client optionnelle sous une autre clé. Si rien n'est fourni → dict vi
   INCONNU** (SEPOS non lisible).
 - **2e donnée client des params optionnels `osc`** (clé via OUTLINED_6) : non résolue cette passe ; probablement un
   seed/paramètre, client-fourni. INCONNU précis.
+
+---
+
+## 11. CORRECTION par CAPTURE LIVE (HV 13.7.8) : `create_keybag` est VARIANTE 1, pas 4 — `source: trace`
+
+Ajout 2026-12-06 (agent reverseur, Opus 4.8). Un `create_keybag` **RÉUSSI** (PARAM=0x00) a enfin été capturé sous HV
+macOS **13.7.8** : `traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll/`, compte neuf « anjali » (uid 502), seq
+1759/1761. Décodage octet-à-octet (détail complet : `docs/messages.md`, section EP 0x12 2026-12-06). **La capture
+CONTREDIT les §8/§9 ci-dessus sur plusieurs points.** Les §8/§9 restent valides comme reverse du **kernelcache 27.2.1**
+(`source: kext`), mais le **chemin natif doit suivre la capture 13.7.8** (`source: trace`), pas le reverse 27.2.1. Écarts :
+
+| champ | §8.5/§9 (reverse 27.2.1, kext) | capture 13.7.8 (trace) — **à émettre** |
+|---|---|---|
+| discriminant @0x54 | **4** (variante 4) | **1** (variante 1) |
+| handle_y @0x58 | 0 | résidu, **ignoré** (mettre 0) |
+| classe @0x60 | 1 (ou A..D) | **0xffffffff (-1)** |
+| field2 @0x64 | 0 | 0 |
+| blobs | 3 vides + fv_data vide + u64 final | **blob1 = {len, short name} NON vide** + blob2 vide |
+| longueur totale | 0x80 | **0x78** (pour un nom de 6 o) |
+| handle rendu (réponse) | OOL 0x6c | **OOL 0x58** |
+
+**Le -0xb (BadArgument) des essais J10→J13 est expliqué et tranché** : la §9.4 avait DÉDUIT « le create exige un blob
+de données non vide » — **CONFIRMÉ (source: trace)** : blob1 = le **short name du compte** ("anjali", 6 o). Nos blobs
+vides + mauvaise variante (4) + mauvaise classe (1 au lieu de -1) cumulaient les causes de rejet.
+
+**`make_system_keybag` (TAG 0x0d) — correction §6.3/§7** : capture 13.7.8 (seq 1765) = state@0x54=**0** (pas 1),
+handle@0x60=1, **type@0x64 = -502 = -(uid)** (pas un type dérivé opaque ; formule VU = **-uid**, cohérent keybags
+-501/-6), blob@0x68 **vide**, et **AUCUN uuid 16 o** dans le message (le §6.3 attendait une OSData 16 o ; en 13.7.8
+make_system n'en porte pas — l'identité est portée par le type -uid). len 0x6c.
+
+**Question short name (pour le portage natif)** : le blob1 du create = le **short name** du compte macOS (dslocal).
+Côté SEP, l'identité du keybag est clé par le **type -uid** (§2 : l'uuid/compte est fourni par l'hôte, pas un secret
+d'appareil ; ici c'est carrément -uid). Le short name est donc **INTERPRÉTÉ comme un simple label d'identité** :
+**n'importe quel identifiant non vide** devrait convenir sous Linux (p. ex. le nom d'utilisateur ALARM), la seule
+contrainte VU étant **non-vide**. **INCONNU (matériel)** : si le SEP/l'enrôlement **lie** l'autorisation au short name
+exact et/ou à -uid posés à la création (politique, invisible au binaire). À trancher au matériel (classe neuve → go
+d'Albert). Aucune clé/secret extrait ; rien lancé.

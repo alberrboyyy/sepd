@@ -214,6 +214,74 @@ qu'un probe sans doigt révèle à moindre coût.
 </content>
 </invoke>
 
+## 8. 2026-12-06 — PREMIER enrôlement capturé de bout en bout (compte neuf uid 502), VU
+
+> **Lève le caveat du §0/§4** : « AUCUNE trace d'enrôlement n'existe » n'est plus vrai. Trace :
+> `traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll/` (HV macOS 13.7.8, compte local neuf « anjali » uid 502).
+> Marks : `04_touchid_enroll`, `06_touchid_unlock` (succès), `07_touchid_refus` (doigt non enrôlé). 2e doigt :
+> `traces/20261206-015145_hv-13_7_8-2nd-finger/`. Outils : `analysis/enroll_match_seq.py`, `analysis/sks_tags.py`,
+> `analysis/sbio_gt_packet.py`. **VU** = lu dans l'OOL (offset/longueur/ordre) ; noms d'op = `source: kext` ;
+> lecture seule, aucun hardware. EP 0x08 = transaction mailbox `TAG=0xfc`, **opcode dans le champ TYPE** du mot (et
+> recopié à `+0x14` de l'en-tête `gt_packet_t`). Fragments image 0x65 : `TAG=0xfc` puis `TAG=0xfd` (2×0x7200).
+
+### 8.1 Séquence ENROLL canonique (VU, fen.04) — corrige le §4 (qui était `source: kext`)
+Le `0x03 commandStartEnroll` du §4 **n'apparaît PAS** sur ce fil. L'enrôlement observé = N passes de capture, chacune
+terminée par **`0x08 handleEnrollment`** (et non `0x03`). Ordre VU d'**une passe** :
+```
+0x23 (asyncCapture, A=0)              → 0x06 (params, A total 0x97) → 0x65 ×2 frags (image, A total 0x7200 chacune)
+→ 0x07 (résultat image, B total 0xc0) → 0x28 (cacheCaptureData)     → 0x08 handleEnrollment (A total 0, B total 0xc98=enrollment_info_t)
+→ 0x22 (fin de passe)
+```
+**7 passes** (0x08 ×7). La **7e** (celle qui complète) ne répond pas par un `0xfc` simple mais par une rafale de notifs
+SEP→AP `< TAG=0x01/0x02 TYPE=0x04/0x01/0x15/0x00/0x08` (`003490.._08_B.bin`). Puis **finalisation** (1×) :
+`0x2b 0x39 0x22` → `0x54 RequestTopologyOfTemplate` (A 0x14 → B 0xbf4) → `0x6b 0x79` (état catacomb) →
+**`0x6c PrepareSaveCatacomb`** (export, voir §8.3) → `0x37 0x33 0x36` → `0x6c 0x37` → `0x70 SaveBioLockoutRecord` →
+`0x6c 0x27 0x7d 0x37 0x33 0x36 0x6c 0x37`. Puis **6× auto-vérif** `0x09 handleMatch` (le SEP re-matche le doigt frais,
+verdict succès uid 502) avant la fin de fenêtre. Le `0x08` req A est **vide** (`+0x04=0`) : aucune charge AP à
+fabriquer pour la passe elle-même — ce qui **lève en partie le « mur n°1 » du §4.1** côté passe (le `enroll_indata`
+inconnu concernait `0x03`, absent ici ; reste à voir ce qui ARME l'entrée en mode enroll — non isolé sur ce fil).
+
+### 8.2 Le verdict 0x09 — offsets FICHIER exacts (VU succès fen.06 + refus fen.07), confirme §2
+En-tête `gt_packet_t` 0x1c o ; charge `match_info_t` total **0x0ca2** (3234 o), identique succès/refus.
+
+| offset FICHIER | champ | succès (fen.06, `003567`/`004415_08_B`) | refus (fen.07, `004900_08_B`) |
+|---|---|---|---|
+| `+0x1c` (charge +0x00) u32 | **verdict** | `0x000001f6` (= uid 502) | `0xffffffff` |
+| `+0x20` (charge +0x04) 16 o | **id gabarit** | `6013adda f73f4aca 8f8ef4ac 38b968d5` | zéros |
+| `+0xc40` env. | score/raison (HJ) | non re-vérifié ici | — |
+
+**Correction importante vs §2** : le verdict n'est **pas** la constante `0x1f5` — c'est **l'uid du compte** (ici 502 =
+`0x1f6` ; 501 = `0x1f5` était juste l'uid de l'ancien utilisateur). L'id gabarit est **par-doigt** : 2e doigt (même uid
+502) = `21565f1a ed4a4d5a 855e832d 82c972d5`, DIFFÉRENT. Signal « doigt reconnu » pour le driver : `verdict != 0xffffffff`
+(et, si on veut l'uid, `verdict == uid`). Succès = **1** transaction 0x09 ; refus = **retries** (5/5 ici, tous 0xffffffff).
+
+### 8.3 Export gabarit 0x6c (le blob à persister côté AP) — VU
+Req A (`003508_08_A.bin`) : charge `+0x00` (fichier 0x1c) = **uid demandé** `0x000001f6`. Resp B : total réel
+**`0x2cb4` (11444 o)** (pas « 8102 » = `nz` tronqué à la fenêtre OOL 0x2000). Charge B : fichier `+0x1c` = magic
+`4c 54 46 43` **« LTFC »**, `+0x20` u32 `0x0a`, `+0x24` u32 uid `0x1f6`, zéros jusqu'à `+0x3c`, puis haute entropie.
+Deux saveurs par cycle : uid 502 → `0x2cb4` o ; uid `0xffffffff` → `0x11c` o (catacomb vide/global). C'est le blob que
+l'AP stocke et re-sert en `0x6d LoadCatacomb` au boot (recoupe §1 post-succès et la persistance VU run-2). L'id gabarit
+`6013adda…` n'est PAS en tête (enfoui dans la partie chiffrée).
+
+### 8.4 Enchaînement bio→keybag (EP 0x12 SKS ; VU) — répond au §3 (D2)
+EP 0x12 : opcode dans **TAG** (bits 0-6 ; réponse `TAG|0x80`), TYPE = compteur, PARAM = code d'erreur (0x00=OK).
+- **Préalable (fen.03, connexion compte neuf)** : `create_keybag`(0x01) **rend OK** (handle, PARAM=0) + `copy_keybag`(0x02)
+  + `make_system_keybag`(0x0d). **1re fois qu'on voit `create_keybag` réussir** (nos essais natifs J10/J13 : −0xd/−0xb).
+- **Pendant l'enrôlement (fen.04)** : `copy_keybag_uuid`(0x06) juste après l'export `0x6c` (t≈269.6 s), puis rafale
+  `kc_wrap`(0x08)**×7** + `kc_unwrap`(0x45)**×6** (t≈285-297 s, tous PARAM=0x00) = scellement des clés protégées par bio
+  dans le keybag utilisateur. **Ordre VU** : passes 0x08 → complétion → export catacomb 0x6c → `copy_keybag_uuid` →
+  (auto-vérif 0x09 ×6) → `kc_wrap`/`kc_unwrap`. → le rattachement gabarit↔keybag se fait **en fin d'enrôlement**.
+- **À l'unlock RÉUSSI (fen.06)** : juste **après** le verdict 0x09 succès (uid 502), 3 notifs SEP→AP `< EP=0x12 TAG=0x00
+  TYPE=0x00 PARAM=0x00` dont **`DATA=0xfffffe0a`** (encadrée de `0x6fe7a5d8` et `0xfffffffa`) = **le keybag s'ouvre**,
+  suivies de `fv_unwrap_vek`(0x41) + `kc_unwrap`(0x45) (déballage VEK FileVault).
+- **À l'unlock REFUSÉ (fen.07)** : verdict 0x09 `0xffffffff` → **AUCUNE** notif `0xfffffe0a`, le keybag reste fermé.
+
+**Ce que ça tranche pour J6/D2 (le mur du §3/§6)** : l'enrôlement et l'unlock **réussissent avec un keybag
+utilisateur créé/ouvert** (EP 0x12 actif). Ça ne prouve pas que le SEP *refuserait* sans keybag, mais ça montre que le
+chemin macOS **exige un keybag** (create → kc_wrap pour sceller à l'enrôlement ; l'unlock bio est ce qui *ouvre* le
+keybag). Pour un relais natif J5/J6, il faut donc d'abord **un keybag ouvert** (EP 0x12), puis l'enrôlement, avant tout
+match. Reste `hypothèse` : rien n'a tourné hors macOS (aucun `vérifié` natif).
+
 ### 7.1 Mise à jour 2026-11-22 : E-ENROLL-START codée (J6a), variante « avec doigt »
 Décision d'Albert : tenter quand même. `allow_sbio_bio=1` (exige `allow_sbio_params=3`) admet UN `0x03` à charge fixe
 **68 octets à zéro** (`sbio_gate::ENROLL_INDATA_MIN` : longueur VU kext ; u32 +0x00 lu par le kext, bit 0 = drapeau de

@@ -106,3 +106,72 @@ pas dans le message.
    but/risque/résultat, pour qu'Albert puisse l'armer quand il décide d'ouvrir la porte.
 3. (porte Albert) 1er boot SEPOS + handler natif en mode « absent → laisse sceller → stocke le SAVE » → observer
    si la puce va jusqu'à **annoncer + armer sbio**. C'est l'expérience qui transforme « faisable » en « ça marche ».
+
+## 6. EP 0x13 pendant CRÉATION keybag + ENRÔLEMENT Touch ID (2026-12-06, analyste, hors-hardware)
+
+Traces HV 13.7.8 : `traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll/` (compte neuf uid 502, création keybag +
+enrôlement doigt #1) et `traces/20261206-015145_hv-13_7_8-2nd-finger/` (reboot invité, MÊME compte, enrôlement doigt #2).
+Lecture seule. ⚠️ **L'OOL de l'EP 0x13 n'est PAS capturé** (`sep.log` en-tête : `ool=on(eps=0x08,0x12,…)`) → on voit le
+**mot mailbox** de chaque SAVE (TAG/TYPE/PARAM/DATA) et son ACK, mais **pas le contenu du blob B** (l'identité scellée).
+Script d'extraction : réutilisable, histogramme par fenêtre de marque + liste des SAVE.
+
+### 6.1 VU — quels SAVE xART la création+enrôlement déclenchent
+
+Direction du log : `<` = SEP→AP (requête), `>` = AP→SEP (réponse, même TAG). **Aucun TYPE inconnu sur 0x13 dans toute
+la capture** : tout tombe dans l'ensemble déjà documenté (`0x0e,0x13,0x00,0x05,0x07,0x1d` + SAVE `0x01`/`0x06`, resp `0x16`).
+
+| fenêtre (marque) | SAVE maître `0x01` | SAVE locker `0x06` | note |
+|---|---|---|---|
+| 01_login_admin (keybag EXISTANT) | 4 | 2 | ouverture, pas création |
+| **02_create_account** (CRÉATION keybag) | **8** | **4** | seqs 1231-1255, ts 726.7-728.2 |
+| **04_touchid_enroll** (ENRÔLEMENT #1) | **9** | **0** | seqs 3519-3697, ts 269.8-279.9 ; **que du maître** |
+| 06_touchid_unlock (match OK) | 4 | 0 | |
+| 07_touchid_refus (match KO) | 10 | 0 | re-scellements anti-rejeu |
+| (trace2) 02_enroll_finger2 (ENRÔLEMENT #2) | 6 (+2 au _done) | 0 | PARAM=0x35, DATA…0007 |
+
+- **Le TAG des SAVE est un compteur monotone** (trace1 : 0x17→0x3f = 40 SAVE sur la session ; trace2 : repart à 0x17 au
+  boot). VU = c'est le compteur anti-rejeu scellé du SEP qui avance à chaque SAVE acquitté.
+- **Forme de la requête SAVE, VU** (ex. `traces/…012002…/sep.log`) : création maître L2167 `< TAG=0x1d TYPE=0x01
+  PARAM=0x67 DATA=0x98a40006` ; création locker L2169 `< TAG=0x1e TYPE=0x06 PARAM=0xc2 DATA=0xc1610000` ; enrôlement maître
+  L6383 `< TAG=0x29 TYPE=0x01 PARAM=0xc8 DATA=0x86070006`. Longueurs B = `PARAM | (DATA0<<8)` : 103 o, 194 o, 1736 o — toutes
+  `<= 0x8000` (buffer).
+- **Forme de l'ACK de l'AP, VU et IDENTIQUE à notre gate** : L2168 `> TAG=0x1d TYPE=0x00 PARAM=0x00 DATA=0x98a40000` ;
+  L2170 `> …DATA=0xc1610000` ; L6384 `> …DATA=0x86070000`. C'est exactement `RESP_DONE, PARAM=0, DATA = req.data & 0xFFFFFF00`,
+  A laissé vide — ce que `xart_responder::observed_response` calcule (`AckSave`) et ce que `xart_gate::check_reply` accepte
+  (`OP_SAVE_* … word_is(RESP_DONE,0, req.data & ACK_MASK) && a.is_empty()`).
+
+### 6.2 VERDICT — notre xart_gate/responder accepterait-il ces SAVE tels quels ?
+
+**OUI, sans extension.** VU : la création de keybag et l'enrôlement ne produisent **que** des SAVE `0x01` (maître xART) et
+`0x06` (locker) — la **classe « déjà éprouvée »** (route native / sbio-climb, SAVE xART acquittés n=4 le 2026-11-22).
+**Aucune forme neuve** (pas de nouveau TYPE 0x13, pas de locker géré hors de `OP_SAVE_LOCKER`, pas de message « Credential
+Manager » sur cet EP). Le `_ => Halt` du gate ne se déclencherait sur **aucun** message 0x13 de ces deux captures.
+Ce qui est **NEUF n'est PAS le protocole mais le CONTENU** du blob B (vraie identité keybag/gabarit au lieu d'un état vide) —
+et le blob est **opaque pour le gate/noyau** (`check_reply` ne regarde pas B ; c'est le démon qui persiste). Donc rien à
+étendre côté gate ; la seule divergence native reste `native_on_save` (persister B), déjà écrite, marquée HYPOTHÈSE.
+
+**Réserves / à surveiller (ne pas masquer) :**
+- **Budget `MAX_SAVES = 48`** : une session longue approche le plafond (trace1 = 40 SAVE, dont enrôlement = 9). Un run
+  faisant création + plusieurs enrôlements + des refus pourrait **dépasser 48 → Halt** prématuré. À réévaluer (compteur
+  par boot ; relever le plafond ou le rendre paramétrable).
+- **Enrôlement = SAVE MAÎTRE uniquement (0 locker)** — VU. INTERPRÉTÉ : le gabarit/état biométrique est scellé dans le
+  **MASTER xART partagé au niveau appareil**, pas dans un gigalocker namespacé. ⇒ renforce la **question dual-boot** de
+  §3 (coexistence) : enrôler sous Linux re-scelle le master → désync macOS probable (macOS sacrifiable, acté). Non tranché.
+- **Contenu B non observable ici** (OOL 0x13 non capturé) : on ne peut pas vérifier hors-hardware le format interne du blob
+  d'enrôlement, ni l'`u16 à +0x1a` de l'en-tête de slot (déjà ouvert, `xart_native_policy.md`).
+
+### 6.3 Persistance au reboot (trace2, 2nd-finger)
+
+- **VU — au BOOT de trace2 (avant toute connexion, ts 316.7-319.1, `…015145…/sep.log` L99-223)** : le SEP émet fw-boot →
+  OSUUID → **FETCH maître SERVI non vide** (L102 `< TAG=0x03 TYPE=0x00 DATA=0x100` → L103 `> PARAM=0x64 DATA=0x103`) +
+  2ᵉ maître servi + FETCH lockers servis/absents. **ZÉRO SAVE (0x01/0x06) avant la connexion.** ⇒ **l'état scellé
+  (incluant l'enrôlement doigt #1) est RESTAURÉ par FETCH, pas re-scellé au boot.** C'est le **chaînage cross-reboot**
+  déjà « vérifié n=1/n=2 » (`xart_native_policy.md` J3) confirmé ici sur un état **portant une vraie identité enrôlée**.
+- **VU** : un `> EP=0x08 TYPE=0x54` apparaît au boot de trace2 (L634, ts 345.9) — **absent du boot de trace1** (compte
+  encore vierge). INTERPRÉTÉ (hypothèse, journal run-2) : le gabarit est stocké côté AP (disque) et **re-poussé au SEP au
+  boot via 0x08 0x54** ; ce 0x54 reparaît aussi en tête de chaque enrôlement (commit/finalize). Rôle exact = lecture de log.
+- **Implication pour nous (INTERPRÉTÉ)** : la persistance SANS DFU tient si le démon (a) **stocke** les blobs B des SAVE
+  maître/locker de la création+enrôlement et (b) **les re-sert au FETCH** du boot suivant (le SEP accepte sans re-sceller),
+  ET (c) rejoue le `0x08 0x54` + l'export de gabarit vus au boot. La **partie 0x13 est entièrement dans la classe éprouvée** ;
+  le maillon encore non éprouvé reste le même qu'avant : que le SEP, après notre service de l'état stocké, **arme sbio**
+  (tension persistance↔armement, `xart_native_policy.md` J3/Track B).

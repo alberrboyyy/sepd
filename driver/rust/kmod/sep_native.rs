@@ -63,7 +63,7 @@
 //!
 //! Avec `allow_sks=7` (J12, `docs/sks_native_plan.md` §11) : comme 5 (getcap+set_env, en SAUTANT perform_operation,
 //! null_d_key ET create_keybag), mais on émet `load_keybag` (TAG fil 0x03, TYPE 0x03, 0x74 o, uuid 16 o à OOL 0x64)
-//! à la place de create_keybag ; si la réponse est TAG 0x83 PARAM 0, on lit le handle rendu à OOL B +0x6c (DÉDUIT)
+//! à la place de create_keybag ; si la réponse est TAG 0x83 PARAM 0, on lit le handle rendu à OOL B +0x58 (DÉDUIT)
 //! et on le pose dans `make_system_keybag` CHAÎNÉ (TAG 0x0d, TYPE 0x04, le noyau `finalize` + recalcule le condensé),
 //! exactement comme allow_sks=5. Sinon (PARAM ≠ 0) on s'arrête : verdict REFUS load_keybag, rien d'autre vers 0x12.
 //! Verdicts : « load_keybag : handle=0x… (PARAM 0) / REFUS (PARAM …) » et « make_system_keybag : marqué system / REFUS ».
@@ -167,7 +167,7 @@ kernel::module_platform_driver! {
         },
         allow_sks: u32 {
             default: 0,
-            description: "J7a (needs allow_sbio=1, sbio_open=1, allow_sbio_relay=0): 0 (default) = nothing; 1 = after the early sbio open, CNTL-open skdl 0x17 (0x4000), sks 0x12 (0x8000) and scrd 0x0a (0x4000), each only once announced and acked, in that order, then listen passively 10 s, then the 0x73. NEVER any word to 0x17/0x12/0x0a (no skdl ping, no sks RPC); 2 (J9a) = as 1, then ONE sks get_capabilities (> 0x12 TAG 0x4d TYPE 0x01 DATA 0x00640000, 0x64-byte A12 written once by userspace to /dev/sep_sks, checked: constants, SHA-256/16 digest, cdhash form), listen 10 s, VERDICT, then the 0x73; 3 (J9b) = as 2, then once the getcap reply negotiated v2, ONE sks set_env (> 0x12 TAG 0x2a TYPE 0x02 DATA 0x04700000, 0x470-byte A12 written by userspace as a 2nd write, checked: header+blob constants, v2 digest, cdhash form), listen, VERDICT, then the 0x73; 4 (J9c) = as 3, then SKIPPING the two perform_operation, ONE sks null_d_key (> 0x12 TAG 0x0a TYPE 0x03 DATA 0x00600000, 0x60-byte A12 written by userspace as a 3rd write, checked: header constants, v2 digest, cdhash form; byte layout VU in the kernelcache: header+status(0)+u64(1), no blob), listen, VERDICT (RÉPONDU PARAM/état / ERREUR / SILENCE / NON ENVOYÉ), then the 0x73; 5 (J10, device-identity keybag) = as 3 (getcap+set_env), then SKIPPING perform_operation AND null_d_key, ONE sks create_keybag (> 0x12 TAG 0x01 TYPE 0x03 DATA 0x00800000, 0x80-byte A12, 4th write, VARIANT 4; checked: header constants, discriminant 4, three empty blobs, fv_data length 0, final u64 0, v2 digest, cdhash form; class(u32 0x60), field2(u32 0x64) and handle_y(u64 0x58) are FREE userland values, NOT checked), read back the SEP handle at OOL B +0x6c, then ONE sks make_system_keybag (> 0x12 TAG 0x0d TYPE 0x04 DATA 0x00840000, 0x84-byte A12, 5th write; checked: header constants, state 1, blob length 0x10 = uuid, flag 0, v2 digest, cdhash form; handle_y/type/uuid FREE userland, loaded_handle plugged in by the kernel from the create_keybag reply then re-digested), listen, VERDICTs (create_keybag handle/REFUS, make_system_keybag marqué system/REFUS), then the 0x73; 6 (J11 PIVOT, standalone make_system_keybag) = as 3 (getcap+set_env), then SKIPPING perform_operation, null_d_key AND create_keybag, ONE sks make_system_keybag STANDALONE (> 0x12 TAG 0x0d TYPE 0x03 DATA 0x00840000, 0x84-byte A12, 3rd transaction; same OOL body as allow_sks=5's make_system but loaded_handle (0x60) and handle_y (0x58) are USERLAND inputs — no create reply to plug in, UNKNOWN handle tested with 0 by default; checked: header constants, state 1, blob length 0x10 = uuid, flag 0, v2 digest, cdhash form; uuid/type/loaded_handle/handle_y FREE userland), listen, VERDICT (marqué system/REFUS/handle), then the 0x73; 7 (J12, load_keybag) = as 3 (getcap+set_env), then SKIPPING perform_operation, null_d_key AND create_keybag, ONE sks load_keybag (> 0x12 TAG 0x03 TYPE 0x03 DATA 0x00740000, 0x74-byte A12, 3rd transaction; checked: header constants, state 0, blob length 0x10 = uuid, v2 digest, cdhash form; handle_y (0x58) and uuid (0x64) FREE userland), read back the SEP handle at OOL B +0x6c, then (only if load_keybag replied PARAM 0) ONE sks make_system_keybag CHAINED (> 0x12 TAG 0x0d TYPE 0x04 DATA 0x00840000, 0x84-byte A12; same gate as allow_sks=5, loaded_handle plugged in by the kernel from the load_keybag reply then re-digested), listen, VERDICTs (load_keybag handle/REFUS, make_system_keybag marqué system/REFUS), then the 0x73; 8 (J13 create_keybag SWEEP) = as 3 (getcap+set_env), then SKIPPING perform_operation, null_d_key AND load_keybag, a SWEEP of create_keybag: userspace writes create_keybag records ONE BY ONE (each a (class, field2) pair of the sweep list, 0x80-byte A12, same A12 content gate check_createkeybag as allow_sks=5), the kernel sends each with the INCREMENTING transaction counter as the mailbox TYPE (get_capabilities=1, set_env=2, swept creates=3,4,5,… modulo 256; the counter is NOT in the digested OOL body, no re-digest), reads the reply paired on that current counter, and on PARAM != 0 (e.g. -0xb) RE-ARMS for the NEXT record with the next counter (no SAVE; a failed create is benign, VU J9-J12), on PARAM == 0 STOPS the sweep (reads the handle at OOL B +0x6c, never chains make_system, never creates more than ONE keybag); RUNNABLE with no secret userland value (class/field2 are free); NOT RUNNABLE without the required userland values (uuid, class, type; allow_sks=6/7 need only uuid, type); nothing else ever to 0x12/0x17/0x0a",
+            description: "J7a (needs allow_sbio=1, sbio_open=1, allow_sbio_relay=0): 0 (default) = nothing; 1 = after the early sbio open, CNTL-open skdl 0x17 (0x4000), sks 0x12 (0x8000) and scrd 0x0a (0x4000), each only once announced and acked, in that order, then listen passively 10 s, then the 0x73. NEVER any word to 0x17/0x12/0x0a (no skdl ping, no sks RPC); 2 (J9a) = as 1, then ONE sks get_capabilities (> 0x12 TAG 0x4d TYPE 0x01 DATA 0x00640000, 0x64-byte A12 written once by userspace to /dev/sep_sks, checked: constants, SHA-256/16 digest, cdhash form), listen 10 s, VERDICT, then the 0x73; 3 (J9b) = as 2, then once the getcap reply negotiated v2, ONE sks set_env (> 0x12 TAG 0x2a TYPE 0x02 DATA 0x04700000, 0x470-byte A12 written by userspace as a 2nd write, checked: header+blob constants, v2 digest, cdhash form), listen, VERDICT, then the 0x73; 4 (J9c) = as 3, then SKIPPING the two perform_operation, ONE sks null_d_key (> 0x12 TAG 0x0a TYPE 0x03 DATA 0x00600000, 0x60-byte A12 written by userspace as a 3rd write, checked: header constants, v2 digest, cdhash form; byte layout VU in the kernelcache: header+status(0)+u64(1), no blob), listen, VERDICT (RÉPONDU PARAM/état / ERREUR / SILENCE / NON ENVOYÉ), then the 0x73; 5 (J10, device-identity keybag) = as 3 (getcap+set_env), then SKIPPING perform_operation AND null_d_key, ONE sks create_keybag (> 0x12 TAG 0x01 TYPE 0x03 DATA 0x00780000, 0x78-byte A12, 4th write, REAL body VU trace 2026-12-06; checked: header constants, discriminant 1, parent 0xffffffff, field2 0, account blob 5..=8 bytes, empty blob2, v2 digest, cdhash form; the account short name and handle_y(u64 0x58) are FREE userland values, NOT checked), read back the SEP handle at OOL B +0x58, then ONE sks make_system_keybag (> 0x12 TAG 0x0d TYPE 0x04 DATA 0x006c0000, 0x6c-byte A12, 5th write; checked: header constants, state 0, blob length 0 (empty), v2 digest, cdhash form; handle_y/neg_uid FREE userland, loaded_handle plugged in by the kernel from the create_keybag reply then re-digested) [NOTE J14: the successful HV sequence inserts copy_keybag (TAG 0x02) between create and make_system; wiring it is pending], listen, VERDICTs (create_keybag handle/REFUS, make_system_keybag marqué system/REFUS), then the 0x73; 6 (J11 PIVOT, standalone make_system_keybag) = as 3 (getcap+set_env), then SKIPPING perform_operation, null_d_key AND create_keybag, ONE sks make_system_keybag STANDALONE (> 0x12 TAG 0x0d TYPE 0x03 DATA 0x006c0000, 0x6c-byte A12, 3rd transaction; same OOL body as allow_sks=5's make_system but loaded_handle (0x60) and handle_y (0x58) are USERLAND inputs — no create reply to plug in, UNKNOWN handle tested with 0 by default; checked: header constants, state 0, blob length 0 (empty), v2 digest, cdhash form; neg_uid/loaded_handle/handle_y FREE userland), listen, VERDICT (marqué system/REFUS/handle), then the 0x73; 7 (J12, load_keybag) = as 3 (getcap+set_env), then SKIPPING perform_operation, null_d_key AND create_keybag, ONE sks load_keybag (> 0x12 TAG 0x03 TYPE 0x03 DATA 0x00740000, 0x74-byte A12, 3rd transaction; checked: header constants, state 0, blob length 0x10 = uuid, v2 digest, cdhash form; handle_y (0x58) and uuid (0x64) FREE userland), read back the SEP handle at OOL B +0x58, then (only if load_keybag replied PARAM 0) ONE sks make_system_keybag CHAINED (> 0x12 TAG 0x0d TYPE 0x04 DATA 0x006c0000, 0x6c-byte A12; same gate as allow_sks=5, loaded_handle plugged in by the kernel from the load_keybag reply then re-digested), listen, VERDICTs (load_keybag handle/REFUS, make_system_keybag marqué system/REFUS), then the 0x73; 8 (J13 create_keybag SWEEP) = as 3 (getcap+set_env), then SKIPPING perform_operation, null_d_key AND load_keybag, a SWEEP of create_keybag: userspace writes create_keybag records ONE BY ONE (each a candidate ACCOUNT short name of the sweep list, 0x78-byte A12, same A12 content gate check_createkeybag as allow_sks=5), the kernel sends each with the INCREMENTING transaction counter as the mailbox TYPE (get_capabilities=1, set_env=2, swept creates=3,4,5,… modulo 256; the counter is NOT in the digested OOL body, no re-digest), reads the reply paired on that current counter, and on PARAM != 0 (e.g. -0xb) RE-ARMS for the NEXT record with the next counter (no SAVE; a failed create is benign, VU J9-J12), on PARAM == 0 STOPS the sweep (reads the handle at OOL B +0x58, never chains make_system, never creates more than ONE keybag); RUNNABLE with no secret userland value (the account short name is free, non-empty); allow_sks=6/7 need --uid (make_system neg_uid) resp. --uuid; nothing else ever to 0x12/0x17/0x0a",
         },
         allow_sbio_bio: u32 {
             default: 0,
@@ -347,38 +347,38 @@ mod drv {
     static TOUCHED: Atomic<u32> = Atomic::new(0);
 
     fn param_allow_boot() -> u32 {
-        *crate::module_parameters::allow_boot.value()
+        *crate::module_parameters::allow_boot.value_ref()
     }
     fn param_allow_xart() -> bool {
-        *crate::module_parameters::allow_xart.value() != 0
+        *crate::module_parameters::allow_xart.value_ref() != 0
     }
     fn param_allow_save_ack() -> bool {
-        *crate::module_parameters::allow_xart_save_ack.value() != 0
+        *crate::module_parameters::allow_xart_save_ack.value_ref() != 0
     }
     fn param_allow_sbio() -> bool {
-        *crate::module_parameters::allow_sbio.value() != 0
+        *crate::module_parameters::allow_sbio.value_ref() != 0
     }
     fn param_allow_relay() -> bool {
-        *crate::module_parameters::allow_sbio_relay.value() != 0
+        *crate::module_parameters::allow_sbio_relay.value_ref() != 0
     }
     /// Niveau du relais après le patch (`sbio_gate::limit`) : 0, 1, 2 ou 3 (autre valeur refusée au probe).
     fn param_sbio_params() -> u32 {
-        *crate::module_parameters::allow_sbio_params.value()
+        *crate::module_parameters::allow_sbio_params.value_ref()
     }
     fn relay_limit() -> usize {
         sbio_gate::limit(param_sbio_params()).unwrap_or(sbio_gate::LIMIT_PATCH)
     }
     fn param_sbio_open() -> u32 {
-        *crate::module_parameters::sbio_open.value()
+        *crate::module_parameters::sbio_open.value_ref()
     }
     /// Niveau bio (E-ENROLL-START) : 0 ou 1 (autre valeur refusée au probe ; exige allow_sbio_params=3).
     fn param_sbio_bio() -> u32 {
-        *crate::module_parameters::allow_sbio_bio.value()
+        *crate::module_parameters::allow_sbio_bio.value_ref()
     }
 
     /// J7a : 0, 1 ou 2 (J9a) ; autre valeur refusée au probe ; ≥ 1 exige allow_sbio=1, sbio_open=1, allow_sbio_relay=0.
     fn param_allow_sks() -> u32 {
-        *crate::module_parameters::allow_sks.value()
+        *crate::module_parameters::allow_sks.value_ref()
     }
 
     /// Raison lisible d'une erreur de `sep-proto`.
@@ -507,7 +507,7 @@ mod drv {
     /// J10 (allow_sks=5) : avancement du `create_keybag` (TAG fil 0x01, TYPE 0x03), lancé après que le set_env a été ACCEPTÉ ; on SAUTE
     /// perform_operation ET null_d_key. Mêmes états : seul `WaitReq` accepte la 4e écriture de /dev/sep_sks, seul
     /// `ReqReady` arme la porte `CreatekeybagGate` pour UN mot ; `Done` = résultat lisible. Le handle rendu par la réponse
-    /// (OOL B +0x6c) est mémorisé pour `make_system_keybag`.
+    /// (OOL B +0x58) est mémorisé pour `make_system_keybag`.
     ///
     /// J13 (allow_sks=8) : le BALAYAGE de `create_keybag` réutilise cette même machine à états, en boucle. À chaque
     /// échec (réponse PARAM ≠ 0) le fil du probe RÉ-ARME (`WaitReq`) pour l'enregistrement suivant ; au 1er succès
@@ -525,7 +525,7 @@ mod drv {
     /// J12 (allow_sks=7) : avancement du `load_keybag` (TAG fil 0x03, TYPE 0x03), lancé après que le set_env a été
     /// ACCEPTÉ ; on SAUTE perform_operation, null_d_key ET create_keybag. Mêmes états : seul `WaitReq` accepte l'écriture
     /// de /dev/sep_sks, seul `ReqReady` arme la porte `LoadkeybagGate` pour UN mot ; `Done` = résultat lisible. Le handle
-    /// rendu par la réponse (OOL B +0x6c, DÉDUIT) est mémorisé pour `make_system_keybag`.
+    /// rendu par la réponse (OOL B +0x58, DÉDUIT) est mémorisé pour `make_system_keybag`.
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
     enum LkbPhase {
         Off,
@@ -712,7 +712,7 @@ mod drv {
         sks_ckb_rx_after: u32,
         /// Enregistrement create_keybag rendu par `read` (valide en `CkbPhase::Done`).
         ckb_out: [u8; sks_ipc::OUT_SIZE],
-        /// `create_keybag` a RÉPONDU PARAM 0 et rendu un handle (OOL B +0x6c), prérequis du make_system_keybag.
+        /// `create_keybag` a RÉPONDU PARAM 0 et rendu un handle (OOL B +0x58), prérequis du make_system_keybag.
         ckb_replied_ok: bool,
         ckb_handle: u32,
         // --- J13 (allow_sks=8), BALAYAGE de create_keybag ---
@@ -740,7 +740,7 @@ mod drv {
         sks_lkb_rx_after: u32,
         /// Enregistrement load_keybag rendu par `read` (valide en `LkbPhase::Done`).
         lkb_out: [u8; sks_ipc::OUT_SIZE],
-        /// `load_keybag` a RÉPONDU PARAM 0 et rendu un handle (OOL B +0x6c), prérequis du make_system_keybag chaîné.
+        /// `load_keybag` a RÉPONDU PARAM 0 et rendu un handle (OOL B +0x58), prérequis du make_system_keybag chaîné.
         lkb_replied_ok: bool,
         lkb_handle: u32,
         sks_mskb: MskbPhase,
@@ -966,7 +966,7 @@ mod drv {
             let _ = data.ring.push(msg.msg0);
             let this: Arc<SepData> = data.into();
             // Déjà en file → Err(this) rendu et relâché ; le work en cours videra aussi ce mot.
-            let _ = workqueue::system().enqueue(this);
+            let _ = workqueue::system_percpu().enqueue(this);
         }
     }
 
@@ -1645,7 +1645,7 @@ mod drv {
         /// son ack CNTL (même TAG). Séquence de `pending/sep_native_persist.sh`.
         fn open_xart(&self) -> Result {
             let Some((a, b)) = self.ool.as_ref() else { return Err(EINVAL) };
-            let (Some(ia), Some(ib)) = (iova_page(a.dma_handle()), iova_page(b.dma_handle())) else {
+            let (Some(ia), Some(ib)) = (iova_page(a.dma_address()), iova_page(b.dma_address())) else {
                 dev_err!(self.dev, "IOVA A/B inutilisables : 0x13 non ouvert (rien envoyé)\n");
                 return Err(EINVAL);
             };
@@ -1659,7 +1659,7 @@ mod drv {
                 return Err(ENODEV);
             }
             core.xarm = Some(EP_XART);
-            dev_info!(self.dev, "ouverture 0x13 : A IOVA {:#x}, B IOVA {:#x}, {:#x} o chacun\n", a.dma_handle(), b.dma_handle(), size);
+            dev_info!(self.dev, "ouverture 0x13 : A IOVA {:#x}, B IOVA {:#x}, {:#x} o chacun\n", a.dma_address(), b.dma_address(), size);
             dma_wmb();
             let steps: [(u8, u8, u32, &'static str); 5] = [
                 (CNTL_SECMODE, 0, 0, "CNTL SECMODE"),
@@ -1751,7 +1751,7 @@ mod drv {
         /// absent → Halted (cntl_steps). Après l'ouverture, un échec d'attente du calme n'envoie pas le 0x73.
         fn run_sbio(&self) -> Result<bool> {
             let Some((a8, b8)) = self.sbio_ool.as_ref() else { return Err(EINVAL) };
-            let (Some(ia), Some(ib)) = (iova_page(a8.dma_handle()), iova_page(b8.dma_handle())) else {
+            let (Some(ia), Some(ib)) = (iova_page(a8.dma_address()), iova_page(b8.dma_address())) else {
                 dev_err!(self.dev, "IOVA A8/B8 inutilisables : sbio non ouvert (rien envoyé)\n");
                 return Err(EINVAL);
             };
@@ -1764,7 +1764,7 @@ mod drv {
                 self.dev,
                 "sbio : ouverture {} ({} requête(s) 0x13 en attente) ; 0x08 : A8 IOVA {:#x}, B8 IOVA {:#x}, {:#x} o chacun\n",
                 if early { "PRÉCOCE (ack 0x1d 'sbio' envoyé)" } else { "TARDIVE (xART calme depuis 2 s)" },
-                core.n_pend, a8.dma_handle(), b8.dma_handle(), SBIO_OOL_SIZE
+                core.n_pend, a8.dma_address(), b8.dma_address(), SBIO_OOL_SIZE
             );
             // 2. Ouverture : 4 CNTL PARAM 0x08, pas de SECMODE (global, déjà envoyé pour 0x13).
             let size = SBIO_OOL_SIZE as u32;
@@ -1925,7 +1925,7 @@ mod drv {
                     break;
                 }
                 let (a, b) = &bufs[i];
-                let (Some(ia), Some(ib)) = (iova_page(a.dma_handle()), iova_page(b.dma_handle())) else {
+                let (Some(ia), Some(ib)) = (iova_page(a.dma_address()), iova_page(b.dma_address())) else {
                     dev_err!(self.dev, "keystore : IOVA de '{}' inutilisables : arrêt (rien envoyé)\n", e.name_str());
                     return Err(EINVAL);
                 };
@@ -1935,7 +1935,7 @@ mod drv {
                 dev_info!(
                     self.dev,
                     "keystore : ouverture de '{}' (EP {:#04x}) : A IOVA {:#x}, B IOVA {:#x}, {:#x} o chacun ; {} requête(s) 0x13 en attente\n",
-                    e.name_str(), e.ep, a.dma_handle(), b.dma_handle(), e.size, core.n_pend
+                    e.name_str(), e.ep, a.dma_address(), b.dma_address(), e.size, core.n_pend
                 );
                 let w = ks_gate::open_steps(e, ia, ib);
                 let label: [&'static str; 4] = match i {
@@ -2587,11 +2587,11 @@ mod drv {
             Ok(())
         }
 
-        /// J10 : la voie identité. Lancée seulement si le set_env a été ACCEPTÉ (état 0) ; on SAUTE perform_operation ET
-        /// null_d_key. Enchaîne `create_keybag` (TAG fil 0x01, rend un handle) puis `make_system_keybag` (TAG 0x0d, lie
-        /// l'identité). **SQUELETTE** : rien ne part tant que l'espace utilisateur ne fournit pas les valeurs userland
-        /// requises (uuid 16 o, class u32, type i32 ; handle_y/field2 ont un défaut 0) ; sans requête à temps = rien
-        /// envoyé (NON ENVOYÉ).
+        /// J14 : la voie identité (corps réel VU 2026-12-06). Lancée seulement si le set_env a été ACCEPTÉ (état 0) ;
+        /// on SAUTE perform_operation ET null_d_key. Enchaîne `create_keybag` (TAG fil 0x01, rend un handle) puis
+        /// `make_system_keybag` (TAG 0x0d, lie l'identité). NOTE J14 : la séquence HV réussie insère `copy_keybag`
+        /// (TAG 0x02) entre les deux ; son câblage dans cette machine à états reste à faire. L'espace utilisateur
+        /// fournit le nom de compte (blob1, non vide) et l'uid (→ neg_uid) ; handle_y a un défaut 0.
         fn sks_keybag_run(&self, core: &mut MutexGuard<'_, Core>, a12: &Ool, b12: &Ool) -> Result {
             if !core.se_accepted_ok {
                 dev_info!(self.dev, "sks keybag : set_env non ACCEPTÉ (état 0) : rien envoyé à 0x12 (create_keybag/make_system_keybag)\n");
@@ -2654,15 +2654,15 @@ mod drv {
             let hi = u64::from_be_bytes([d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]]);
             let lo = u64::from_be_bytes([d[8], d[9], d[10], d[11], d[12], d[13], d[14], d[15]]);
             let hy = f.handle_y;
-            let (class, field2) = (f.class, f.field2);
+            let alen = f.account_len;
             dma_wmb();
             core.sks_ckb_gate.arm();
             self.send_running(core, sks_keybag::createkeybag_word(), "sks create_keybag (TAG fil 0x01)")?;
             core.sks_ckb = CkbPhase::Sent;
             dev_info!(
                 self.dev,
-                "sks create_keybag > EP 0x12 TAG 0x01 TYPE 0x03 PARAM 0x00 DATA 0x00800000 ; A12 = {:#x} o (variante 4, discriminant 4, handle_y {:#018x}, class {:#010x}, field2 {:#010x} [lequel est la classe = AMBIGU §6.2], 3 blobs vides, fv_data 0, u64 final 0, condensé v2 {:016x}{:016x}) ; aucun autre mot vers 0x12\n",
-                sks_keybag::CKB_LEN, hy, class, field2, hi, lo
+                "sks create_keybag > EP 0x12 TAG 0x01 TYPE 0x03 PARAM 0x00 DATA 0x00780000 ; A12 = {:#x} o (corps réel VU 2026-12-06 : discriminant 1, handle_y {:#018x}, parent 0xffffffff, field2 0, blob1 nom de compte {} o, blob2 vide, condensé v2 {:016x}{:016x}) ; aucun autre mot vers 0x12\n",
+                sks_keybag::CKB_LEN, hy, alen, hi, lo
             );
             let t0 = Instant::<Monotonic>::now();
             let mut seen = core.sks_ckb_rx_after;
@@ -2702,7 +2702,7 @@ mod drv {
             }
             core.sks_mskb = MskbPhase::WaitReq;
             self.cv.notify_all();
-            dev_info!(self.dev, "sks make_system_keybag : /dev/sep_sks attend la requête make_system_keybag ({:#x} o, {} ms max ; handle_y+type userland)\n", sks_keybag::MSKB_LEN, KS_REQ_WAIT_MS);
+            dev_info!(self.dev, "sks make_system_keybag : /dev/sep_sks attend la requête make_system_keybag ({:#x} o, {} ms max ; handle_y+neg_uid userland)\n", sks_keybag::MSKB_LEN, KS_REQ_WAIT_MS);
             let t0 = Instant::<Monotonic>::now();
             while core.sks_mskb == MskbPhase::WaitReq {
                 if core.state != State::Running {
@@ -2762,8 +2762,8 @@ mod drv {
             core.sks_mskb = MskbPhase::Sent;
             dev_info!(
                 self.dev,
-                "sks make_system_keybag > EP 0x12 TAG 0x0d TYPE 0x04 PARAM 0x00 DATA 0x00840000 ; A12 = {:#x} o (handle_y {:#018x}, handle chargé {:#010x}, type {}, blob uuid 0x10 o [uuid[0..4]={:02x}{:02x}{:02x}{:02x}…], flag 0, condensé v2 {:016x}{:016x}) ; aucun autre mot vers 0x12\n",
-                sks_keybag::MSKB_LEN, f.handle_y, f.loaded_handle, f.keybag_type, f.uuid[0], f.uuid[1], f.uuid[2], f.uuid[3], hi, lo
+                "sks make_system_keybag > EP 0x12 TAG 0x0d TYPE 0x04 PARAM 0x00 DATA 0x006c0000 ; A12 = {:#x} o (corps réel VU 2026-12-06 : état 0, handle_y {:#018x}, handle chargé {:#010x}, neg_uid {:#010x}, blob vide, condensé v2 {:016x}{:016x}) ; aucun autre mot vers 0x12\n",
+                sks_keybag::MSKB_LEN, f.handle_y, f.loaded_handle, f.neg_uid, hi, lo
             );
             let t0 = Instant::<Monotonic>::now();
             let mut seen = core.sks_mskb_rx_after;
@@ -2788,7 +2788,7 @@ mod drv {
         }
 
         /// J10 : verdict du create_keybag (idempotent), enregistrement pour /dev/sep_sks. Si PARAM 0, lit le handle rendu
-        /// à OOL B +0x6c (`reply_handle`) et le mémorise pour make_system_keybag. Verdict « handle=0x… / REFUS ».
+        /// à OOL B +0x58 (`reply_handle`) et le mémorise pour make_system_keybag. Verdict « handle=0x… / REFUS ».
         fn sks_createkeybag_finish(&self, core: &mut Core) {
             if param_allow_sks() != 5 || core.sks_ckb == CkbPhase::Done {
                 return;
@@ -2828,7 +2828,7 @@ mod drv {
                         core.ckb_handle = handle;
                         dev_info!(
                             self.dev,
-                            "VERDICT sks create_keybag : handle={:#010x} (PARAM 0 ; lu à OOL B +0x6c, offset DÉDUIT à confirmer matériel ; longueur {:#x}, drapeaux d'appel {:#06x}, TAG {:#04x}) : {:#018x}\n",
+                            "VERDICT sks create_keybag : handle={:#010x} (PARAM 0 ; lu à OOL B +0x58, offset DÉDUIT à confirmer matériel ; longueur {:#x}, drapeaux d'appel {:#06x}, TAG {:#04x}) : {:#018x}\n",
                             handle, rw.len, rw.call_flags, w.tag, raw
                         );
                     }
@@ -2886,11 +2886,11 @@ mod drv {
 
         /// J13 (allow_sks=8) : BALAYAGE de `create_keybag`. Lancé seulement si le set_env a été ACCEPTÉ ; on SAUTE
         /// perform_operation, null_d_key ET load_keybag. L'espace utilisateur (`sks_setenv`) écrit des `create_keybag`
-        /// UN PAR UN (chacun un couple (class, field2) de sa liste de balayage) dans `/dev/sep_sks` ; pour chacun : la
+        /// UN PAR UN (chacun un nom de compte candidat de sa liste de balayage) dans `/dev/sep_sks` ; pour chacun : la
         /// porte `check_createkeybag` le valide, on l'ENVOIE, on lit la réponse appariée (instantané de B12), puis selon
         /// la réponse. ÉCHEC (PARAM ≠ 0, p.ex. −0xb) ou SILENCE : on journalise et on RÉ-ARME (`WaitReq`) pour
         /// l'enregistrement suivant, aucun SAVE attendu (un create échoué est bénin, VU J9-J12). SUCCÈS (PARAM 0) : on
-        /// lit le handle (OOL B +0x6c), on journalise « create sweep SUCCÈS … » et on STOPPE — pas de ré-armement, pas de
+        /// lit le handle (OOL B +0x58), on journalise « create sweep SUCCÈS … » et on STOPPE — pas de ré-armement, pas de
         /// `make_system_keybag` (jamais plus d'UN keybag créé), puis le 0x73. Liste épuisée (plus d'écriture pendant
         /// `KS_REQ_WAIT_MS`) : `WaitReq` → terminal, aucun keybag créé, puis le 0x73.
         /// Lockstep : `ckb_sweep_fresh` tient un résultat non lu ; la porte d'écriture refuse tant qu'il est vrai (la
@@ -2970,7 +2970,7 @@ mod drv {
                     self.halt(core, "A12 relu ≠ requête create_keybag (balayage) validée", None);
                     return Err(EIO);
                 }
-                let (class, field2) = (f.class, f.field2);
+                let alen = f.account_len;
                 // Le compteur de transaction (TYPE) incrémente à chaque create : 3 (après getcap=1, set_env=2), puis
                 // 4, 5, … Le corps A12 est identique (le compteur n'est pas dans l'OOL : pas de re-digest). La porte
                 // d'envoi est ré-armée à neuf pour le mot EXACT de CE compteur (anti-rejeu respecté).
@@ -2983,8 +2983,8 @@ mod drv {
                 core.ckb_sweep_n = core.ckb_sweep_n.saturating_add(1);
                 dev_info!(
                     self.dev,
-                    "sks create_keybag balayage n°{} > EP 0x12 TAG 0x01 TYPE {:#04x} (compteur de transaction) PARAM 0x00 DATA 0x00800000 ; A12 = {:#x} o (class {:#010x}, field2 {:#010x})\n",
-                    core.ckb_sweep_n, ty, sks_keybag::CKB_LEN, class, field2
+                    "sks create_keybag balayage n°{} > EP 0x12 TAG 0x01 TYPE {:#04x} (compteur de transaction) PARAM 0x00 DATA 0x00780000 ; A12 = {:#x} o (nom de compte {} o)\n",
+                    core.ckb_sweep_n, ty, sks_keybag::CKB_LEN, alen
                 );
                 // Écoute de la réponse appariée (écourtée dès qu'elle arrive).
                 let t0 = Instant::<Monotonic>::now();
@@ -3021,8 +3021,8 @@ mod drv {
                     core.ckb_sweep_done = true;
                     dev_info!(
                         self.dev,
-                        "create sweep SUCCÈS class={:#010x} field2={:#010x} handle={:#010x} (PARAM 0 ; lu à OOL B +0x6c, DÉDUIT) : {:#018x} ; STOP (pas de make_system, jamais plus d'UN keybag)\n",
-                        class, field2, handle, raw
+                        "create sweep SUCCÈS nom de compte {} o handle={:#010x} (PARAM 0 ; lu à OOL B +0x58, VU capture) : {:#018x} ; STOP (pas de make_system, jamais plus d'UN keybag)\n",
+                        alen, handle, raw
                     );
                     self.cv.notify_all();
                     return Ok(());
@@ -3031,14 +3031,14 @@ mod drv {
                 if kind == sks_ipc::OUT_REPLIED {
                     dev_info!(
                         self.dev,
-                        "create sweep (class={:#010x}, field2={:#010x}) → PARAM={} (échec ; {:#018x}) ; ré-armement pour l'enregistrement suivant\n",
-                        class, field2, status, raw
+                        "create sweep (nom de compte {} o) → PARAM={} (échec ; {:#018x}) ; ré-armement pour l'enregistrement suivant\n",
+                        alen, status, raw
                     );
                 } else {
                     dev_info!(
                         self.dev,
-                        "create sweep (class={:#010x}, field2={:#010x}) → SILENCE (aucune réponse appariée en {} ms) ; ré-armement pour l'enregistrement suivant\n",
-                        class, field2, KS_LISTEN_MS
+                        "create sweep (nom de compte {} o) → SILENCE (aucune réponse appariée en {} ms) ; ré-armement pour l'enregistrement suivant\n",
+                        alen, KS_LISTEN_MS
                     );
                 }
                 // Le prochain create portera le compteur de transaction suivant (modulo 256).
@@ -3092,8 +3092,8 @@ mod drv {
             core.sks_ckb = CkbPhase::ReqReady;
             dev_info!(
                 self.dev,
-                "sks create_keybag balayage : enregistrement accepté (class {:#010x}, field2 {:#010x}, horodatage {} µs)\n",
-                f.class, f.field2, f.fields.ts_us
+                "sks create_keybag balayage : enregistrement accepté (nom de compte {} o, horodatage {} µs)\n",
+                f.account_len, f.fields.ts_us
             );
             self.cv.notify_all();
             Ok(())
@@ -3199,7 +3199,7 @@ mod drv {
         }
 
         /// J12 : verdict du load_keybag (idempotent), enregistrement pour /dev/sep_sks. Si PARAM 0, lit le handle rendu
-        /// à OOL B +0x6c (`reply_handle`) et le mémorise pour make_system_keybag chaîné. Verdict « handle=0x… / REFUS ».
+        /// à OOL B +0x58 (`reply_handle`) et le mémorise pour make_system_keybag chaîné. Verdict « handle=0x… / REFUS ».
         fn sks_loadkeybag_finish(&self, core: &mut Core) {
             if param_allow_sks() != 7 || core.sks_lkb == LkbPhase::Done {
                 return;
@@ -3239,7 +3239,7 @@ mod drv {
                         core.lkb_handle = handle;
                         dev_info!(
                             self.dev,
-                            "VERDICT sks load_keybag : handle={:#010x} (PARAM 0 ; lu à OOL B +0x6c, offset DÉDUIT à confirmer matériel ; cercle brisé → make_system_keybag chaîné ; longueur {:#x}, drapeaux d'appel {:#06x}, TAG {:#04x}) : {:#018x}\n",
+                            "VERDICT sks load_keybag : handle={:#010x} (PARAM 0 ; lu à OOL B +0x58, offset DÉDUIT à confirmer matériel ; cercle brisé → make_system_keybag chaîné ; longueur {:#x}, drapeaux d'appel {:#06x}, TAG {:#04x}) : {:#018x}\n",
                             handle, rw.len, rw.call_flags, w.tag, raw
                         );
                     }
@@ -3261,7 +3261,7 @@ mod drv {
             }
             core.sks_mskb = MskbPhase::WaitReq;
             self.cv.notify_all();
-            dev_info!(self.dev, "sks make_system_keybag (standalone) : /dev/sep_sks attend la requête ({:#x} o, {} ms max ; uuid+type userland, handle chargé+handle_y userland défaut 0 — handle INCONNU, testé à 0)\n", sks_keybag::MSKB_LEN, KS_REQ_WAIT_MS);
+            dev_info!(self.dev, "sks make_system_keybag (standalone) : /dev/sep_sks attend la requête ({:#x} o, {} ms max ; neg_uid+handle_y userland, handle chargé défaut 0 — handle INCONNU, testé à 0)\n", sks_keybag::MSKB_LEN, KS_REQ_WAIT_MS);
             let t0 = Instant::<Monotonic>::now();
             while core.sks_mskb == MskbPhase::WaitReq {
                 if core.state != State::Running {
@@ -3315,8 +3315,8 @@ mod drv {
             core.sks_mskb = MskbPhase::Sent;
             dev_info!(
                 self.dev,
-                "sks make_system_keybag STANDALONE > EP 0x12 TAG 0x0d TYPE 0x03 PARAM 0x00 DATA 0x00840000 ; A12 = {:#x} o (handle_y {:#018x} USERLAND, handle chargé {:#010x} USERLAND [INCONNU, défaut 0], type {}, blob uuid 0x10 o [uuid[0..4]={:02x}{:02x}{:02x}{:02x}…], flag 0, condensé v2 {:016x}{:016x}) ; aucun autre mot vers 0x12\n",
-                sks_keybag::MSKB_LEN, f.handle_y, f.loaded_handle, f.keybag_type, f.uuid[0], f.uuid[1], f.uuid[2], f.uuid[3], hi, lo
+                "sks make_system_keybag STANDALONE > EP 0x12 TAG 0x0d TYPE 0x03 PARAM 0x00 DATA 0x006c0000 ; A12 = {:#x} o (état 0, handle_y {:#018x} USERLAND, handle chargé {:#010x} USERLAND [INCONNU, défaut 0], neg_uid {:#010x}, blob vide, condensé v2 {:016x}{:016x}) ; aucun autre mot vers 0x12\n",
+                sks_keybag::MSKB_LEN, f.handle_y, f.loaded_handle, f.neg_uid, hi, lo
             );
             let t0 = Instant::<Monotonic>::now();
             let mut seen = core.sks_mskb_rx_after;
@@ -3341,7 +3341,7 @@ mod drv {
         }
 
         /// J11 : verdict du make_system_keybag STANDALONE (idempotent), enregistrement pour /dev/sep_sks. Verdict
-        /// « marqué system (PARAM 0) / REFUS (PARAM …) » ; sur PARAM 0, lit aussi un éventuel handle à OOL B +0x6c
+        /// « marqué system (PARAM 0) / REFUS (PARAM …) » ; sur PARAM 0, lit aussi un éventuel handle à OOL B +0x58
         /// (offset DÉDUIT : on ne sait pas si un make_system standalone rend un handle — rapporté « si rendu »).
         fn sks_mskb_std_finish(&self, core: &mut Core) {
             if param_allow_sks() != 6 || core.sks_mskb == MskbPhase::Done {
@@ -3374,7 +3374,7 @@ mod drv {
                         let handle = sks_keybag::reply_handle(&snap).unwrap_or(0);
                         dev_info!(
                             self.dev,
-                            "VERDICT sks make_system_keybag (standalone) : marqué system (PARAM 0 ; handle=0x{:08x} si rendu [OOL B +0x6c, DÉDUIT ; un make_system ne rend normalement PAS de handle] ; longueur {:#x}, drapeaux d'appel {:#06x}, TAG {:#04x}) : {:#018x}\n",
+                            "VERDICT sks make_system_keybag (standalone) : marqué system (PARAM 0 ; handle=0x{:08x} si rendu [OOL B +0x58, DÉDUIT ; un make_system ne rend normalement PAS de handle] ; longueur {:#x}, drapeaux d'appel {:#06x}, TAG {:#04x}) : {:#018x}\n",
                             handle, rw.len, rw.call_flags, w.tag, raw
                         );
                     } else {
@@ -3410,7 +3410,7 @@ mod drv {
                 };
                 core.sks_mskb_req.copy_from_slice(req);
                 core.sks_mskb = MskbPhase::ReqReady;
-                dev_info!(self.dev, "sks make_system_keybag (standalone) : requête acceptée (handle_y {:#018x}, handle chargé {:#010x}, type {}, horodatage {} µs)\n", f.handle_y, f.loaded_handle, f.keybag_type, f.fields.ts_us);
+                dev_info!(self.dev, "sks make_system_keybag (standalone) : requête acceptée (handle_y {:#018x}, handle chargé {:#010x}, neg_uid {:#010x}, horodatage {} µs)\n", f.handle_y, f.loaded_handle, f.neg_uid, f.fields.ts_us);
                 self.cv.notify_all();
                 return Ok(());
             }
@@ -3442,7 +3442,7 @@ mod drv {
                 };
                 core.sks_ckb_req.copy_from_slice(req);
                 core.sks_ckb = CkbPhase::ReqReady;
-                dev_info!(self.dev, "sks create_keybag : requête acceptée (handle_y {:#018x}, class {:#010x}, field2 {:#010x}, horodatage {} µs)\n", f.handle_y, f.class, f.field2, f.fields.ts_us);
+                dev_info!(self.dev, "sks create_keybag : requête acceptée (handle_y {:#018x}, nom de compte {} o, horodatage {} µs)\n", f.handle_y, f.account_len, f.fields.ts_us);
                 self.cv.notify_all();
                 return Ok(());
             }
@@ -3456,7 +3456,7 @@ mod drv {
                 };
                 core.sks_mskb_req.copy_from_slice(req);
                 core.sks_mskb = MskbPhase::ReqReady;
-                dev_info!(self.dev, "sks make_system_keybag : requête acceptée (handle_y {:#018x}, type {}, horodatage {} µs)\n", f.handle_y, f.keybag_type, f.fields.ts_us);
+                dev_info!(self.dev, "sks make_system_keybag : requête acceptée (handle_y {:#018x}, neg_uid {:#010x}, horodatage {} µs)\n", f.handle_y, f.neg_uid, f.fields.ts_us);
                 self.cv.notify_all();
                 return Ok(());
             }
@@ -3504,7 +3504,7 @@ mod drv {
                 };
                 core.sks_mskb_req.copy_from_slice(req);
                 core.sks_mskb = MskbPhase::ReqReady;
-                dev_info!(self.dev, "sks make_system_keybag : requête acceptée (handle_y {:#018x}, type {}, horodatage {} µs)\n", f.handle_y, f.keybag_type, f.fields.ts_us);
+                dev_info!(self.dev, "sks make_system_keybag : requête acceptée (handle_y {:#018x}, neg_uid {:#010x}, horodatage {} µs)\n", f.handle_y, f.neg_uid, f.fields.ts_us);
                 self.cv.notify_all();
                 return Ok(());
             }
@@ -3911,7 +3911,7 @@ mod drv {
             // SAFETY: `THIS_MODULE` est le pointeur `struct module` de ce module, valide tant que le module est
             // chargé (on y est). `__module_get` ne fait qu'incrémenter son compteur de références ; la
             // référence n'est jamais rendue, exprès (rmmod → EBUSY jusqu'au reboot).
-            unsafe { bindings::__module_get(crate::THIS_MODULE.as_ptr()) };
+            unsafe { bindings::__module_get(kernel::module::this_module::<crate::LocalModule>().as_ptr()) };
         }
     }
 
@@ -3929,7 +3929,7 @@ mod drv {
                 data.dev.as_raw(),
                 data.fw.phys,
                 data.fw.size,
-                bindings::dma_data_direction_DMA_BIDIRECTIONAL,
+                bindings::dma_data_direction::DMA_BIDIRECTIONAL,
                 0,
             )
         };
@@ -3950,7 +3950,7 @@ mod drv {
                 data.dev.as_raw(),
                 iova,
                 data.fw.size,
-                bindings::dma_data_direction_DMA_BIDIRECTIONAL,
+                bindings::dma_data_direction::DMA_BIDIRECTIONAL,
                 0,
             )
         };
@@ -3967,8 +3967,8 @@ mod drv {
     /// Séquence de m1n1 `hw/sep.py` `SEP.boot()`. Toute erreur laisse l'état en Halted ; l'appelant ne
     /// libère jamais rien après le premier envoi.
     fn boot(data: &SepData) -> Result {
-        let shmem_page = iova_page(data.shmem.dma_handle()).ok_or_else(|| {
-            dev_err!(data.dev, "IOVA shmem {:#x} inutilisable (alignement / 32 bits)\n", data.shmem.dma_handle());
+        let shmem_page = iova_page(data.shmem.dma_address()).ok_or_else(|| {
+            dev_err!(data.dev, "IOVA shmem {:#x} inutilisable (alignement / 32 bits)\n", data.shmem.dma_address());
             EINVAL
         })?;
         {
@@ -4495,7 +4495,6 @@ mod drv {
 
     kernel::of_device_table!(
         OF_TABLE,
-        MODULE_OF_TABLE,
         <SepNative as platform::Driver>::IdInfo,
         [(of::DeviceId::new(c_str!("j314c,sep-native")), ())]
     );
@@ -4529,12 +4528,12 @@ mod drv {
         );
 
         let shmem = build_shmem(dev, &lpol, &ibot)?;
-        dev_info!(dev, "shmem {:#x} o allouée, IOVA {:#x} (magic panique {:?})\n", SHMEM_SIZE, shmem.dma_handle(),
+        dev_info!(dev, "shmem {:#x} o allouée, IOVA {:#x} (magic panique {:?})\n", SHMEM_SIZE, shmem.dma_address(),
                   SHMEM_MAGIC_PANIC);
         let ool = if param_allow_xart() {
             let a = dma::Coherent::<u8>::zeroed_slice(dev, OOL_SIZE, GFP_KERNEL)?;
             let b = dma::Coherent::<u8>::zeroed_slice(dev, OOL_SIZE, GFP_KERNEL)?;
-            dev_info!(dev, "OOL 0x13 alloués : A IOVA {:#x}, B IOVA {:#x}\n", a.dma_handle(), b.dma_handle());
+            dev_info!(dev, "OOL 0x13 alloués : A IOVA {:#x}, B IOVA {:#x}\n", a.dma_address(), b.dma_address());
             Some((a, b))
         } else {
             None
@@ -4542,7 +4541,7 @@ mod drv {
         let sbio_ool = if param_allow_sbio() {
             let a = dma::Coherent::<u8>::zeroed_slice(dev, SBIO_OOL_SIZE, GFP_KERNEL)?;
             let b = dma::Coherent::<u8>::zeroed_slice(dev, SBIO_OOL_SIZE, GFP_KERNEL)?;
-            dev_info!(dev, "OOL 0x08 alloués : A8 IOVA {:#x}, B8 IOVA {:#x}\n", a.dma_handle(), b.dma_handle());
+            dev_info!(dev, "OOL 0x08 alloués : A8 IOVA {:#x}, B8 IOVA {:#x}\n", a.dma_address(), b.dma_address());
             Some((a, b))
         } else {
             None
@@ -4552,7 +4551,7 @@ mod drv {
                 let n = KS_EPS[i].size as usize;
                 let a = dma::Coherent::<u8>::zeroed_slice(dev, n, GFP_KERNEL)?;
                 let b = dma::Coherent::<u8>::zeroed_slice(dev, n, GFP_KERNEL)?;
-                dev_info!(dev, "OOL '{}' alloués : A IOVA {:#x}, B IOVA {:#x}, {:#x} o chacun\n", KS_EPS[i].name_str(), a.dma_handle(), b.dma_handle(), n);
+                dev_info!(dev, "OOL '{}' alloués : A IOVA {:#x}, B IOVA {:#x}, {:#x} o chacun\n", KS_EPS[i].name_str(), a.dma_address(), b.dma_address(), n);
                 Ok((a, b))
             };
             Some([alloc(KS_SKDL)?, alloc(KS_SKS)?, alloc(KS_SCRD)?])
@@ -4612,9 +4611,9 @@ mod drv {
                                 // moment. Échec de création → le fil du probe n'aura aucune requête : rien envoyé à 0x12.
                                 if param_allow_sks() >= 2 {
                                     let tool = match param_allow_sks() {
-                                        8 => "sks_setenv run --sweep (J13 : BALAYAGE create_keybag, class/field2 variés, STOP au 1er PARAM 0)",
-                                        6 => "sks_setenv run --mskb --uuid … --type … (J11 : make_system_keybag STANDALONE)",
-                                        5 => "sks_setenv run --keybag --uuid … --class … --type … (J10 : create_keybag puis make_system_keybag)",
+                                        8 => "sks_setenv run --sweep (J14 : BALAYAGE create_keybag, noms de compte variés, STOP au 1er PARAM 0)",
+                                        6 => "sks_setenv run --mskb --uid … (J11 : make_system_keybag STANDALONE)",
+                                        5 => "sks_setenv run --keybag --account … --uid … (J14 : create_keybag puis make_system_keybag)",
                                         4 => "sks_setenv run (J9c : null_d_key en 3e écriture)",
                                         3 => "sks_setenv run",
                                         _ => "sks_getcap run",

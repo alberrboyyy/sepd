@@ -17,7 +17,7 @@
 //! if the node is absent (the Asahi device-tree does not export `/defaults`); `--cpx N` forces a value. Our ADT shows
 //! `cpx-encryption-mode = 2` (`traces/20261108-162919_adt/adt.txt`), so the run script forces `--cpx 2`.
 use sep_proto::sks_ipc::{self, CdhashKind, GetcapFields, GetcapReply};
-use sep_proto::sks_keybag::{self, KeybagFields, UUID_LEN};
+use sep_proto::sks_keybag::{self, KeybagFields};
 use sep_proto::sks_nulldkey::{self, NulldkeyFields, NulldkeyReply};
 use sep_proto::sks_setenv::{self, SetenvFields, SetenvReply};
 use sep_proto::word::Word;
@@ -52,23 +52,19 @@ pub fn keybag_fields(ts_us: u64, uniqueid: u64, uid: u32, mode: CdhashMode) -> K
     KeybagFields { ts_us, uniqueid, uid, cdhash: cdhash(uniqueid, mode) }
 }
 
-/// The userland values of the J10 device-identity keybag path (`docs/applekeystored_identity.md` §6): the real values
-/// are unknown (reversed on the PC); the tool only transports whatever the caller supplies. REQUIRED (no default):
-/// `uuid`, `class`, `keybag_type`. With a default: `handle_y` (0 — a fresh create has no parent session handle) and
-/// `field2` (0 — the 2nd ambiguous u32). `loaded_handle` is NOT here: it is the handle `create_keybag` returns, read
-/// at run time and plugged in by the kernel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The userland values of the J14 device-identity keybag path (`source: trace` 2026-12-06): the tool only transports
+/// whatever the caller supplies. REQUIRED (no default): `account` (the account short name, blob1 of `create_keybag`,
+/// 5..=8 bytes, any NON-EMPTY label — defaults to the ALARM username at the CLI layer) and `uid` (→ `neg_uid` of
+/// `make_system_keybag`). With a default: `handle_y` (0). `loaded_handle` is NOT here: it is the handle `create_keybag`
+/// returns, read at run time and plugged in by the kernel.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeybagUserland {
-    /// `make_system_keybag` blob, exactly 16 bytes (VU length constraint on the `identity_load` OSData).
-    pub uuid: [u8; UUID_LEN],
-    /// `create_keybag` first u32 scalar (OOL 0x60). §6 does not pin which u32 is the class enum: coded as the class.
-    pub class: u32,
-    /// `create_keybag` second u32 scalar (OOL 0x64); the other of the ambiguous pair. Default 0.
-    pub field2: u32,
-    /// u64 at OOL 0x58 of both frames (parent/session handle; 0 for a fresh create). Default 0.
+    /// `create_keybag` blob1 (account short name), 5..=8 bytes.
+    pub account: Vec<u8>,
+    /// Account uid; `make_system_keybag` OOL 0x64 carries its two's complement (`neg_uid`).
+    pub uid: u32,
+    /// u64 at OOL 0x58 of the frames (parent/session handle; 0 for a fresh create). Default 0.
     pub handle_y: u64,
-    /// Keybag type (OOL 0x64 of make_system_keybag; VU constraint: <= -10).
-    pub keybag_type: i32,
 }
 
 pub fn hex(b: &[u8]) -> String {
@@ -310,8 +306,7 @@ pub fn describe_createkeybag(b: &[u8]) -> Result<String, String> {
     let mut s = String::new();
     let _ = writeln!(s, "create_keybag ({:#x} o) — mot > EP 0x12 TAG 0x01 TYPE 0x03 PARAM 0 DATA {:#010x}", b.len(), sks_keybag::CKB_DATA);
     let _ = writeln!(s, "  en-tête v2 ; 0x04 condensé v2 = {}", hex(&b[sks_ipc::OFF_DIGEST..sks_ipc::OFF_DIGEST + sks_ipc::DIGEST_LEN]));
-    let _ = writeln!(s, "  variante 4 (discriminant 4) ; handle_y {:#018x} (USERLAND, défaut 0) ; class {:#010x} (USERLAND, 0x60) ; field2 {:#010x} (USERLAND, 0x64) ; 3 blobs vides ; fv_data 0 ; u64 final 0", r.handle_y, r.class, r.field2);
-    let _ = writeln!(s, "  AMBIGU (§6.2/§6.4) : lequel de 0x60/0x64 est la classe n'est PAS tranché au binaire — si refus matériel, échanger --class/--field2");
+    let _ = writeln!(s, "  discriminant 1 (VU capture 2026-12-06) ; handle_y {:#018x} (USERLAND, défaut 0) ; parent 0xffffffff (0x60) ; field2 0 (0x64) ; blob1 {{len {}, \"{}\"}} = nom de compte (USERLAND, NON-VIDE) ; blob2 vide", r.handle_y, r.account_len, String::from_utf8_lossy(&r.account[..r.account_len]));
     let _ = writeln!(s, "  horodatage {} µs ; uniqueid {:#x} ; uid {} ; cdhash {} ({})", r.fields.ts_us, r.fields.uniqueid, r.fields.uid, hex(&r.fields.cdhash), cdhash_label(k));
     s.push_str(&dump(b));
     Ok(s)
@@ -324,8 +319,7 @@ pub fn describe_mskb(b: &[u8]) -> Result<String, String> {
     let mut s = String::new();
     let _ = writeln!(s, "make_system_keybag ({:#x} o) — mot > EP 0x12 TAG 0x0d TYPE 0x04 PARAM 0 DATA {:#010x}", b.len(), sks_keybag::MSKB_DATA);
     let _ = writeln!(s, "  en-tête v2 ; 0x04 condensé v2 = {}", hex(&b[sks_ipc::OFF_DIGEST..sks_ipc::OFF_DIGEST + sks_ipc::DIGEST_LEN]));
-    let _ = writeln!(s, "  état 1 (const) ; handle_y {:#018x} (USERLAND) ; handle chargé {:#010x} (0 = placeholder, posé par le noyau) ; type {} (USERLAND{}) ; blob 0x10 o : uuid {} (USERLAND) ; flag 0", r.handle_y, r.loaded_handle, r.keybag_type, if sks_keybag::type_in_vu_range(r.keybag_type) { "" } else { ", HORS plage VU type<=-10" }, hex(&r.uuid));
-    let _ = writeln!(s, "  DÉDUIT : §6.3 montre le blob du corps make_system VIDE ; l'uuid est une entrée d'identity_load dont le placement IPC n'est pas épinglé — à confirmer matériel");
+    let _ = writeln!(s, "  état 0 (VU capture) ; handle_y {:#018x} (USERLAND) ; handle chargé {:#010x} (0 = placeholder, posé par le noyau) ; neg_uid {:#010x} (USERLAND, = -uid) ; blob vide", r.handle_y, r.loaded_handle, r.neg_uid);
     let _ = writeln!(s, "  horodatage {} µs ; uniqueid {:#x} ; uid {} ; cdhash {} ({})", r.fields.ts_us, r.fields.uniqueid, r.fields.uid, hex(&r.fields.cdhash), cdhash_label(k));
     s.push_str(&dump(b));
     Ok(s)
@@ -336,7 +330,7 @@ pub fn describe_mskb(b: &[u8]) -> Result<String, String> {
 pub enum CreatekeybagVerdict {
     NotSent,
     Silence,
-    /// PARAM 0: the SEP returned a keybag handle (read at OOL B +0x6c, offset DEDUCED).
+    /// PARAM 0: the SEP returned a keybag handle (read at OOL B +0x58, offset DEDUCED).
     Handle(u32),
     Refus(String),
 }
@@ -366,7 +360,7 @@ pub fn createkeybag_verdict(rec: &[u8]) -> Result<(CreatekeybagVerdict, u64, Vec
             } else {
                 match sks_keybag::reply_handle(&snap) {
                     Ok(h) => CreatekeybagVerdict::Handle(h),
-                    Err(e) => CreatekeybagVerdict::Refus(format!("handle illisible à +0x6c : {e}")),
+                    Err(e) => CreatekeybagVerdict::Refus(format!("handle illisible à +0x58 : {e}")),
                 }
             }
         }
@@ -394,7 +388,7 @@ pub fn createkeybag_sweep_verdict(rec: &[u8]) -> Result<(CreatekeybagVerdict, u6
             } else {
                 match sks_keybag::reply_handle(&snap) {
                     Ok(h) => CreatekeybagVerdict::Handle(h),
-                    Err(e) => CreatekeybagVerdict::Refus(format!("handle illisible à +0x6c : {e}")),
+                    Err(e) => CreatekeybagVerdict::Refus(format!("handle illisible à +0x58 : {e}")),
                 }
             }
         }
@@ -429,7 +423,7 @@ pub fn describe_createkeybag_verdict(v: &CreatekeybagVerdict, raw: u64, snap: &[
         CreatekeybagVerdict::NotSent => s.push_str("VERDICT sks create_keybag : NON ENVOYÉ (aucun mot create_keybag vers 0x12)\n"),
         CreatekeybagVerdict::Silence => s.push_str("VERDICT sks create_keybag : REFUS/SILENCE (aucune réponse appariée TAG bit 7 / TYPE 0x03)\n"),
         CreatekeybagVerdict::Handle(h) => {
-            let _ = writeln!(s, "VERDICT sks create_keybag : handle={h:#010x} (PARAM 0 ; lu à OOL B +0x6c, offset DÉDUIT) mot {raw:#018x}");
+            let _ = writeln!(s, "VERDICT sks create_keybag : handle={h:#010x} (PARAM 0 ; lu à OOL B +0x58, offset DÉDUIT) mot {raw:#018x}");
         }
         CreatekeybagVerdict::Refus(reason) => {
             let _ = writeln!(s, "VERDICT sks create_keybag : REFUS ({reason}) mot {raw:#018x}");
@@ -469,7 +463,7 @@ pub fn describe_loadkeybag(b: &[u8]) -> Result<String, String> {
     let _ = writeln!(s, "load_keybag ({:#x} o) — mot > EP 0x12 TAG 0x03 TYPE 0x03 PARAM 0 DATA {:#010x}", b.len(), sks_keybag::LKB_DATA);
     let _ = writeln!(s, "  en-tête v2 ; 0x04 condensé v2 = {}", hex(&b[sks_ipc::OFF_DIGEST..sks_ipc::OFF_DIGEST + sks_ipc::DIGEST_LEN]));
     let _ = writeln!(s, "  état 0 (const) ; handle_y {:#018x} (USERLAND, défaut 0) ; blob 0x10 o : uuid {} (USERLAND)", r.handle_y, hex(&r.uuid));
-    let _ = writeln!(s, "  J12 : load_keybag doit RENDRE un handle (réponse TAG 0x83, PARAM 0, OOL B +0x6c DÉDUIT) → chaîné dans make_system_keybag ; sinon REFUS (identité pré-existante requise — voir docs/sks_native_plan.md §11)");
+    let _ = writeln!(s, "  J12 : load_keybag doit RENDRE un handle (réponse TAG 0x83, PARAM 0, OOL B +0x58 DÉDUIT) → chaîné dans make_system_keybag ; sinon REFUS (identité pré-existante requise — voir docs/sks_native_plan.md §11)");
     let _ = writeln!(s, "  horodatage {} µs ; uniqueid {:#x} ; uid {} ; cdhash {} ({})", r.fields.ts_us, r.fields.uniqueid, r.fields.uid, hex(&r.fields.cdhash), cdhash_label(k));
     s.push_str(&dump(b));
     Ok(s)
@@ -493,7 +487,7 @@ pub fn loadkeybag_verdict(rec: &[u8]) -> Result<(CreatekeybagVerdict, u64, Vec<u
             } else {
                 match sks_keybag::reply_handle(&snap) {
                     Ok(h) => CreatekeybagVerdict::Handle(h),
-                    Err(e) => CreatekeybagVerdict::Refus(format!("handle illisible à +0x6c : {e}")),
+                    Err(e) => CreatekeybagVerdict::Refus(format!("handle illisible à +0x58 : {e}")),
                 }
             }
         }
@@ -507,7 +501,7 @@ pub fn describe_loadkeybag_verdict(v: &CreatekeybagVerdict, raw: u64, snap: &[u8
         CreatekeybagVerdict::NotSent => s.push_str("VERDICT sks load_keybag : NON ENVOYÉ (aucun mot load_keybag vers 0x12 ; uuid manquant ?)\n"),
         CreatekeybagVerdict::Silence => s.push_str("VERDICT sks load_keybag : REFUS/SILENCE (aucune réponse appariée TAG bit 7 / TYPE 0x03)\n"),
         CreatekeybagVerdict::Handle(h) => {
-            let _ = writeln!(s, "VERDICT sks load_keybag : handle={h:#010x} (PARAM 0 ; lu à OOL B +0x6c, offset DÉDUIT ; cercle brisé → make_system_keybag chaîné) mot {raw:#018x}");
+            let _ = writeln!(s, "VERDICT sks load_keybag : handle={h:#010x} (PARAM 0 ; lu à OOL B +0x58, offset DÉDUIT ; cercle brisé → make_system_keybag chaîné) mot {raw:#018x}");
         }
         CreatekeybagVerdict::Refus(reason) => {
             let _ = writeln!(s, "VERDICT sks load_keybag : REFUS ({reason} ; une identité pré-existante [postée par macOS] est peut-être requise — voir docs/sks_native_plan.md §11) mot {raw:#018x}");
@@ -529,7 +523,7 @@ pub fn describe_mskb_standalone(b: &[u8]) -> Result<String, String> {
     let mut s = String::new();
     let _ = writeln!(s, "make_system_keybag STANDALONE ({:#x} o) — mot > EP 0x12 TAG 0x0d TYPE 0x03 PARAM 0 DATA {:#010x}", b.len(), sks_keybag::MSKB_DATA);
     let _ = writeln!(s, "  en-tête v2 ; 0x04 condensé v2 = {}", hex(&b[sks_ipc::OFF_DIGEST..sks_ipc::OFF_DIGEST + sks_ipc::DIGEST_LEN]));
-    let _ = writeln!(s, "  état 1 (const) ; handle_y {:#018x} (USERLAND, défaut 0) ; handle chargé {:#010x} (USERLAND, défaut 0 — pas de create/load avant : handle INCONNU) ; type {} (USERLAND{}) ; blob 0x10 o : uuid {} (USERLAND) ; flag 0", r.handle_y, r.loaded_handle, r.keybag_type, if sks_keybag::type_in_vu_range(r.keybag_type) { "" } else { ", HORS plage VU type<=-10" }, hex(&r.uuid));
+    let _ = writeln!(s, "  état 0 (VU capture) ; handle_y {:#018x} (USERLAND, défaut 0) ; handle chargé {:#010x} (USERLAND, défaut 0 — pas de create avant : handle INCONNU) ; neg_uid {:#010x} (USERLAND, = -uid) ; blob vide", r.handle_y, r.loaded_handle, r.neg_uid);
     let _ = writeln!(s, "  J11 PIVOT : envoyé TEL QUEL (pas de finalize côté noyau) ; si le SEP exige un handle valide avant, REFUS attendu (voir docs/sks_native_plan.md §10)");
     let _ = writeln!(s, "  horodatage {} µs ; uniqueid {:#x} ; uid {} ; cdhash {} ({})", r.fields.ts_us, r.fields.uniqueid, r.fields.uid, hex(&r.fields.cdhash), cdhash_label(k));
     s.push_str(&dump(b));
@@ -565,7 +559,7 @@ pub fn describe_mskb_std_verdict(v: &MskbVerdict, raw: u64, snap: &[u8]) -> Stri
         MskbVerdict::Silence => s.push_str("VERDICT sks make_system_keybag (standalone) : SILENCE (aucune réponse appariée TAG bit 7 / TYPE 0x03)\n"),
         MskbVerdict::MarkedSystem => {
             let handle = sks_keybag::reply_handle(snap).unwrap_or(0);
-            let _ = writeln!(s, "VERDICT sks make_system_keybag (standalone) : marqué system (PARAM 0 ; handle=0x{handle:08x} si rendu [OOL B +0x6c, DÉDUIT ; un make_system ne rend normalement PAS de handle]) mot {raw:#018x}");
+            let _ = writeln!(s, "VERDICT sks make_system_keybag (standalone) : marqué system (PARAM 0 ; handle=0x{handle:08x} si rendu [OOL B +0x58, DÉDUIT ; un make_system ne rend normalement PAS de handle]) mot {raw:#018x}");
         }
         MskbVerdict::Refus(reason) => {
             let _ = writeln!(s, "VERDICT sks make_system_keybag (standalone) : REFUS ({reason} ; un handle valide est peut-être requis AVANT — voir docs/sks_native_plan.md §10) mot {raw:#018x}");
@@ -648,14 +642,13 @@ mod tests {
 
     #[test]
     fn keybag_build_describe_and_outcomes() {
-        // ARBITRARY example values — PAS les vraies (uuid/class/type inconnus, reversés sur le PC).
-        let uuid: [u8; UUID_LEN] = core::array::from_fn(|i| i as u8);
-        let ckb = sks_keybag::encode_createkeybag(&keybag_fields(123, 0, 0, CdhashMode::Sha1), 0x4242, 2, 0);
+        // ARBITRARY example values — PAS les vraies (account short name/uid réels inconnus).
+        let ckb = sks_keybag::encode_createkeybag(&keybag_fields(123, 0, 0, CdhashMode::Sha1), 0x4242, b"tester").unwrap();
         assert!(describe_createkeybag(&ckb).is_ok());
-        let mskb = sks_keybag::encode_mskb(&keybag_fields(123, 0, 0, CdhashMode::Sha1), 0x4242, 0, -16, &uuid);
+        let mskb = sks_keybag::encode_mskb(&keybag_fields(123, 0, 0, CdhashMode::Sha1), 0x4242, 0, sks_keybag::neg_uid(502));
         assert!(describe_mskb(&mskb).is_ok());
 
-        // create_keybag reply PARAM 0 with a handle at OOL B +0x6c.
+        // create_keybag reply PARAM 0 with a handle at OOL B +0x58.
         let mut snap = [0u8; OUT_SNAP];
         snap[sks_keybag::OFF_RESP_HANDLE..sks_keybag::OFF_RESP_HANDLE + 4].copy_from_slice(&0x0abc_def0u32.to_le_bytes());
         let raw = 0x0010_0000_0003_8112u64; // TAG 0x81 TYPE 0x03 PARAM 0
@@ -697,10 +690,9 @@ mod tests {
 
     #[test]
     fn mskb_standalone_build_describe_and_outcomes() {
-        // ARBITRARY example values — PAS les vraies (uuid/type inconnus, reversés sur le PC).
-        let uuid: [u8; UUID_LEN] = core::array::from_fn(|i| i as u8);
+        // ARBITRARY example values — PAS les vraies (account uid réel inconnu).
         // Standalone: loaded_handle is a USERLAND value (here 0xdeadbeef), NOT a placeholder; no finalize.
-        let mskb = sks_keybag::encode_mskb(&keybag_fields(123, 0, 0, CdhashMode::Sha1), 0x4242, 0xdead_beef, -16, &uuid);
+        let mskb = sks_keybag::encode_mskb(&keybag_fields(123, 0, 0, CdhashMode::Sha1), 0x4242, 0xdead_beef, sks_keybag::neg_uid(502));
         assert!(describe_mskb_standalone(&mskb).is_ok());
         assert_eq!(sks_keybag::check_mskb(&mskb).unwrap().loaded_handle, 0xdead_beef);
 
@@ -720,12 +712,12 @@ mod tests {
     #[test]
     fn loadkeybag_build_describe_and_outcomes() {
         // ARBITRARY example values — PAS les vraies (uuid/type inconnus, reversés sur le PC).
-        let uuid: [u8; UUID_LEN] = core::array::from_fn(|i| i as u8);
+        let uuid: [u8; sks_keybag::UUID_LEN] = core::array::from_fn(|i| i as u8);
         let lkb = sks_keybag::encode_loadkeybag(&keybag_fields(123, 0, 0, CdhashMode::Sha1), 0x4242, &uuid);
         assert!(describe_loadkeybag(&lkb).is_ok());
         assert_eq!(sks_keybag::check_loadkeybag(&lkb).unwrap().uuid, uuid);
 
-        // load_keybag reply PARAM 0 with a handle at OOL B +0x6c (TYPE 0x03).
+        // load_keybag reply PARAM 0 with a handle at OOL B +0x58 (TYPE 0x03).
         let mut snap = [0u8; OUT_SNAP];
         snap[sks_keybag::OFF_RESP_HANDLE..sks_keybag::OFF_RESP_HANDLE + 4].copy_from_slice(&0x0abc_def0u32.to_le_bytes());
         let raw = 0x0010_0000_0003_8312u64; // TAG 0x83 TYPE 0x03 PARAM 0
