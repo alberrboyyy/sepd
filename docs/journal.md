@@ -3958,3 +3958,41 @@ hypothèses du journal précédent.
 - **VU (binaire)** : `ACMContextCreate`/`ACMCredentialCreate` = `AppleCredentialManager` (transport RMIO `blraa` disc 0xc82, sélecteur 0x24, renvoie `ACMHandleWithPayload`) → op du SEP endpoint **`scrd` (EP 0x0a)**, **PAS** EP 0x12. OOL scrd non capturé (tracer eps=0x08,0x12) → forme octet du contexte ACM toujours INCONNUE.
 - **VU (forme EP 0x12 enroll)** : préfixe de corps commun `{état ; u64 session ; handle keybag −502}` puis : `verify_secret`(0x21) = secret 6 o + credential 16 o ; `kc_wrap`(0x08) 32→40 o classe 7 ; `kc_unwrap`(0x45) 40→32 o ; `copy_keybag_uuid`(0x06) → UUID 16 o constant ; `get_device_state`(0x19) poll. = session trousseau post-unlock, pas une forge de jeton.
 - **VERDICT (corrige `acm_token.md` §0)** : pour le chemin **CredentialSet** (le réel), le keystore **ne forge pas** de jeton (0x1c absent). Le mur n'est pas « forger un AuthToken SEP » mais **(a) ouvrir une session keystore + déverrouiller le keybag** (traité par le reverse unlock) **et (b) obtenir le credential 16 o de la couche ACM** (scrd/coreauthd, forme opaque ici). Même credential à réinjecter dans verify_secret + 0x03 + contexte ACM. Détail octet-près : `docs/acm_token.md` §7. Rien `vérifié`, rien commité.
+
+## 2026-12-06 — BILAN DE SESSION + PLAN PROCHAINE SESSION (Claude + Albert)
+- Acquis ce soir (tous poussés) : mur `create_keybag` cassé (J15) ; voie identité keystore native complète (J16, create+copy+make_system « marqué system ») ; identité + init capteur dans UNE session résidente sur kernel 7.3.7 (J17, chemin capteur J8 rejoué OK sur 7.3.7) ; port du kmod à l'ABI Rust 7.3.7 + arbre de build 7.3.7 + boot SEP (alias/sepfw) rétabli après la MAJ kernel.
+- Mur restant pour l'ENRÔLEMENT natif, cartographié précisément (2 reverses convergents) :
+  1. **Contexte ACM + credential 16 o** : entrée AP (coreauthd/ACM) transportée par l'endpoint **`scrd` (EP 0x0a)**, JAMAIS dumpé par le tracer → forme octet inconnue. C'est le blocage dur (pas de forge de token SEP : `0x1c` absent de toute la capture).
+  2. **Déverrouillage keybag natif** : macOS utilise `fv_unwrap_vek`(0x41) = secrets FileVault du volume (non copiables). Alternative native plausible non testée = `change_secret`(0x07) + `change_lock_state`(0x04) sur notre keybag J16 (= expérience A/J19, prépa à refaire).
+- macOS = cassé (vérifié par Albert ce soir) → la capture du contexte ACM exige un **DFU restore**.
+- **PLAN PROCHAINE SESSION** : (1) DFU restore macOS ; (2) recréer compte + enrôler Touch ID sous macOS ; (3) **capture d'enrôlement HV en dumpant les OOL de l'EP 0x0a (scrd) EN PLUS de 0x08/0x12** → donne la forme du contexte ACM + l'origine du credential 16 o ; (4) coder l'enrôlement natif (credential + ACM + boucle 0x03/0x27) et finir l'expérience A (unlock keybag natif) ; (5) enrôlement avec doigt, puis match. Le code natif tout prêt (J16/J17) ne bouge pas ; il ne manque QUE cette donnée ACM. Repo = seule sauvegarde (pousser avant tout test).
+
+## 2026-12-06 — reverseur (Opus 4.8) : libACM désassemblé → DFU PAS requis pour la forme ACM/scrd
+- Cible : coreauthd + kext `com.apple.driver.AppleCredentialManager` dans `macos/kernel.macho`. Détail : `docs/acm_token.md` §8.
+- **Découverte qui corrige le plan du 2026-12-06** : le code **libACM est entièrement symbolisé dans le binaire kernel**
+  (`_LibCall_*` AP, `_Exec_*`/`ProcessRawCommand` SEP, `_LibSer_*` codec) ; coreauthd l'embarque statiquement. → la **forme
+  octet du contexte ACM + le protocole scrd sont reversables hors-ligne**, sans DFU ni capture OOL scrd.
+- **Q1 credential 16 o** : construit LOCALEMENT par l'AP — `ACMCredentialCreate`=stub local (pas de SEP),
+  `ACMCredentialSetProperty` propriété 0x64 = copie 16 o bruts, aucune crypto. Jamais une sortie SEP. **AP OUI.** (origine
+  précise de la valeur = `LocalAuthenticationCredentialServices`, cache dyld, non encore désassemblé — INTERPRÉTÉ : nonce AP.)
+- **Q2 contexte ACM** : HYBRIDE. Handle 20 o (16+u32) **minté par le SEP** via scrd (`ACMContextCreate` sel 0x24/1) ; la
+  **forme externe ~91 o est sérialisée par l'AP** (`ACMContextGetExternalForm`, local, probablement chiffrée via
+  `crypto_deriveKeyAndEncryptData`) et encapsule handle+credential. Le credential est poussé au SEP via scrd sel 5.
+- **Q3 scrd (EP 0x0a)** : endpoint confirmé (`getSEPEndpoint` matche `sep-endpoint,scrd` sur AppleSEPManager). En-tête
+  commande 8 o = magic `'SCRD'` + cat + cmd + subcmd + ver=1 + payload (`BuildCommand`/`ProcessRawCommand` VU). Transport
+  RMIO `blraa` PAC 0xc82, `(session, sélecteur, flags, inBuf, inLen, outBuf, &outLen)`. Sélecteurs VU : 0x24/1 Create, 5 AddCred.
+- **Q4 verdict** : enrôlement natif **atteignable SANS DFU** — chemin = scrd ContextCreate → credential local → sks
+  verify_secret(passcode+credential) → scrd AddCredential → GetExternalForm → sbio 0x03/0x27/boucle. Le DFU ne donnerait
+  qu'une vérif octet de la forme externe (atteignable aussi par désassemblage du cache dyld, hors-ligne). Verrous durs
+  restants : passcode humain, déverrouillage keybag natif (sks écriture), sérialisation/clé exacte (cache dyld). Rien `vérifié`.
+
+## 2026-12-06 — MISE À JOUR du plan : DFU PAS requis (reverse libACM/coreauthd)
+- Le reverse de `coreauthd`/`AppleCredentialManager` (binaires DÉJÀ extraits : `macos/extract/daemons_27.2.1/coreauthd`,
+  `macos/ipsw27/out/26B131…/dyld_shared_cache_arm64e*`) établit que l'enrôlement natif est atteignable **SANS DFU** :
+  tout passe par des endpoints qu'on pilote déjà (`scrd` 0x0a, `sks` 0x12, `sbio` 0x08). Détail `docs/acm_token.md §8`.
+  Le DFU ne donnerait qu'une vérif octet de la forme externe, elle-même reversable hors-ligne → **DFU = dernier recours**.
+- Chemin natif : scrd ContextCreate(0x24)→handle ; credential 16 o fabriqué côté AP ; sks verify_secret(0x21){keybag,passcode,credential} ;
+  scrd AddCredential(5) ; ACMContextGetExternalForm(local)→acmContext ; sbio 0x03/0x27 + boucle poses.
+- Verrous restants : passcode humain (6 o) ; déverrouillage keybag natif en écriture sks (expérience A/J19, à refaire) ;
+  et LE dernier inconnu = la sérialisation/chiffrement de la forme externe (`ACMContextGetExternalForm`) → reverse en cours
+  (`docs/acm_token.md §9` à venir). Si clé dérivable AP → chemin natif complet à coder ; sinon mur crypto à ce point précis.
