@@ -3897,3 +3897,13 @@ Vu / fait :
   (jamais rejouée depuis le portage ABI). (b) interférence identité↔relais — aucune attendue (EP disjoints, relais armé
   après l'identité), mais jamais observée ensemble. (c) `make_system` peut déclencher un SAVE xART (persistance) → store
   sauvegardé avant, macOS sacrifiable. Classe combinée jamais testée → **1er run = go d'Albert**.
+
+## 2026-12-06 — J17 — ★★ IDENTITÉ + INIT CAPTEUR dans UNE session native (« prêt pour l'enrôlement ») ★★ (matériel, ALARM, go Albert)
+- Run `pending/j17_identity_plus_sensor.sh` (allow_sks=9 + allow_sbio_relay=1 + allow_sbio_params=3, garde J17 ; compte « albert », uid 1000, handle_y 1). Log `logs/20261206-173943_j17-identity-plus-sensor`. 0 doigt.
+  (Avant : 3 faux départs de pré-vol corrigés — dossier binaires j17→j18 ; check `sbiod pass2` cassé par `pipefail` car sbiod no-arg sort 64 ; commits 2f2ca4b/0a8c34b.)
+- **VU (matériel, n=1)** — DEUX moitiés dans UN seul probe résident :
+  - Identité : getcap RÉPONDU (v2), setenv ACCEPTÉ, create_keybag handle 0x1, copy_keybag copié (0x5dc), **make_system « marqué system »** — tous PARAM 0 (sks_setenv rc=0).
+  - Capteur (sbiod rc=0) : patch ~22 Ko chargé (0x29 à t+43 ms, IRQ gpio0 195 vue), calibré (0x5b acquitté, 0x63 = réf macOS), 2e passe terminée (0x19/réveil/patch#2/0x5d/0x5c/0x6a/0x6f/0x31/0x32/0x01/0x1f, 0x63×2), capteur au repos final de macOS.
+  - sbio VIVANT ; **0 SAVE** (store inchangé) ; sepd résident (pid 6134) = session SEP maintenue vivante.
+- **INTERPRÉTÉ** : (1) le chemin d'init capteur J8 (patch/params/calib/2e passe, push DMA 22 Ko) **fonctionne sur kernel 7.3.7** — 1re fois depuis la MAJ ; (2) identité keystore + capteur **coexistent sans interférence** dans une session (EP 0x12 et 0x08 disjoints, relais armé après l'identité) ; (3) le SEP est dans l'état **pré-enrôlement** (keybag system + capteur prêt + sbio vivant). C'est l'intégration des deux moitiés — il ne manque que le doigt.
+- SUITE (= EXPÉRIENCE HUMAINE) : enrôlement natif = `handleEnrollment` (EP 0x08 opcode 0x08) **avec doigt**, gate `allow_sbio_bio` (délibérément INTERDIT avec sks en J17 → à activer en J18) → export gabarit (0x6c) → match (0x09). Puis persistance (l'enrôlement, lui, scelle via SAVE xART) + libfprint/PAM. Chaque classe neuve = go Albert ; le doigt = session humaine (skill sep-session-humaine).
