@@ -871,3 +871,69 @@ allow_sbio_params=3 sbio_open=1 allow_sks=9`. WANT_* = `REMPLIR_APRES_BUILD_ALAR
 `mesa-spi2.dtbo` (nœud SPI2/mesa, `driver/linux/`) et `calib_0x5b.bin` (calibration capturée c12, sha256
 `d5a6117d…ddda`, fabriquée par `sbiod calib-prepare --from traces/20261108-032454_c12-boot-ho/sep.log.ool` si absent).
 **1er run = go d'Albert** (classe combinée jamais testée + init capteur jamais rejouée sur 7.3.7).
+
+## J18 — « sonde d'enrôlement » : J17 + le 0x03 (E-ENROLL-START) et une écoute avec le doigt — 2026-12-06, rien lancé
+
+Objectif de départ (consigne) : à partir de J17 (keybag + capteur), AJOUTER l'enrôlement RÉEL = `handleEnrollment`
+(EP 0x08 opcode 0x08, 7 passes avec le doigt), puis la liaison biométrie↔keybag (`kc_wrap` sur EP 0x12). **Ce que la
+formalisation du protocole (depuis la 1re capture d'enrôlement, `traces/20261206-012002…`, `docs/messages.md` §B/§C-bis)
+a tranché : ce pilotage réel est INATTEIGNABLE nativement aujourd'hui.** J18 est donc redimensionné en **sonde /
+observation honnête**, et le découpage ci-dessous dit précisément où sont les murs.
+
+### J18.0 Le mur (décisif, VU) — pourquoi on ne pilote PAS `handleEnrollment`
+Une passe d'enrôlement VU = `0x23 0x06 0x65×2 0x07 0x28 0x08 0x22` (×7). Dans cette passe :
+- `0x08 handleEnrollment` a une **requête VIDE** (A total +0x04 = 0, VU `003393_08_A.bin`) → émettable ; sa réponse
+  `enrollment_info_t` (0xc98) est **lisible** (progression `+0x04`, erreur `+0x02`, COMPLETE `+0xbfe`).
+- MAIS pour ATTEINDRE le 0x08, l'AP doit d'abord émettre `0x06` (`_lastImageProcessingParams`, charge ~0x97–0xa7 o,
+  **nonce par verrou lié au keybag, origine non lue** — `docs/messages.md` L285, §4.2) et `0x28` (`cacheCaptureData`,
+  charge non caractérisée). **Ces deux charges sont INCONNUES et non reproductibles** → on ne peut pas construire une
+  passe fidèle. Le mur est **en amont** de `handleEnrollment`, pas à `handleEnrollment`. C'est le même mur D6 que le
+  match natif, **reconfirmé** par la capture d'enrôlement.
+- De plus, `0x03 commandStartEnroll` est **ABSENT** du fil d'enrôlement macOS réel (§8.1) ; ce qui ARME le mode enroll
+  n'est **pas isolé sur le fil** (probablement une commande biometrickitd / la liaison keybag). Émettre un `0x03`
+  deviné reste donc une **sonde**, pas une étape fidèle.
+- Conséquence : coder un « niveau enroll » qui émet 0x06/0x28/0x03 devinés violerait « protocole avant de répondre » et
+  « fail-closed ». **On ne le fait pas.** `sep-proto::bio` reste un **lecteur** (map + parseurs), jamais un émetteur.
+
+### J18.1 Découpage (honnête)
+- **J18 (prêt, ce run)** = J17 + `allow_sbio_bio=1` : après l'identité et l'init capteur, l'unique `0x03` (J6a, charge
+  fixe 68 o à zéro) PUIS 90 s d'écoute AVEC LE DOIGT (session humaine). Tranche : (a) un keybag présent change-t-il la
+  réponse du SEP au `0x03` (J6a n'avait pas de keybag) ? (b) un doigt provoque-t-il une activité SEP ou seulement
+  l'IRQ 195, le SEP ne pilotant rien ? Aucune charge devinée dans une passe, aucune liaison keybag.
+- **J18a (BLOQUÉ)** = `handleEnrollment` + export gabarit (prouver qu'un doigt enrôle côté capteur). Bloqué par 0x06 +
+  0x28 (ci-dessus) ET par l'armement inconnu du mode enroll. Débloque = reverse de biometrickitd (producteur de
+  `_lastImageProcessingParams`) ou capture OOL reproductible de 0x06/0x28 → **tâche analyste/reverseur, pas driver.**
+- **J18b (BLOQUÉ)** = liaison keybag↔biométrie (`copy_keybag_uuid` 0x06 + `kc_wrap` 0x08 ×7 sur EP 0x12, VU §B). Bloqué :
+  les corps `kc_wrap`/`kc_unwrap` scellent du **matériel de clé** (opaque, non caractérisable, « ne pas sonder »). Ne
+  vient de toute façon qu'APRÈS un enrôlement réussi (J18a).
+
+### J18.2 Garde levée (kmod, probe)
+J17 interdisait `allow_sbio_bio` avec `allow_sks`. J18 ajoute **une seule exception** : `allow_sks==9 &&
+allow_sbio_relay==1 && allow_sbio_params==3 && allow_sbio_bio==1` (`j18_enroll_probe`). Tout le reste reste fail-closed
+(niveaux 1..8 relais coupé ; `allow_sbio_bio` toujours interdit hors de cette combinaison ; `allow_sbio_bio` exige
+toujours `allow_sbio_params==3` et reste ≤ `BIO_LEVEL_MAX`=1). Aucun nouveau chemin d'envoi : le relais J18 est
+**exactement** le relais J17 (identité EP 0x12 PUIS init capteur EP 0x08) suivi de l'unique `0x03` existant (J6a) et de
+l'écoute — tous déjà codés et testés.
+
+### J18.3 Code
+- `sep-proto::bio` : `ENROLL_CYCLE` **corrigé** à la séquence VU (`0x23 0x06 0x65 0x07 0x28 0x08 0x22`, plus de `0x1e`),
+  ajout de `ENROLL_VERIFY` (auto-vérif post-enroll `…0x09 0x1f 0x22`) et du parseur `parse_export` (en-tête `LTFC` du
+  0x6c : magic, version, uid — le corps scellé n'est jamais interprété). `0x06`/`0x28` restent `Payload::Unknown` →
+  `has_unknown_payload()` garde la porte fermée. Lecteurs seuls : `parse_verdict` (0x09, VÉRIFIÉ), `enroll_complete`/
+  `enroll_error` (0x08), `parse_export` (0x6c).
+- `kmod/sep_native.rs` : garde J18 (ci-dessus) + en-tête de module mis à jour. **Aucun** pilote d'enrôlement ajouté.
+- `sbiod` / `sks_setenv` : **inchangés** — J18 réutilise `sks_setenv run --identity` (identité) puis `sbiod run --upto
+  enroll-start` (le 0x03 + écoute, déjà existant). C'est pourquoi J18 ne demande qu'une garde levée, pas de code neuf.
+
+### J18.4 Tests hors matériel
+`sep-proto` : `cargo test` **89 tests lib verts** (dont les 2 nouveaux `bio` : `enroll_cycle_matches_the_captured_order`,
+`export_ltfc_header`, + `sequences_carry_the_unknown_payloads` étendu à `ENROLL_VERIFY`). Intégration : 21/22 (le replay
+`step5_57_commands_on_all_captures` échoue aussi sur l'arbre PROPRE — **préexistant**, sans rapport). Clippy : 1 warning
+`manual_range_contains` **préexistant** (hors scope). **Pas de `.ko` compilé ici** (rebuild ALARM, Albert).
+
+### J18.5 Script et session humaine
+`pending/j18_enroll.sh` (modèle J17 + `allow_sbio_bio=1` + `sbiod --upto enroll-start` ; binaires dans
+`/home/albert/kbuild/j18`, WANT_* = `REMPLIR_APRES_BUILD_ALARM`). En-tête explicite : J18 est une sonde, pas un
+enrôlement ; l'identité (make_system) + le 0x03 peuvent déclencher des SAVE xART (vraie écriture SEP) et casser le Touch
+ID macOS (sacrifiable). Protocole doigt : `docs/hypotheses.md` « EXPÉRIENCE HUMAINE — sonde d'enrôlement J18 ». **1er run
+= go d'Albert + session humaine** (classe combinée neuve + DOIGT).

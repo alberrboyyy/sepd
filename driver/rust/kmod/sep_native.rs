@@ -79,8 +79,15 @@
 //! ouvre 0x08, exécute la chaîne d'identité (`run_keystore` : getcap, set_env, create_keybag, copy_keybag,
 //! make_system_keybag, EP 0x12) PUIS envoie le 0x73 et sert le relais d'init capteur (EP 0x08, liste blanche
 //! `allow_sbio_params=3`) : identité d'abord, capteur ensuite, deux EP disjoints dans le même boot. Aucun `0x03`,
-//! aucun doigt : on s'arrête au repos final de macOS. `allow_sbio_bio` reste INTERDIT avec `allow_sks` (classe
-//! enrôlement distincte). make_system peut déclencher un SAVE xART (persistance de l'identité, classe `xart_gate`).
+//! aucun doigt : on s'arrête au repos final de macOS. make_system peut déclencher un SAVE xART (persistance de
+//! l'identité, classe `xart_gate`).
+//!
+//! J18 (`docs/sks_native_plan.md` §J18, « sonde d'enrôlement ») : J17 + `allow_sbio_bio=1`. Seule combinaison où
+//! `allow_sbio_bio` est admis avec `allow_sks`. Après l'identité et l'init capteur, le relais émet le MÊME unique
+//! `0x03` commandStartEnroll que J6a (charge fixe 68 o à zéro, hypothèse) puis écoute seule, avec un doigt posé lors de
+//! l'écoute (session humaine). Le pilotage RÉEL de l'enrôlement (boucle 0x23/0x06/0x65/0x07/0x28/0x08 ×7, export 0x6c,
+//! liaison keybag kc_wrap) reste INATTEIGNABLE : 0x06 (nonce par verrou) et 0x28 sont des charges INCONNUES que la
+//! porte n'émet jamais (`bio.rs`, `docs/messages.md` §B/§C-bis). J18 est donc une OBSERVATION, pas un enrôlement.
 //!
 //! Une fois le premier mot envoyé au SEP, le module garde une référence sur lui-même (rmmod → EBUSY) et
 //! un unbind fuit volontairement mailbox, shmem et mapping firmware (le SEP peut encore faire du DMA ;
@@ -5016,20 +5023,25 @@ mod drv {
             _info: Option<&'bound Self::IdInfo>,
         ) -> impl PinInit<Self::Data<'bound>, Error> + 'bound {
             // Normalement allow_sks (identité, EP 0x12) et le relais capteur (allow_sbio_relay, EP 0x08) s'excluent :
-            // les niveaux 1..8 ont été vérifiés relais coupé. SEULE EXCEPTION, le mode J17 « prêt pour l'enrôlement » :
-            // allow_sks=9 (chaîne d'identité complète) + allow_sbio_relay=1 + allow_sbio_params=3 (init capteur
-            // complète). run_sbio fait alors l'identité (run_keystore, EP 0x12) PUIS, après le 0x73, le relais capteur
-            // (EP 0x08) — deux EP disjoints, dans cet ordre, aucune concurrence d'état. L'enrôlement
-            // (allow_sbio_bio, UN 0x03 + doigt) reste une classe distincte INTERDITE avec sks : aucun doigt en J17.
+            // les niveaux 1..8 ont été vérifiés relais coupé. EXCEPTIONS, DEUX modes combinés sur deux EP disjoints,
+            // identité d'abord (run_keystore, EP 0x12) PUIS, après le 0x73, le relais capteur (EP 0x08), dans cet ordre :
+            //  - J17 « prêt pour l'enrôlement » : allow_sks=9 + allow_sbio_relay=1 + allow_sbio_params=3, SANS doigt
+            //    (allow_sbio_bio=0) ;
+            //  - J18 « sonde d'enrôlement » : J17 + allow_sbio_bio=1 = après l'init capteur, UN 0x03 commandStartEnroll
+            //    (charge fixe 68 o à zéro, hypothèse, cf. bio.rs) puis ÉCOUTE seule avec un doigt. Le pilotage RÉEL de
+            //    l'enrôlement (boucle 0x23/0x06/0x65/0x07/0x28/0x08) reste INATTEIGNABLE : 0x06 (_lastImageProcessingParams,
+            //    nonce par verrou) et 0x28 (cacheCaptureData) sont des charges INCONNUES (bio.rs) que la porte n'émet
+            //    jamais ; allow_sbio_bio=1 n'émet QUE le 0x03 deviné, puis écoute (aucune charge devinée dans une passe).
             let j17_identity_plus_sensor = param_allow_sks() == 9 && param_allow_relay() && param_sbio_params() == 3;
+            let j18_enroll_probe = j17_identity_plus_sensor && param_sbio_bio() == 1;
             if param_allow_sks() > 9
                 || (param_allow_sks() != 0
                     && (!param_allow_sbio()
                         || param_sbio_open() != 1
-                        || param_sbio_bio() != 0
+                        || (param_sbio_bio() != 0 && !j18_enroll_probe)
                         || (param_allow_relay() && !j17_identity_plus_sensor)))
             {
-                dev_err!(pdev, "allow_sks vaut 0..9 ; allow_sks>=1 exige allow_sbio=1, sbio_open=1, allow_sbio_bio=0 et allow_sbio_relay=0 (sauf J17 : allow_sks=9 + allow_sbio_relay=1 + allow_sbio_params=3, sans enrôlement) : refus\n");
+                dev_err!(pdev, "allow_sks vaut 0..9 ; allow_sks>=1 exige allow_sbio=1, sbio_open=1, allow_sbio_relay=0 (sauf J17 : +allow_sbio_relay=1 allow_sbio_params=3 ; J18 : +allow_sbio_bio=1 pour la sonde d'enrôlement) : refus\n");
                 return Err(EINVAL);
             }
             if (param_allow_xart() && param_allow_boot() == 0)

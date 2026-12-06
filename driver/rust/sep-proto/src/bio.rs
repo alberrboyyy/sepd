@@ -1,16 +1,23 @@
-//! Biometric phase (EP 0x08): the MATCH wire sequence (VU in trace C20/C11/C8/C6) and the ENROLL wire sequence
-//! (`source: kext`, `docs/sbio_enroll.md`; NO trace exists). This module is a **map + verdict parser only**: it does
-//! NOT build commands. Two of the match/enroll payloads are NOT known and cannot be synthesised (see
-//! `docs/j6_enroll_match_protocol.md` §4.1, §4.2): the 0x03 `enroll_indata_v2_t` (68 bytes, content
-//! unread, from biometrickitd) and the 0x06 `_lastImageProcessingParams` (0xa7 bytes, per-lock nonce at +0x97,
-//! origin unread, tied to the keybag).
-//! So the driver cannot relay a faithful enroll/match today (D2 + these two blobs). The only `verified` piece is the
-//! 0x09 verdict (`docs/verification_status.md`, `match_info_t`): `parse_verdict` is what the driver will read when a
-//! real match becomes reachable. Everything else here is a reference table used by the replay tests.
-//! Exception (J6a, E-ENROLL-START, decided by Albert): ONE experimental 0x03 with a fixed 68-byte all-zero
-//! `enroll_indata_v2_t` lives in `sbio_gate` (`ENROLL_INDATA_MIN`, kernel `allow_sbio_bio=1`). It is a probe, not a
-//! faithful enroll: `ENROLL_START.payload` stays `Unknown` here.
-use crate::le_u32;
+//! Biometric phase (EP 0x08): the MATCH wire sequence (VU C20/C11/C8/C6) and the ENROLL wire sequence (VU as of
+//! 2026-12-06 in `traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll/`, `docs/messages.md` §B/§C-bis; the earlier
+//! `source: kext` guess of `docs/sbio_enroll.md` is now superseded by this capture). This module is a **map + verdict
+//! /info parser only**: it does NOT build commands.
+//!
+//! The capture (J18 prep) CONFIRMS and SHARPENS the two walls of `docs/j6_enroll_match_protocol.md` §4.1/§4.2/§8.1:
+//!  - `0x03 commandStartEnroll` does NOT appear on the enroll wire at all (what arms enroll mode is not isolated on
+//!    the wire — likely a biometrickitd command / the keybag binding). So `ENROLL_START` is kept ONLY as the J6a
+//!    experimental probe (a guessed all-zero `enroll_indata_v2_t`, `sbio_gate::ENROLL_INDATA_MIN`), never a faithful
+//!    step; its payload stays `Unknown`.
+//!  - each enroll pass is `0x23 0x06 0x65×2 0x07 0x28 0x08 0x22`; `0x08 handleEnrollment` carries an EMPTY request
+//!    (VU: A total +0x04 = 0) and returns `enrollment_info_t` (0xc98). But the pass CANNOT be driven natively because
+//!    `0x06 _lastImageProcessingParams` (per-lock nonce, origin unread, tied to the keybag) and `0x28 cacheCaptureData`
+//!    are UNKNOWN payloads. The wall is UPSTREAM of handleEnrollment, not at it.
+//!
+//! So the driver cannot relay a faithful enroll/match today (D2 + the 0x06/0x28 blobs). The `verified` pieces the
+//! driver WILL read when a real match/enroll becomes reachable are read-only parsers: `parse_verdict` (0x09
+//! `match_info_t`, VERIFIED `docs/verification_status.md`), `enroll_complete`/`enroll_error` (0x08 `enrollment_info_t`),
+//! and `parse_export` (0x6c `LTFC` catacomb header). Everything else here is a reference table for the replay tests.
+use crate::{le_u16, le_u32};
 
 pub const EP_SBIO: u8 = 0x08;
 
@@ -57,30 +64,70 @@ pub const MATCH_SEQUENCE: [BioStep; 9] = [
     s(0x0b, "commandCancel", Payload::Empty, Some(0)),
 ];
 
-/// One ENROLL cycle (`source: kext`, `docs/sbio_enroll.md`; NO trace). Capture is shared with the match
-/// (0x23/0x06/0x65/0x07). `0x03` start carries the UNKNOWN 68-byte `enroll_indata_v2_t`; `0x08` returns
-/// `enrollment_info_t` (0xc98). The loop ends when `enrollment_info_t +0xbfe != 0` (COMPLETE), N decided by the SEP.
-pub const ENROLL_START: BioStep = s(0x03, "commandStartEnroll", Payload::Unknown("enroll_indata_v2_t 68 bytes, from biometrickitd"), Some(0));
-pub const ENROLL_CYCLE: [BioStep; 6] = [
+/// One ENROLL pass, VU in the 2026-12-06 capture (`docs/messages.md` §B/§C-bis): `0x23 0x06 0x65×2 0x07 0x28 0x08
+/// 0x22`, repeated 7×, the SEP deciding the count. Corrects the earlier `source: kext` guess (no `0x1e`; `0x28` and
+/// `0x22` are present). `0x08 handleEnrollment` carries an EMPTY request (VU: A total +0x04 = 0) and returns
+/// `enrollment_info_t` (0xc98). The pass CANNOT be driven natively: `0x06` (per-lock nonce, D6) and `0x28`
+/// (`cacheCaptureData`) are UNKNOWN. The loop ends when `enrollment_info_t +0xbfe != 0` (COMPLETE).
+pub const ENROLL_CYCLE: [BioStep; 7] = [
     s(0x23, "asyncCapture(start)", Payload::Empty, Some(0)),
-    s(0x06, "imageProcessingParams", Payload::Unknown("_lastImageProcessingParams 0xa7 (D6)"), Some(0)),
+    s(0x06, "imageProcessingParams", Payload::Unknown("_lastImageProcessingParams, per-lock nonce (D6)"), Some(0)),
     s(0x65, "image", Payload::Image, Some(0)),
     s(0x07, "imageResult", Payload::Empty, Some(0xc0)),
-    s(0x1e, "enrollStep", Payload::Empty, Some(0)),
+    s(0x28, "cacheCaptureData", Payload::Unknown("cacheCaptureData input, content unread"), None),
     s(0x08, "handleEnrollment", Payload::Empty, Some(ENROLL_INFO_LEN)),
+    s(0x22, "enableBgOps(passEnd)", Payload::Empty, Some(0)),
 ];
 
-/// `enrollment_info_t` length (VU kext assert, `docs/sbio_enroll.md` §5).
+/// One post-enroll AUTO-VERIFY pass, VU (§B): the SEP re-matches the fresh finger 6×, `0x23 0x06 0x65×2 0x07 0x28 0x09
+/// 0x1f 0x22 0x70`. Same `0x06`/`0x28` wall as the enroll pass; `0x09` returns the usual `match_info_t`.
+pub const ENROLL_VERIFY: [BioStep; 8] = [
+    s(0x23, "asyncCapture(start)", Payload::Empty, Some(0)),
+    s(0x06, "imageProcessingParams", Payload::Unknown("_lastImageProcessingParams, per-lock nonce (D6)"), Some(0)),
+    s(0x65, "image", Payload::Image, Some(0)),
+    s(0x07, "imageResult", Payload::Empty, Some(0xc0)),
+    s(0x28, "cacheCaptureData", Payload::Unknown("cacheCaptureData input, content unread"), None),
+    s(0x09, "handleMatch(VERDICT)", Payload::Empty, Some(VERDICT_LEN)),
+    s(0x1f, "cacheMatchPolicy", Payload::Empty, Some(2)),
+    s(0x22, "enableBgOps", Payload::Empty, Some(0)),
+];
+
+/// J6a E-ENROLL-START experimental probe ONLY (not a faithful enroll step: `0x03` is ABSENT from the real enroll wire,
+/// §8.1). The payload is the guessed all-zero `enroll_indata_v2_t` (`sbio_gate::ENROLL_INDATA_MIN`), kept `Unknown`.
+pub const ENROLL_START: BioStep = s(0x03, "commandStartEnroll(probe)", Payload::Unknown("enroll_indata_v2_t 68 bytes, from biometrickitd — ABSENT from the real enroll wire"), Some(0));
+
+/// `enrollment_info_t` length (VU kext assert `docs/sbio_enroll.md` §5, reconfirmed VU resp B total 0xc98 §C-bis).
 pub const ENROLL_INFO_LEN: usize = 0xc98;
-/// `match_info_t` length (VU kext, VERIFIED c6/c8/c11).
+/// `match_info_t` length (VU kext, VERIFIED c6/c8/c11; reconfirmed VU total 0xca2 §C-bis).
 pub const VERDICT_LEN: usize = 0xca2;
-/// uid 501 of this machine (`id -u`), success marker of 0x09 `+0x00`.
+/// uid 501 of this machine (`id -u` of the first native account), one success marker of 0x09 `+0x00`.
 pub const UID_MATCH: u32 = 0x1f5;
 /// no-match marker of 0x09 `+0x00`.
 pub const NO_MATCH: u32 = 0xffff_ffff;
 
-/// True if any step of the two sequences carries a payload we cannot build natively (0x03, 0x06). Used to keep the
-/// gate fail-closed: a bio relay is refused while these are Unknown.
+/// Magic of the exported catacomb (0x6c `PrepareSaveCatacomb` reply charge +0x00, VU §C-bis: `4c 54 46 43`).
+pub const LTFC_MAGIC: [u8; 4] = *b"LTFC";
+
+/// The header of an exported catacomb blob (0x6c reply, gt header already stripped): the only fields the AP reads
+/// before persisting the opaque blob to disk and re-serving it in 0x6d at the next boot. VU §C-bis: charge +0x00 magic
+/// `LTFC`, +0x04 u32 version (0x0a seen), +0x08 u32 uid (502 = 0x1f6, or 0xffffffff for the global/empty catacomb).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Export {
+    pub version: u32,
+    pub uid: u32,
+}
+
+/// Reads the `LTFC` header of a 0x6c export reply (charge = reassembled payload, gt header stripped). The sealed body
+/// after +0x0c is NEVER interpreted (template material). `None` if too short or the magic is wrong.
+pub fn parse_export(charge: &[u8]) -> Option<Export> {
+    if charge.len() < 0x0c || charge[0..4] != LTFC_MAGIC {
+        return None;
+    }
+    Some(Export { version: le_u32(charge, 4).ok()?, uid: le_u32(charge, 8).ok()? })
+}
+
+/// True if any step of the enroll/verify/match sequences carries a payload we cannot build natively (0x03, 0x06,
+/// 0x28). Used to keep the gate fail-closed: a bio relay of the capture passes is refused while these are Unknown.
 pub const fn has_unknown_payload() -> bool {
     true
 }
@@ -126,7 +173,7 @@ pub fn enroll_error(info: &[u8]) -> Option<u16> {
     if info.len() != ENROLL_INFO_LEN {
         return None;
     }
-    crate::le_u16(info, 2).ok()
+    le_u16(info, 2).ok()
 }
 
 #[cfg(test)]
@@ -160,13 +207,45 @@ mod tests {
 
     #[test]
     fn sequences_carry_the_unknown_payloads() {
-        // The gate must stay fail-closed: both sequences hold at least one Unknown payload.
+        // The gate must stay fail-closed: every capture-driven sequence holds at least one Unknown payload.
         assert!(has_unknown_payload());
         assert!(MATCH_SEQUENCE.iter().any(|s| matches!(s.payload, Payload::Unknown(_))));
         assert!(ENROLL_CYCLE.iter().any(|s| matches!(s.payload, Payload::Unknown(_))));
+        assert!(ENROLL_VERIFY.iter().any(|s| matches!(s.payload, Payload::Unknown(_))));
         assert!(matches!(ENROLL_START.payload, Payload::Unknown(_)));
         // The verdict step is 0x09 with the verified length.
         let v = MATCH_SEQUENCE.iter().find(|s| s.op == 0x09).unwrap();
         assert_eq!(v.reply_len, Some(0xca2));
+    }
+
+    #[test]
+    fn enroll_cycle_matches_the_captured_order() {
+        // VU 2026-12-06 (§B): 0x23 0x06 0x65 0x07 0x28 0x08 0x22 — NO 0x1e; 0x28 and 0x22 present.
+        let ops: Vec<u8> = ENROLL_CYCLE.iter().map(|s| s.op).collect();
+        assert_eq!(ops, [0x23, 0x06, 0x65, 0x07, 0x28, 0x08, 0x22]);
+        // handleEnrollment: empty request (VU A total 0), enrollment_info_t reply.
+        let he = ENROLL_CYCLE.iter().find(|s| s.op == 0x08).unwrap();
+        assert_eq!(he.payload, Payload::Empty);
+        assert_eq!(he.reply_len, Some(ENROLL_INFO_LEN));
+        // Auto-verify (§B): 0x23 0x06 0x65 0x07 0x28 0x09 0x1f 0x22.
+        let vops: Vec<u8> = ENROLL_VERIFY.iter().map(|s| s.op).collect();
+        assert_eq!(vops, [0x23, 0x06, 0x65, 0x07, 0x28, 0x09, 0x1f, 0x22]);
+    }
+
+    #[test]
+    fn export_ltfc_header() {
+        // VU §C-bis: charge +0x00 "LTFC", +0x04 version 0x0a, +0x08 uid 0x1f6 (502).
+        let mut c = vec![0u8; 0x40];
+        c[0..4].copy_from_slice(&LTFC_MAGIC);
+        c[4..8].copy_from_slice(&0x0au32.to_le_bytes());
+        c[8..12].copy_from_slice(&0x1f6u32.to_le_bytes());
+        assert_eq!(parse_export(&c), Some(Export { version: 0x0a, uid: 0x1f6 }));
+        // Global/empty catacomb: uid 0xffffffff.
+        c[8..12].copy_from_slice(&NO_MATCH.to_le_bytes());
+        assert_eq!(parse_export(&c), Some(Export { version: 0x0a, uid: NO_MATCH }));
+        // Wrong magic / too short → None (never mistaken for a template).
+        c[0] = 0;
+        assert_eq!(parse_export(&c), None);
+        assert_eq!(parse_export(&LTFC_MAGIC), None);
     }
 }

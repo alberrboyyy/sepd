@@ -1430,6 +1430,38 @@ Il y a un risque de confondre « jamais vu » et « interdit » : l'hypothèse n
   4. Quelle que soit la réponse (ACK, refus, silence, Halted) : ne pas relancer ; power-cycle (Albert) avant tout autre run.
   5. Journaux : `/var/log/j5-<horodatage>/` (run.log, sbiod.log, kernel.log).
 
+## EXPÉRIENCE HUMAINE — sonde d'enrôlement J18 (`pending/j18_enroll.sh`) — 2026-12-06, agent driver
+Statut : PRÉPARÉE, JAMAIS LANCÉE. 1er run = « go » d'Albert **+ session humaine (doigt)**. Compatible skill
+`sep-session-humaine`. Noyau : `allow_sks=9 allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=1` (garde J18 levée) ;
+`sbiod run --upto enroll-start`.
+
+- **Ce que J18 EST** : l'état J17 (identité keybag + capteur initialisé) PLUS l'unique `0x03` commandStartEnroll (charge
+  fixe 68 o à zéro, hypothèse) PUIS 90 s d'écoute avec le doigt. C'est une **SONDE / OBSERVATION**, PAS un enrôlement.
+- **Ce que J18 N'EST PAS** (mur, honnête) : le pilotage réel de l'enrôlement (`0x23 0x06 0x65×2 0x07 0x28 0x08
+  handleEnrollment` ×7, export 0x6c, liaison keybag `kc_wrap`) est **inatteignable** aujourd'hui. La charge `0x06`
+  (`_lastImageProcessingParams`, nonce par verrou lié au keybag) et `0x28` (`cacheCaptureData`) sont **inconnues** et
+  non reproductibles (`docs/messages.md` §B/§C-bis, `bio.rs`), et le `0x03` est **absent** du fil d'enrôlement macOS
+  réel (§8.1) : la porte noyau ne devine jamais ces octets (fail-closed).
+- **Ce que ça tranche** : (a) avec un keybag présent (ce que J6a n'avait pas), le SEP répond-il autrement au `0x03` ?
+  (b) un doigt posé pendant l'écoute provoque-t-il une activité SEP (mot spontané / notification) ou seulement l'IRQ 195
+  du capteur, le SEP ne pilotant rien (= l'enrôlement n'est pas armé par le seul 0x03) ? → oriente le reverse de ce qui
+  ARME le mode enroll + de la charge 0x06, sans inventer d'octets.
+- **Marqueurs horaires de l'écoute** (affichés par sbiod, 90 s) : POSEZ à t+5 s, RETIREZ à t+15 s, REPOSEZ à t+25 s,
+  puis alternance toutes les 10 s (9 invites).
+- **CONSIGNES COURTES À ALBERT :**
+  1. `touch /etc/sep-touchid/disabled` puis reboot normal ; lancer le script en root. Doigt prêt, **ne rien poser**
+     pendant l'identité + les deux passes capteur (~1 à 2 min).
+  2. À la ligne « SESSION HUMAINE … » puis les lignes `>>>>> … <<<<<` : poser le doigt à plat (bien couvrir le capteur)
+     à « POSEZ », le lever franchement à « RETIREZ », tenir jusqu'à la consigne suivante ; décaler un peu le doigt à
+     chaque pose.
+  3. À « FIN DE L'ÉCOUTE / RETIREZ LE DOIGT » : retirer le doigt. Lire « VERDICT : E-ENROLL-START … ». Ctrl-C pour
+     arrêter sepd.
+  4. Quelle que soit la réponse (ACK, refus, silence, Halted) : **ne pas relancer** ; power-cycle (Albert) avant tout
+     autre run. Journaux dans `logs/<horodatage>_j18-enroll-probe/`.
+  5. Après : si le store a divergé (SAVE), ne pas réactiver le service avant décision ; sinon `rm
+     /etc/sep-touchid/disabled` + reboot. ⚠️ L'identité (make_system) peut casser Touch ID macOS + FileVault (macOS
+     sacrifiable, acté Albert 2026-11-22).
+
 ## 2026-11-22 — agent reverseur (Opus 5.5) — BLOCAGE filtre de sécurité, mission biometrickitd (docs/mission_pc_biometrickit.md)
 - La session de reverse de biometrickitd / BiometricSupport (macOS 27.2.1, IPSW public) a été **coupée par le filtre
   de sécurité du modèle** pendant un désassemblage de `__TEXT.__text` de biometrickitd. Conformément à la consigne
