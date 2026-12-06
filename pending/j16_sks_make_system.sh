@@ -61,7 +61,7 @@
 # Binaires attendus ($J18 = /home/albert/kbuild/j18) — À RECOMPILER sur ALARM depuis les sources J16 (sep_native.ko
 #   allow_sks=9 : create_keybag gagnant J15 + copy_keybag + make_system TYPE 0x05 ; sks_setenv `run --identity`), puis
 #   REMPLIR les sha256 ci-dessous :
-#   sep_native.ko     ae9858191977790da51b32c74aae5e816710e06366497f6d637f05e08ee71445
+#   sep_native.ko     5eed0643b9933d7b7bbad598ea05562ef4f5f1b59581cdeea66418dc35cdb288
 #   sks_setenv        498270e6eeee5b800d1ca8cbe3ccbb50c6d8935e0d26ad4a61a473611585928e
 #   sepd              6ad1992f12b0d300b37b6b20ba2e9e3c0cc44d4e02bd7b74ce031cc958e37f4a (= j5..j17, source inchangée)
 #   sep_native_ovl.ko c6e39be2a04028bc8eb5aa2175ae7ce5052c961ee42a6040d378a6d435010309 (= j15)
@@ -69,7 +69,7 @@
 set -euo pipefail
 J18=${J18:-/home/albert/kbuild/j18}
 SERVICE_STORE=/var/lib/sepd
-WANT_KO=ae9858191977790da51b32c74aae5e816710e06366497f6d637f05e08ee71445
+WANT_KO=5eed0643b9933d7b7bbad598ea05562ef4f5f1b59581cdeea66418dc35cdb288
 WANT_TOOL=498270e6eeee5b800d1ca8cbe3ccbb50c6d8935e0d26ad4a61a473611585928e
 
 # --- Valeurs userland (env ou argument). Défauts J15 gagnants : compte « albert », uid 1000, handle_y 1. ---
