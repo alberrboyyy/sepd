@@ -4069,3 +4069,11 @@ hypothèses du journal précédent.
   (scrd) + credential + verify_secret, puis sbio enroll `0x03/0x27` + boucle poses AVEC DOIGT. Code ACM/scrd + enrôlement
   = prochaine étape (émetteur scrd 0x0a à écrire ; forme externe INTERPRÉTÉE à confirmer matériel).
 - Reproductibilité : n=1 (NOTIF 0x00 + 0x84 PARAM 0 sans ambiguïté). 2e run confirmatoire possible (reboot = Albert).
+
+## 2026-12-06 — J20-A : unlock REPRODUIT (n=2) ✓ ; scrd ContextCreate = SILENCE (enveloppe mailbox à reverser)
+- Run `pending/j20_acm_context.sh` (allow_sks=12, pas de doigt). Log `logs/20261206-234221_j20-acm-context`. 0 SAVE (service réactivable).
+- **VU** : la chaîne identité + `change_lock_state` a de nouveau donné **NOTIF `< TAG 0x00` DATA 0xfffffc18** = keybag déverrouillé → **J19-A1 reproduit, n=2** (vérifié renforcé).
+- **VU (négatif décisif)** : le `> EP 0x0a TAG 0x01 TYPE 0x07 DATA 0x00080000` (cadre SCRD 8 o `44 52 43 53 24 00 00 01` en OOL A0a) n'a produit **aucune réponse** (B0a entièrement à zéro, pas de TAG 0x81 en 10 s). ⇒ le **cadre commande** est VU (§11.1), mais l'**enveloppe mailbox scrd** (mot : TAG/TYPE/DATA ; + l'OOL doit-il porter l'en-tête IPC v2 0x54 + digest comme sks ?) que j'avais supposée (INTERPRÉTÉ, d'après §7.5 « TAG 0x01 » + analogie sks) est **RÉFUTÉE**. Le SEP n'a pas reconnu le mot.
+- **INTERPRÉTÉ** : le plus probable = scrd, comme les ops sks, attend le cadre SCRD **enveloppé dans l'IPC v2 keystore** (en-tête 0x54 + digest), pas le frame 8 o brut ; et/ou TAG/TYPE différents. À trancher par reverse de `ACMKernelTransport`/AppleSEPManager (comment une RMIO scrd devient un mot mailbox + OOL). Jamais capturé.
+- **Acquis d'infra** : le chemin d'envoi EP 0x0a (garde fail-closed, 1 mot armé sous allow_sks=12) fonctionne côté AP (mot émis, OOL écrit+relu). Il ne manque QUE la forme correcte de l'enveloppe.
+- Reste inchangé plus loin : la forme externe ACM ~91 o du sbio 0x27 (non reversée). Rien `vérifié` côté scrd (SILENCE).
