@@ -706,6 +706,350 @@ impl CreatekeybagSweepGate {
     }
 }
 
+// =================================================================================================================
+// J19 — native keybag unlock (OFFLINE). Two emitters for OUR native keybag (the J16 identity chain): `change_secret`
+// (post a secret S, TAG fil 0x07) and `change_lock_state` (unlock, target 0, TAG fil 0x04). `source: kext`
+// (macos/kernel.macho 13.7.8 / AppleSEPKeyStore 27.2.1), docs `sks_keybag_unlock.md` §6/§7 and `sks_native_plan.md`
+// §J19. NOTHING here is `vérifié` on hardware.
+//
+// **Offset convention — RECONCILED (reported).** `sks_keybag_unlock.md` has TWO grids: §6.2 reads the *wire* (handle
+// @+0x60) and §7.2/§7.3 reads the AP *struct* the builder fills (discriminant @+0x50, handle u64 @+0x58). The note in
+// §7.3 states they are "la même disposition à la convention d'offset près (struct vs fil, décalage du mot
+// discriminant)". **We emit the WIRE/OOL body, with the SAME convention the existing (byte-VALIDATED) frames use**
+// (`create_keybag`/`copy_keybag`/`make_system_keybag`, §J16.1): the IPC header occupies 0x00..0x54, the body starts at
+// 0x54 with a discriminant/state u32, then a u64 handle at 0x58, then u32 words, then `{len, inline-data}` blobs. On
+// that convention the struct's discriminant (struct +0x50) lands at wire +0x54 and EVERYTHING FROM THE HANDLE ONWARD
+// keeps the struct offset (+0x58, +0x60, +0x64, +0x68 …). This is the grid we use and gate on.
+//
+// **What is VU vs INTERPRÉTÉ (see the report):** the FIELD TYPES/ORDER and the values 0 (state/target), 1 (discriminant)
+// are VU at the kext disassembly (`sks_keybag_unlock.md` §7.2/§7.3). The WIRE serialization itself was NEVER captured
+// for 0x04/0x07 (only reversed statically) → the exact wire offsets below are INTERPRÉTÉ by analogy with the captured
+// create/copy/make_system frames. The handle we target (neg_uid), the role of change_secret blob#3/#4 (empty here), and
+// "credential == raw S" are all INTERPRÉTÉ/INCONNU and parameterised.
+
+const fn align4(n: usize) -> usize {
+    (n + 3) & !3
+}
+
+// --- change_lock_state (TAG fil 0x04) — unlock OUR native keybag (A1 / A2 final step) ------------------------------
+// **GROUND TRUTH VU on the wire** (`traces/20261206-012002…/sep.log.ool/001769_12_A.bin`, the macOS change_lock_state of
+// account "anjali", seq 1769): the body after the 0x54-byte IPC v2 header is BYTE-IDENTICAL in shape to make_system —
+//   0x54 u32 = 0            état (unlock branch)
+//   0x58 u64 = handle_y     session handle (capture = 0x2db5b3bb4fa8e750, the SAME residual AP token as J16 create/copy/
+//                           make_system; under Linux we put OUR identity handle_y here, like J16)
+//   0x60 u32 = neg_uid      the KEYBAG handle = two's complement of the account uid (capture = 0xfffffe0a for uid 502)
+//   0x64 u32 = 0            lock target = UNLOCK
+//   0x68 u32 = len(name)    blob length = length of the account short name
+//   0x6c     = short name   account short name, ASCII, 4-byte aligned ("anjali" in the capture)
+// This SUPERSEDES the earlier (wrong) "handle u64 @0x58 + flag @0x60 + credential blob @0x68" reading. There is NO
+// credential blob and NO flag word: the unlock carries ONLY the short name (exactly as the capture — macOS's unlock
+// only carried the short name because `fv_unwrap_vek` (0x41) had pre-authenticated the session; A1 tests whether OUR
+// native keybag unlocks by this SAME frame WITHOUT a prior 0x41). The frame is the fixed 0x74 (name align4 of 5..=8).
+/// IPC op code = wire TAG (builder `__ipc_change_lock_state`, submit `w1=#4`, VU).
+pub const OP_CHANGE_LOCK_STATE: u8 = 0x04;
+/// Transaction counter of change_lock_state. A1 (unlock alone, allow_sks=10): getcap 1, set_env 2, create 3, copy 4,
+/// make_system 5, change_lock_state **6**. A2 (allow_sks=11): change_secret is 6, so change_lock_state is **7**.
+pub const CLS_TXN_A1: u8 = 0x06;
+pub const CLS_TXN_A2: u8 = 0x07;
+/// état word (wire 0x54). VU 001769 = 0 (unlock branch).
+pub const CLS_STATE: u32 = 0;
+/// lock target (wire 0x64) = **0 = UNLOCK** (VU 001769; "0 = unlock" matches the branch taken).
+pub const CLS_UNLOCK_TARGET: u32 = 0;
+pub const OFF_CLS_STATE: usize = OFF_STATE; // 0x54 (VU 001769)
+pub const OFF_CLS_HANDLE_Y: usize = OFF_ARG; // 0x58 (u64 session handle_y, VU 001769 = same slot as make_system)
+pub const OFF_CLS_NEGUID: usize = 0x60; // u32 keybag handle = neg_uid of the account uid (VU 001769 = 0xfffffe0a)
+pub const OFF_CLS_TARGET: usize = 0x64; // u32 = 0 UNLOCK (VU 001769)
+pub const OFF_CLS_BLOBLEN: usize = 0x68; // u32 = len(short name) (VU 001769 = 6)
+pub const OFF_CLS_ACCOUNT: usize = 0x6c; // short name ASCII, align4 (VU 001769 = "anjali")
+/// Account short-name length bounds: 5..=8 bytes align4 to an 8-byte region (0x6c..0x74), like create_keybag. The same
+/// account as the identity chain (create_keybag). The captured "anjali" was 6 bytes.
+pub const CLS_ACCOUNT_MIN: usize = 5;
+pub const CLS_ACCOUNT_MAX: usize = 8;
+/// Fixed body length: header 0x54 + état 4 + handle_y 8 + neg_uid 4 + target 4 + blob len 4 + name 8 (align4 of 5..=8)
+/// = 0x74 (VU 001769, "anjali" = 6 bytes). DATA 0x00740000.
+pub const CLS_LEN: usize = 0x74;
+pub const CLS_DATA: u32 = (CLS_LEN as u32) << 16;
+/// Reply TAG, if the SEP pairs one (= request | 0x80). Unlock is really signalled by a NOTIFICATION, see below.
+pub const CLS_REPLY_TAG: u8 = OP_CHANGE_LOCK_STATE | 0x80; // 0x84
+/// SEP→AP unlock notification TAG (VU trace `sks_keybag_unlock.md` §1.2/§6.4: `< TAG 0x00`, DATA = handle). This, not a
+/// paired 0x84 reply, is what macOS emits on a successful unlock.
+pub const NOTIF_UNLOCK_TAG: u8 = 0x00;
+
+const _: () = assert!(CLS_LEN == 0x54 + 4 + 8 + 4 + 4 + 4 + 8);
+const _: () = assert!(OFF_CLS_ACCOUNT + CLS_ACCOUNT_MAX == CLS_LEN);
+
+/// The change_lock_state request word for a given transaction counter (6 = A1, 7 = A2). Fixed DATA 0x00740000.
+pub const fn change_lock_state_word(txn: u8) -> Word {
+    Word::new(EP_SKS, OP_CHANGE_LOCK_STATE, txn, 0, CLS_DATA)
+}
+
+/// Builds the 0x74-byte change_lock_state body (unlock, target 0) for OUR native keybag, BYTE-FOR-BYTE in the layout VU
+/// in capture 001769. `handle_y` (u64, wire 0x58) = OUR identity session handle (like J16, default 1); `neg_uid` (u32,
+/// wire 0x60) = the keybag handle = two's complement of the account uid; `account` = the account short name (wire 0x68
+/// len + 0x6c data, 5..=8 bytes). NO credential, NO flag word. Digest last over the v2 base. `source: trace` 001769.
+pub fn encode_change_lock_state(f: &KeybagFields, handle_y: u64, neg_uid: u32, account: &[u8]) -> Result<[u8; CLS_LEN]> {
+    if account.len() < CLS_ACCOUNT_MIN || account.len() > CLS_ACCOUNT_MAX {
+        return Err(Error::OutOfRange("change_lock_state account short-name length (want 5..=8)", account.len() as u64));
+    }
+    let mut b = [0u8; CLS_LEN];
+    write_header(&mut b, f);
+    b[OFF_CLS_STATE..OFF_CLS_STATE + 4].copy_from_slice(&CLS_STATE.to_le_bytes()); // 0 = unlock branch (VU 001769)
+    b[OFF_CLS_HANDLE_Y..OFF_CLS_HANDLE_Y + 8].copy_from_slice(&handle_y.to_le_bytes()); // session handle_y (VU slot)
+    b[OFF_CLS_NEGUID..OFF_CLS_NEGUID + 4].copy_from_slice(&neg_uid.to_le_bytes()); // keybag handle = neg_uid (VU 001769)
+    b[OFF_CLS_TARGET..OFF_CLS_TARGET + 4].copy_from_slice(&CLS_UNLOCK_TARGET.to_le_bytes()); // 0 = UNLOCK (VU 001769)
+    b[OFF_CLS_BLOBLEN..OFF_CLS_BLOBLEN + 4].copy_from_slice(&(account.len() as u32).to_le_bytes());
+    b[OFF_CLS_ACCOUNT..OFF_CLS_ACCOUNT + account.len()].copy_from_slice(account);
+    let d = frame_digest(&b, HDR_VERSION_V2, OFF_STATE, CLS_LEN).unwrap_or([0; DIGEST_LEN]);
+    b[OFF_DIGEST..OFF_DIGEST + DIGEST_LEN].copy_from_slice(&d);
+    Ok(b)
+}
+
+/// What the kernel gate reads back from a change_lock_state request (for the journal only).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChangeLockStateReq {
+    pub fields: KeybagFields,
+    pub handle_y: u64,
+    pub neg_uid: u32,
+    pub account_len: usize,
+    pub account: [u8; CLS_ACCOUNT_MAX],
+}
+
+/// Kernel gate on the 0x74 bytes of change_lock_state (VU 001769): exact length, CONSTANT fields (header constants,
+/// état 0, target 0 = UNLOCK, blob length 5..=8, name padding zero), v2 digest recomputed, cdhash in one of the two AP
+/// forms. NOT constrained: `handle_y`, `neg_uid` and the account short-name bytes (free userland).
+pub fn check_change_lock_state(b: &[u8]) -> Result<ChangeLockStateReq> {
+    if b.len() != CLS_LEN {
+        return Err(Error::OutOfRange("change_lock_state request length", b.len() as u64));
+    }
+    check_header_constants(b)?;
+    let state = le32(b, OFF_CLS_STATE)?;
+    if state != CLS_STATE {
+        return Err(Error::OutOfRange("change_lock_state état (0x54) != 0 (VU 001769 unlock branch)", u64::from(state)));
+    }
+    let target = le32(b, OFF_CLS_TARGET)?;
+    if target != CLS_UNLOCK_TARGET {
+        return Err(Error::OutOfRange("change_lock_state target (0x64) != 0 (UNLOCK, VU 001769)", u64::from(target)));
+    }
+    let account_len = le32(b, OFF_CLS_BLOBLEN)? as usize;
+    if account_len < CLS_ACCOUNT_MIN || account_len > CLS_ACCOUNT_MAX {
+        return Err(Error::OutOfRange("change_lock_state account blob length (0x68) not in 5..=8", account_len as u64));
+    }
+    for (i, &x) in b[OFF_CLS_ACCOUNT + account_len..CLS_LEN].iter().enumerate() {
+        if x != 0 {
+            return Err(Error::OutOfRange("change_lock_state padding after the account name != 0", (OFF_CLS_ACCOUNT + account_len + i) as u64));
+        }
+    }
+    let d = frame_digest(b, HDR_VERSION_V2, OFF_STATE, CLS_LEN)?;
+    if b[OFF_DIGEST..OFF_DIGEST + DIGEST_LEN] != d {
+        return Err(Error::Unexpected("change_lock_state digest (0x04) != SHA-256/16 of the documented v2 base"));
+    }
+    let fields = KeybagFields { ts_us: le64(b, OFF_TS)?, uniqueid: le64(b, OFF_UNIQUEID)?, uid: le32(b, OFF_UID)?, cdhash: read_cdhash(b) };
+    if cdhash_kind(&fields.header()) == CdhashKind::Other {
+        return Err(Error::Unexpected("cdhash (0x38) neither zeros nor SHA-1 of the unique id"));
+    }
+    let mut account = [0u8; CLS_ACCOUNT_MAX];
+    account[..account_len].copy_from_slice(&b[OFF_CLS_ACCOUNT..OFF_CLS_ACCOUNT + account_len]);
+    Ok(ChangeLockStateReq { fields, handle_y: le64(b, OFF_CLS_HANDLE_Y)?, neg_uid: le32(b, OFF_CLS_NEGUID)?, account_len, account })
+}
+
+/// `true` iff `w` is a PAIRED reply to change_lock_state (EP 0x12, TAG bit 7, TYPE = our txn). NB: macOS signals the
+/// unlock with the NOTIFICATION below, not necessarily this paired reply.
+pub fn is_change_lock_state_reply(w: &Word, txn: u8) -> bool {
+    w.ep == EP_SKS && w.tag & 0x80 != 0 && w.ty == txn
+}
+
+/// `true` iff `w` is the SEP→AP **unlock** notification (EP 0x12, TAG 0x00, VU §1.2/§6.4; DATA = handle). This is the
+/// success signal (`< TAG 0x00`). A locked keybag would instead see TAG 0x01 (lock) and no 0x00.
+pub fn is_unlock_notif(w: &Word) -> bool {
+    w.ep == EP_SKS && w.tag == NOTIF_UNLOCK_TAG
+}
+
+/// `true` iff `w` is the SEP→AP change_lock_state echo notification (EP 0x12, TAG 0x04 WITHOUT bit 7, VU §6.4
+/// `< TAG 0x04 TYPE 0x01`). Only ever seen on received (SEP→AP) words.
+pub fn is_lockstate_notif(w: &Word) -> bool {
+    w.ep == EP_SKS && w.tag == OP_CHANGE_LOCK_STATE
+}
+
+// --- change_secret (TAG fil 0x07) — post a secret S on OUR native keybag (A2 only) --------------------------------
+/// IPC op code = wire TAG (builder `__ipc_change_secret_v1`, submit `w1=#7`, VU `sks_keybag_unlock.md` §7.1).
+pub const OP_CHANGE_SECRET: u8 = 0x07;
+/// Transaction counter of change_secret in A2 (allow_sks=11): getcap 1, set_env 2, create 3, copy 4, make_system 5,
+/// change_secret **6** (then change_lock_state is 7).
+pub const CS_TXN: u8 = 0x06;
+/// Discriminant (wire 0x54) = **1** (VU: builder forces variant 1 → the 4-blob codec, §7.1/§7.2).
+pub const CS_DISCRIMINANT: u32 = 1;
+/// flag/sub-selector (wire 0x60). §7.2 marks its ROLE INTERPRÉTÉ; we emit 0 and the gate requires 0 (fail-closed).
+pub const CS_FLAG: u32 = 0;
+/// generation_option trailing word (§J19.2 grid, struct +0xa4). Value INTERPRÉTÉ = 0; gate requires 0.
+pub const CS_GEN_OPTION: u32 = 0;
+pub const OFF_CS_DISC: usize = OFF_STATE; // 0x54
+pub const OFF_CS_HANDLE: usize = OFF_ARG; // 0x58 (u64), INTERPRÉTÉ = our keybag handle (neg_uid)
+pub const OFF_CS_FLAG: usize = 0x60;
+/// First blob length word (wire 0x64): blob#1 = OLD secret (EMPTY on a keybag without a secret).
+pub const OFF_CS_BLOB1LEN: usize = 0x64;
+/// Base length BEFORE the 4 blobs and the trailing generation_option (header + disc + handle + flag).
+pub const CS_PRE_LEN: usize = 0x64;
+/// Maximum size of each change_secret blob (new secret S / old secret / aux3 / aux4). USERLAND bytes, 4-byte aligned.
+pub const CS_BLOB_MAX: usize = 64;
+/// Maximum change_secret frame length: header+disc+handle+flag (0x64) + 4 × (len 4 + CS_BLOB_MAX data) + gen_option 4.
+pub const CS_BUF_LEN: usize = CS_PRE_LEN + 4 * (4 + CS_BLOB_MAX) + 4;
+/// Reply TAG, if paired (= request | 0x80).
+pub const CS_REPLY_TAG: u8 = OP_CHANGE_SECRET | 0x80; // 0x87
+
+const _: () = assert!(CS_PRE_LEN == 0x54 + 4 + 8 + 4);
+
+/// The 4 blobs of change_secret. #1 old secret (EMPTY on a keybag without a secret, VU-reasoned), #2 = the new secret
+/// S (OUR bytes, transported raw — the kext does NOT hash, `secretFromInput` = marshalling, VU §7.2), #3/#4 auxiliaries
+/// whose ROLE is INCONNU (§7.5: short name? ACM/device context?) — EMPTY by default (INTERPRÉTÉ), parameterised.
+#[derive(Debug, Clone, Copy)]
+pub struct ChangeSecretBlobs<'a> {
+    pub old_secret: &'a [u8],
+    pub new_secret: &'a [u8],
+    pub aux3: &'a [u8],
+    pub aux4: &'a [u8],
+}
+
+/// The change_secret request word for a given body length (txn = CS_TXN = 6).
+pub const fn change_secret_word(body_len: usize) -> Word {
+    Word::new(EP_SKS, OP_CHANGE_SECRET, CS_TXN, 0, (body_len as u32) << 16)
+}
+
+/// Builds the change_secret body (discriminant 1, 4 blobs, trailing generation_option) for OUR native keybag. `handle`
+/// (u64, wire 0x58) is the keybag handle (INTERPRÉTÉ = neg_uid). The 4 blobs are written `{len, inline-data}` in order,
+/// each 4-byte aligned. Returns the fixed buffer and used length; digest last. `source: kext` §7.1/§7.2, wire layout
+/// INTERPRÉTÉ (never captured for 0x07).
+pub fn encode_change_secret(f: &KeybagFields, handle: u64, blobs: &ChangeSecretBlobs<'_>) -> Result<([u8; CS_BUF_LEN], usize)> {
+    let parts = [blobs.old_secret, blobs.new_secret, blobs.aux3, blobs.aux4];
+    for p in parts {
+        if p.len() > CS_BLOB_MAX {
+            return Err(Error::OutOfRange("change_secret blob length", p.len() as u64));
+        }
+    }
+    let mut b = [0u8; CS_BUF_LEN];
+    write_header(&mut b, f);
+    b[OFF_CS_DISC..OFF_CS_DISC + 4].copy_from_slice(&CS_DISCRIMINANT.to_le_bytes()); // 1 (VU)
+    b[OFF_CS_HANDLE..OFF_CS_HANDLE + 8].copy_from_slice(&handle.to_le_bytes()); // neg_uid (INTERPRÉTÉ)
+    b[OFF_CS_FLAG..OFF_CS_FLAG + 4].copy_from_slice(&CS_FLAG.to_le_bytes()); // 0 (INTERPRÉTÉ)
+    let mut off = OFF_CS_BLOB1LEN;
+    for p in parts {
+        b[off..off + 4].copy_from_slice(&(p.len() as u32).to_le_bytes());
+        off += 4;
+        b[off..off + p.len()].copy_from_slice(p);
+        off += align4(p.len());
+    }
+    b[off..off + 4].copy_from_slice(&CS_GEN_OPTION.to_le_bytes()); // generation_option = 0 (INTERPRÉTÉ)
+    off += 4;
+    let d = frame_digest(&b[..off], HDR_VERSION_V2, OFF_STATE, off).unwrap_or([0; DIGEST_LEN]);
+    b[OFF_DIGEST..OFF_DIGEST + DIGEST_LEN].copy_from_slice(&d);
+    Ok((b, off))
+}
+
+/// What the kernel gate reads back from a change_secret request (lengths only; the bytes are free, for the journal).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChangeSecretReq {
+    pub fields: KeybagFields,
+    pub handle: u64,
+    pub old_len: usize,
+    pub new_len: usize,
+    pub aux3_len: usize,
+    pub aux4_len: usize,
+}
+
+/// Parses one `{len u32, align4(len) data}` blob at `off`; returns (len, next offset). Errors on overrun / oversize.
+fn parse_blob(b: &[u8], off: usize) -> Result<(usize, usize)> {
+    let len = le32(b, off)? as usize;
+    if len > CS_BLOB_MAX {
+        return Err(Error::OutOfRange("change_secret blob length too large", len as u64));
+    }
+    let data = off + 4;
+    let end = data + align4(len);
+    if end > b.len() {
+        return Err(Error::Short);
+    }
+    for (i, &x) in b[data + len..end].iter().enumerate() {
+        if x != 0 {
+            return Err(Error::OutOfRange("change_secret blob padding != 0", (data + len + i) as u64));
+        }
+    }
+    Ok((len, end))
+}
+
+/// Kernel gate on a change_secret body: CONSTANT fields (header constants, discriminant 1, flag 0, generation_option
+/// 0), the 4 blobs parsed in order with total == frame length, v2 digest recomputed, cdhash in one of the two AP forms.
+/// NOT constrained: `handle` and the blob BYTES (free, userland). Returns the lengths for the journal.
+pub fn check_change_secret(b: &[u8]) -> Result<ChangeSecretReq> {
+    if b.len() < CS_PRE_LEN + 4 * 4 + 4 || b.len() > CS_BUF_LEN {
+        return Err(Error::OutOfRange("change_secret request length", b.len() as u64));
+    }
+    check_header_constants(b)?;
+    let disc = le32(b, OFF_CS_DISC)?;
+    if disc != CS_DISCRIMINANT {
+        return Err(Error::OutOfRange("change_secret discriminant (0x54) != 1 (VU)", u64::from(disc)));
+    }
+    let flag = le32(b, OFF_CS_FLAG)?;
+    if flag != CS_FLAG {
+        return Err(Error::OutOfRange("change_secret flag (0x60) != 0 (INTERPRÉTÉ default)", u64::from(flag)));
+    }
+    let (old_len, o1) = parse_blob(b, OFF_CS_BLOB1LEN)?;
+    let (new_len, o2) = parse_blob(b, o1)?;
+    let (aux3_len, o3) = parse_blob(b, o2)?;
+    let (aux4_len, o4) = parse_blob(b, o3)?;
+    let gen = le32(b, o4)?;
+    if gen != CS_GEN_OPTION {
+        return Err(Error::OutOfRange("change_secret generation_option != 0 (INTERPRÉTÉ default)", u64::from(gen)));
+    }
+    if o4 + 4 != b.len() {
+        return Err(Error::OutOfRange("change_secret blobs do not fill the frame", b.len() as u64));
+    }
+    let d = frame_digest(b, HDR_VERSION_V2, OFF_STATE, b.len())?;
+    if b[OFF_DIGEST..OFF_DIGEST + DIGEST_LEN] != d {
+        return Err(Error::Unexpected("change_secret digest (0x04) != SHA-256/16 of the documented v2 base"));
+    }
+    let fields = KeybagFields { ts_us: le64(b, OFF_TS)?, uniqueid: le64(b, OFF_UNIQUEID)?, uid: le32(b, OFF_UID)?, cdhash: read_cdhash(b) };
+    if cdhash_kind(&fields.header()) == CdhashKind::Other {
+        return Err(Error::Unexpected("cdhash (0x38) neither zeros nor SHA-1 of the unique id"));
+    }
+    Ok(ChangeSecretReq { fields, handle: le64(b, OFF_CS_HANDLE)?, old_len, new_len, aux3_len, aux4_len })
+}
+
+/// `true` iff `w` is a paired reply to change_secret (EP 0x12, TAG bit 7, TYPE = CS_TXN).
+pub fn is_change_secret_reply(w: &Word) -> bool {
+    w.ep == EP_SKS && w.tag & 0x80 != 0 && w.ty == CS_TXN
+}
+
+/// A send gate that admits EXACTLY one word set at arm time (change_lock_state / change_secret bodies are
+/// userland-sized, so the exact DATA = len<<16 is only known once submitted). Same anti-replay as `one_word_gate!`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VarWordGate {
+    armed: bool,
+    used: bool,
+    word: Word,
+}
+
+impl VarWordGate {
+    pub const fn closed() -> Self {
+        VarWordGate { armed: false, used: false, word: Word::new(0, 0, 0, 0, 0) }
+    }
+    /// Arms the gate for exactly the given `word` (EP 0x12 only; any other EP never admits).
+    pub fn arm(&mut self, word: Word) {
+        if !self.used {
+            self.armed = true;
+            self.word = word;
+        }
+    }
+    pub fn admit(&mut self, w: &Word) -> bool {
+        let ok = self.armed && !self.used && self.word.ep == EP_SKS && *w == self.word;
+        if ok {
+            self.armed = false;
+            self.used = true;
+        }
+        ok
+    }
+    pub fn used(&self) -> bool {
+        self.used
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1133,5 +1477,161 @@ mod tests {
         assert!(!m.admit(&Word::new(0x12, 0x0d, 0x03, 0, MSKB_DATA)), "wrong TYPE");
         assert!(m.admit(&mskb_word()));
         assert!(!m.admit(&mskb_word()), "twice");
+    }
+
+    // --- J19: change_lock_state (0x04) + change_secret (0x07) ------------------------------------------------------
+    /// u64 neg_uid handle we target for the unlock (INTERPRÉTÉ = two's complement of an account uid, VU of make_system
+    /// at the u32 neg_uid; here sign-extended to the u64 handle field).
+    const EX_HANDLE64: u64 = 0xffff_ffff_ffff_fe0a; // -502
+    const EX_SECRET: &[u8] = b"albert-native-secret"; // 20 bytes, OUR bytes (example)
+
+    #[test]
+    fn change_lock_state_words_and_lengths() {
+        // A1 (unlock alone) = txn 6 ; A2 final = txn 7. Fixed 0x74-byte body (account padded to 8), DATA 0x00740000.
+        assert_eq!(CLS_TXN_A1, 6);
+        assert_eq!(CLS_TXN_A2, 7);
+        assert_eq!(CLS_LEN, 0x74);
+        assert_eq!(change_lock_state_word(CLS_TXN_A1), Word::new(0x12, 0x04, 0x06, 0x00, 0x0074_0000));
+        assert_eq!(change_lock_state_word(CLS_TXN_A2), Word::new(0x12, 0x04, 0x07, 0x00, 0x0074_0000));
+        assert_eq!(CLS_REPLY_TAG, 0x84);
+        assert_eq!(NOTIF_UNLOCK_TAG, 0x00);
+    }
+
+    #[test]
+    fn change_lock_state_layout_reread_and_digest() {
+        // Byte layout VU in capture 001769 (change_lock_state, account "anjali", uid 502 → neg_uid 0xfffffe0a):
+        // state 0 @0x54, handle_y u64 @0x58, neg_uid u32 @0x60, target 0 @0x64, {len,account} @0x68/0x6c. NO credential.
+        let f = fields();
+        let b = encode_change_lock_state(&f, EX_HANDLE64, 0xffff_fe0a, b"anjali").unwrap();
+        assert_eq!(b.len(), 0x74);
+        assert_eq!(le32(&b, 0x00).unwrap(), 0x50); // header length
+        assert_eq!(le32(&b, 0x14).unwrap(), 2); // v2
+        assert_eq!(le32(&b, 0x54).unwrap(), 0); // state = 0 (unlock branch)
+        assert_eq!(le64(&b, 0x58).unwrap(), EX_HANDLE64); // session handle_y
+        assert_eq!(le32(&b, 0x60).unwrap(), 0xffff_fe0a); // keybag handle = neg_uid (VU 001769)
+        assert_eq!(le32(&b, 0x64).unwrap(), 0); // target = 0 = UNLOCK
+        assert_eq!(le32(&b, 0x68).unwrap(), 6); // account blob length
+        assert_eq!(&b[0x6c..0x72], b"anjali"); // short name
+        assert_eq!(&b[0x72..0x74], &[0, 0]); // padding to 0x74
+        // v2 digest base = SHA-256 of OOL 0x14.., truncated to 16.
+        assert_eq!(&b[0x04..0x14], &sha256(&b[0x14..0x74])[..16]);
+        let r = check_change_lock_state(&b).unwrap();
+        assert_eq!((r.fields, r.handle_y, r.neg_uid, r.account_len), (f, EX_HANDLE64, 0xffff_fe0a, 6));
+        assert_eq!(&r.account[..r.account_len], b"anjali");
+        // OUR account: "albert", uid 1000 → neg_uid 0xfffffc18.
+        let ours = encode_change_lock_state(&f, 1, 0xffff_fc18, b"albert").unwrap();
+        assert_eq!(le32(&ours, 0x60).unwrap(), 0xffff_fc18);
+        assert_eq!(&ours[0x6c..0x72], b"albert");
+        // Too-short / too-long account refused by the builder.
+        assert!(encode_change_lock_state(&f, 1, 0, b"abcd").is_err());
+        assert!(encode_change_lock_state(&f, 1, 0, b"abcdefghi").is_err());
+    }
+
+    #[test]
+    fn change_lock_state_gate_refuses_constant_changes() {
+        let f = fields();
+        let good = encode_change_lock_state(&f, EX_HANDLE64, 0xffff_fe0a, b"anjali").unwrap();
+        // state (0x54), target (0x64) and header constants are checked (others are digest-protected).
+        for &o in &[0x00usize, 0x14, 0x20, 0x24, 0x4c, 0x54, 0x64] {
+            let mut b = good.to_vec();
+            b[o] ^= 0x01;
+            assert!(check_change_lock_state(&b).is_err(), "cls offset {o:#x}");
+        }
+        // A non-zero target (e.g. lock) is refused (we only emit UNLOCK).
+        let mut lock = good.to_vec();
+        lock[0x64] = 1;
+        assert!(check_change_lock_state(&lock).is_err());
+        // handle_y (0x58) and neg_uid (0x60) are free: a different pair (re-digested) is accepted.
+        let other = encode_change_lock_state(&f, 0x1122_3344_5566_7788, 0xffff_fc18, b"albert").unwrap();
+        let r = check_change_lock_state(&other).unwrap();
+        assert_eq!((r.handle_y, r.neg_uid), (0x1122_3344_5566_7788, 0xffff_fc18));
+        // Contextual header field changed without re-digesting → refused.
+        let mut b = good.to_vec();
+        b[0x18] ^= 0x01;
+        assert!(check_change_lock_state(&b).is_err());
+    }
+
+    #[test]
+    fn change_lock_state_reply_and_notifs() {
+        // Paired reply (if any): EP 0x12, TAG bit 7, TYPE = txn.
+        assert!(is_change_lock_state_reply(&Word::new(0x12, 0x84, 0x06, 0, 0), 6));
+        assert!(!is_change_lock_state_reply(&Word::new(0x12, 0x84, 0x07, 0, 0), 6)); // wrong txn
+        assert!(!is_change_lock_state_reply(&Word::new(0x12, 0x04, 0x06, 0, 0), 6)); // request, bit 7 clear
+        // Unlock notification = the success signal: EP 0x12, TAG 0x00 (DATA = handle, c12 L707 shape).
+        let unlock = Word::new(0x12, 0x00, 0x01, 0x01, 0xbacd_d03f);
+        assert!(is_unlock_notif(&unlock));
+        assert!(!is_unlock_notif(&Word::new(0x12, 0x01, 0x01, 0, 0))); // TAG 0x01 = lock, not unlock
+        // change_lock_state echo notification: EP 0x12, TAG 0x04 without bit 7 (SEP→AP only).
+        assert!(is_lockstate_notif(&Word::new(0x12, 0x04, 0x01, 0, 0)));
+        assert!(!is_lockstate_notif(&Word::new(0x12, 0x84, 0x06, 0, 0))); // 0x84 = paired reply
+    }
+
+    #[test]
+    fn change_secret_word_layout_and_digest() {
+        assert_eq!(CS_TXN, 6);
+        assert_eq!(change_secret_word(0x78), Word::new(0x12, 0x07, 0x06, 0x00, 0x0078_0000));
+        assert_eq!(CS_REPLY_TAG, 0x87);
+        let f = fields();
+        // Default A2 blobs: #1 empty (old secret), #2 = S, #3/#4 empty.
+        let blobs = ChangeSecretBlobs { old_secret: &[], new_secret: EX_SECRET, aux3: &[], aux4: &[] };
+        let (b, n) = encode_change_secret(&f, EX_HANDLE64, &blobs).unwrap();
+        // header + disc(4) + handle(8) + flag(4) + b1len(4) + b2len(4)+align4(S) + b3len(4) + b4len(4) + gen(4).
+        assert_eq!(n, 0x64 + 4 + 4 + ((EX_SECRET.len() + 3) & !3) + 4 + 4 + 4);
+        assert_eq!(le32(&b, 0x54).unwrap(), 1); // discriminant = 1 (VU)
+        assert_eq!(le64(&b, 0x58).unwrap(), EX_HANDLE64); // handle
+        assert_eq!(le32(&b, 0x60).unwrap(), 0); // flag = 0
+        assert_eq!(le32(&b, 0x64).unwrap(), 0); // blob#1 (old secret) length = 0 (empty)
+        assert_eq!(le32(&b, 0x68).unwrap(), EX_SECRET.len() as u32); // blob#2 (S) length
+        assert_eq!(&b[0x6c..0x6c + EX_SECRET.len()], EX_SECRET); // blob#2 data = S
+        let o3 = 0x6c + ((EX_SECRET.len() + 3) & !3);
+        assert_eq!(le32(&b, o3).unwrap(), 0); // blob#3 length = 0 (INCONNU default empty)
+        assert_eq!(le32(&b, o3 + 4).unwrap(), 0); // blob#4 length = 0
+        assert_eq!(le32(&b, o3 + 8).unwrap(), 0); // generation_option = 0
+        assert_eq!(&b[0x04..0x14], &sha256(&b[0x14..n])[..16]); // v2 digest base
+        let r = check_change_secret(&b[..n]).unwrap();
+        assert_eq!((r.fields, r.handle, r.old_len, r.new_len, r.aux3_len, r.aux4_len), (f, EX_HANDLE64, 0, EX_SECRET.len(), 0, 0));
+    }
+
+    #[test]
+    fn change_secret_gate_and_nonempty_aux() {
+        let f = fields();
+        let blobs = ChangeSecretBlobs { old_secret: &[], new_secret: EX_SECRET, aux3: &[], aux4: &[] };
+        let (good, n) = encode_change_secret(&f, EX_HANDLE64, &blobs).unwrap();
+        let good = &good[..n];
+        // discriminant (0x54), flag (0x60) and the header constants are checked.
+        for &o in &[0x00usize, 0x14, 0x20, 0x24, 0x4c, 0x54, 0x60] {
+            let mut b = good.to_vec();
+            b[o] ^= 0x01;
+            assert!(check_change_secret(&b).is_err(), "cs offset {o:#x}");
+        }
+        // generation_option tampered → refused (it is the last 4 bytes).
+        let mut b = good.to_vec();
+        let last = b.len() - 4;
+        b[last] ^= 0x01;
+        assert!(check_change_secret(&b).is_err());
+        // Non-empty aux3/aux4 (parameterised, INCONNU role): accepted; lengths read back.
+        let blobs2 = ChangeSecretBlobs { old_secret: b"old", new_secret: EX_SECRET, aux3: b"shortnm", aux4: b"dev" };
+        let (b2, n2) = encode_change_secret(&f, EX_HANDLE64, &blobs2).unwrap();
+        let r = check_change_secret(&b2[..n2]).unwrap();
+        assert_eq!((r.old_len, r.new_len, r.aux3_len, r.aux4_len), (3, EX_SECRET.len(), 7, 3));
+        // Oversize blob refused.
+        assert!(encode_change_secret(&f, EX_HANDLE64, &ChangeSecretBlobs { old_secret: &[], new_secret: &[0u8; CS_BLOB_MAX + 1], aux3: &[], aux4: &[] }).is_err());
+    }
+
+    #[test]
+    fn change_secret_reply_and_var_gate() {
+        assert!(is_change_secret_reply(&Word::new(0x12, 0x87, 0x06, 0, 0)));
+        assert!(!is_change_secret_reply(&Word::new(0x12, 0x87, 0x07, 0, 0))); // wrong TYPE
+        assert!(!is_change_secret_reply(&Word::new(0x12, 0x07, 0x06, 0, 0))); // request, bit 7 clear
+        // VarWordGate admits exactly the armed word, once; refuses a wrong-length word.
+        let mut g = VarWordGate::closed();
+        let w = change_lock_state_word(CLS_TXN_A1);
+        assert!(!g.admit(&w), "closed");
+        g.arm(w);
+        assert!(!g.admit(&change_lock_state_word(CLS_TXN_A2)), "wrong txn");
+        assert!(!g.admit(&Word::new(0x12, 0x04, CLS_TXN_A1, 0, 0x0070_0000)), "wrong length"); // wrong DATA
+        assert!(g.admit(&w));
+        assert!(g.used());
+        assert!(!g.admit(&w), "twice");
     }
 }

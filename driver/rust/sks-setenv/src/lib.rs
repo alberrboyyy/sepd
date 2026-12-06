@@ -658,6 +658,142 @@ pub fn describe_mskb_std_verdict(v: &MskbVerdict, raw: u64, snap: &[u8]) -> Stri
     s
 }
 
+// =================================================================================================================
+// J19 — native keybag unlock (OFFLINE): change_secret (A2) + change_lock_state (A1/A2) describe + verdicts.
+// =================================================================================================================
+
+/// Human description of a change_secret request (J19-A2; after the same check as the kernel gate).
+pub fn describe_change_secret(b: &[u8]) -> Result<String, String> {
+    let r = sks_keybag::check_change_secret(b).map_err(|e| format!("change_secret refusé par la porte (identique au noyau) : {e}"))?;
+    let k = sks_ipc::cdhash_kind(&GetcapFields { ts_us: r.fields.ts_us, uniqueid: r.fields.uniqueid, uid: r.fields.uid, cdhash: r.fields.cdhash });
+    let mut s = String::new();
+    let _ = writeln!(s, "change_secret ({:#x} o) — mot > EP 0x12 TAG 0x07 TYPE 0x06 PARAM 0 DATA {:#010x}", b.len(), (b.len() as u32) << 16);
+    let _ = writeln!(s, "  en-tête v2 ; 0x04 condensé v2 = {}", hex(&b[sks_ipc::OFF_DIGEST..sks_ipc::OFF_DIGEST + sks_ipc::DIGEST_LEN]));
+    let _ = writeln!(s, "  discriminant 1 (VU) ; handle {:#018x} (= neg_uid, INTERPRÉTÉ) ; flag 0 ; blob#1 ancien secret {} o (VIDE) ; blob#2 nouveau S {} o (USERLAND, brut) ; blob#3 {} o, blob#4 {} o (rôle INCONNU, vides par défaut) ; generation_option 0", r.handle, r.old_len, r.new_len, r.aux3_len, r.aux4_len);
+    let _ = writeln!(s, "  horodatage {} µs ; uniqueid {:#x} ; uid {} ; cdhash {} ({})", r.fields.ts_us, r.fields.uniqueid, r.fields.uid, hex(&r.fields.cdhash), cdhash_label(k));
+    s.push_str(&dump(b));
+    Ok(s)
+}
+
+/// Human description of a change_lock_state request (J19-A1/A2; after the same check as the kernel gate).
+pub fn describe_change_lock_state(b: &[u8]) -> Result<String, String> {
+    let r = sks_keybag::check_change_lock_state(b).map_err(|e| format!("change_lock_state refusé par la porte (identique au noyau) : {e}"))?;
+    let k = sks_ipc::cdhash_kind(&GetcapFields { ts_us: r.fields.ts_us, uniqueid: r.fields.uniqueid, uid: r.fields.uid, cdhash: r.fields.cdhash });
+    let mut s = String::new();
+    let _ = writeln!(s, "change_lock_state ({:#x} o) — mot > EP 0x12 TAG 0x04 TYPE 0x06|0x07 PARAM 0 DATA {:#010x}", b.len(), (b.len() as u32) << 16);
+    let _ = writeln!(s, "  en-tête v2 ; 0x04 condensé v2 = {}", hex(&b[sks_ipc::OFF_DIGEST..sks_ipc::OFF_DIGEST + sks_ipc::DIGEST_LEN]));
+    let _ = writeln!(s, "  état 0 (branche unlock, VU 001769) ; handle_y {:#018x} (session, USERLAND) ; neg_uid {:#010x} (= handle keybag = -uid, VU 001769) ; cible 0 = UNLOCK (VU) ; blob nom de compte {{len {}, \"{}\"}} — PAS de credential (A1 = replay byte-exact de l'unlock macOS capturé)", r.handle_y, r.neg_uid, r.account_len, String::from_utf8_lossy(&r.account[..r.account_len]));
+    let _ = writeln!(s, "  succès attendu = NOTIF < TAG 0x00 (déverrouillage) ; horodatage {} µs ; uniqueid {:#x} ; uid {} ; cdhash {} ({})", r.fields.ts_us, r.fields.uniqueid, r.fields.uid, hex(&r.fields.cdhash), cdhash_label(k));
+    s.push_str(&dump(b));
+    Ok(s)
+}
+
+/// Verdict of the change_secret transaction (J19-A2): secret posé (PARAM 0) or REFUS. PARAM != 0 is NOT a hard error
+/// (we still try the unlock afterwards — the whole point is to let the hardware decide the SEP policy).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChangeSecretVerdict {
+    NotSent,
+    Silence,
+    SecretPosted,
+    Refus(String),
+}
+
+pub fn change_secret_verdict(rec: &[u8]) -> Result<(ChangeSecretVerdict, u64, Vec<u8>), String> {
+    let (kind, raw, snap) = sks_ipc::decode_outcome(rec).map_err(|e| format!("enregistrement change_secret illisible : {e}"))?;
+    let snap = snap.to_vec();
+    let v = match kind {
+        sks_ipc::OUT_NOT_SENT => ChangeSecretVerdict::NotSent,
+        sks_ipc::OUT_SILENCE => ChangeSecretVerdict::Silence,
+        _ => {
+            let w = Word::decode(raw);
+            let rw = sks_keybag::reply_word(&w);
+            if !sks_keybag::is_change_secret_reply(&w) {
+                ChangeSecretVerdict::Refus(format!("mot {raw:#018x} non apparié (EP/TAG bit 7/TYPE 0x06)"))
+            } else if rw.status == 0 {
+                ChangeSecretVerdict::SecretPosted
+            } else {
+                ChangeSecretVerdict::Refus(format!("PARAM {} = statut signé ≠ 0", rw.status))
+            }
+        }
+    };
+    Ok((v, raw, snap))
+}
+
+pub fn describe_change_secret_verdict(v: &ChangeSecretVerdict, raw: u64, snap: &[u8]) -> String {
+    let mut s = String::new();
+    match v {
+        ChangeSecretVerdict::NotSent => s.push_str("VERDICT sks change_secret : NON ENVOYÉ (keybag non marqué system, ou requête manquante)\n"),
+        ChangeSecretVerdict::Silence => s.push_str("VERDICT sks change_secret : SILENCE (aucune réponse appariée TAG bit 7 / TYPE 0x06)\n"),
+        ChangeSecretVerdict::SecretPosted => {
+            let _ = writeln!(s, "VERDICT sks change_secret : secret posé (PARAM 0) mot {raw:#018x}");
+        }
+        ChangeSecretVerdict::Refus(reason) => {
+            let _ = writeln!(s, "VERDICT sks change_secret : REFUS ({reason} ; politique SEP ou rôle blob#3/#4 INCONNU) mot {raw:#018x}");
+        }
+    }
+    if !matches!(v, ChangeSecretVerdict::NotSent) {
+        s.push_str("instantané de B12 (0x80 o) :\n");
+        s.push_str(&dump(snap));
+    }
+    s
+}
+
+/// Verdict of the change_lock_state transaction (J19-A1/A2). Success = the SEP→AP **unlock notification** `< TAG 0x00`
+/// (the kernel stores it as the outcome word when present). A paired 0x84 reply with PARAM != 0 means a secret is
+/// required (A1 → try A2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChangeLockStateVerdict {
+    NotSent,
+    Silence,
+    /// NOTIF `< TAG 0x00` seen — the keybag is UNLOCKED (DATA = handle).
+    Unlocked { handle: u32 },
+    /// A paired 0x84 reply (no unlock notif): `status` != 0 = a secret is required.
+    Reply { status: i8 },
+    Error(String),
+}
+
+pub fn change_lock_state_verdict(rec: &[u8]) -> Result<(ChangeLockStateVerdict, u64, Vec<u8>), String> {
+    let (kind, raw, snap) = sks_ipc::decode_outcome(rec).map_err(|e| format!("enregistrement change_lock_state illisible : {e}"))?;
+    let snap = snap.to_vec();
+    let v = match kind {
+        sks_ipc::OUT_NOT_SENT => ChangeLockStateVerdict::NotSent,
+        sks_ipc::OUT_SILENCE => ChangeLockStateVerdict::Silence,
+        _ => {
+            let w = Word::decode(raw);
+            if sks_keybag::is_unlock_notif(&w) {
+                ChangeLockStateVerdict::Unlocked { handle: w.data }
+            } else if w.ep == sks_ipc::EP_SKS && w.tag & 0x80 != 0 {
+                ChangeLockStateVerdict::Reply { status: sks_keybag::reply_word(&w).status }
+            } else {
+                ChangeLockStateVerdict::Error(format!("mot {raw:#018x} ni NOTIF 0x00 ni réponse appariée"))
+            }
+        }
+    };
+    Ok((v, raw, snap))
+}
+
+pub fn describe_change_lock_state_verdict(v: &ChangeLockStateVerdict, raw: u64, snap: &[u8]) -> String {
+    let mut s = String::new();
+    match v {
+        ChangeLockStateVerdict::NotSent => s.push_str("VERDICT sks change_lock_state : NON ENVOYÉ (keybag non marqué system, ou requête manquante)\n"),
+        ChangeLockStateVerdict::Silence => s.push_str("VERDICT sks change_lock_state : SILENCE (ni NOTIF 0x00 ni réponse appariée)\n"),
+        ChangeLockStateVerdict::Unlocked { handle } => {
+            let _ = writeln!(s, "VERDICT sks change_lock_state : DÉVERROUILLÉ (NOTIF < TAG 0x00, handle {handle:#010x}) mot {raw:#018x}");
+        }
+        ChangeLockStateVerdict::Reply { status } => {
+            let _ = writeln!(s, "VERDICT sks change_lock_state : réponse appariée PARAM {status} (≠ déverrouillage : un secret est probablement requis — A1 → tenter A2) mot {raw:#018x}");
+        }
+        ChangeLockStateVerdict::Error(reason) => {
+            let _ = writeln!(s, "VERDICT sks change_lock_state : ERREUR ({reason}) mot {raw:#018x}");
+        }
+    }
+    if !matches!(v, ChangeLockStateVerdict::NotSent) {
+        s.push_str("instantané de B12 (0x80 o) :\n");
+        s.push_str(&dump(snap));
+    }
+    s
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -840,6 +976,32 @@ mod tests {
         assert!(matches!(loadkeybag_verdict(&encode_outcome(OUT_REPLIED, mskb_reply, &[0; OUT_SNAP])).unwrap().0, CreatekeybagVerdict::Refus(_)));
         assert_eq!(loadkeybag_verdict(&encode_outcome(OUT_SILENCE, 0, &[0; OUT_SNAP])).unwrap().0, CreatekeybagVerdict::Silence);
         assert_eq!(loadkeybag_verdict(&encode_outcome(OUT_NOT_SENT, 0, &[0; OUT_SNAP])).unwrap().0, CreatekeybagVerdict::NotSent);
+    }
+
+    #[test]
+    fn j19_change_secret_and_lock_state_outcomes() {
+        // change_secret build + describe (A2). S = our bytes (example), blob#1/#3/#4 empty.
+        let blobs = sks_keybag::ChangeSecretBlobs { old_secret: &[], new_secret: b"native-secret-S", aux3: &[], aux4: &[] };
+        let (cs, csn) = sks_keybag::encode_change_secret(&keybag_fields(123, 0, 0, CdhashMode::Sha1), 0xffff_ffff_ffff_fe0a, &blobs).unwrap();
+        assert!(describe_change_secret(&cs[..csn]).is_ok());
+        // change_secret reply TYPE 0x06 PARAM 0 → secret posé ; PARAM != 0 → REFUS.
+        let ok = 0x0000_0000_0000_8712u64 | (0x06u64 << 16); // TAG 0x87 TYPE 0x06 PARAM 0
+        assert_eq!(change_secret_verdict(&encode_outcome(OUT_REPLIED, ok, &[0; OUT_SNAP])).unwrap().0, ChangeSecretVerdict::SecretPosted);
+        let bad = ok | (0xffu64 << 24);
+        assert!(matches!(change_secret_verdict(&encode_outcome(OUT_REPLIED, bad, &[0; OUT_SNAP])).unwrap().0, ChangeSecretVerdict::Refus(_)));
+        assert_eq!(change_secret_verdict(&encode_outcome(OUT_NOT_SENT, 0, &[0; OUT_SNAP])).unwrap().0, ChangeSecretVerdict::NotSent);
+
+        // change_lock_state build + describe (A1 = short name, no credential, layout VU 001769).
+        let cls = sks_keybag::encode_change_lock_state(&keybag_fields(123, 0, 0, CdhashMode::Sha1), 0xffff_ffff_ffff_fe0a, 0xffff_fe0a, b"anjali").unwrap();
+        assert!(describe_change_lock_state(&cls).is_ok());
+        // Success = unlock NOTIF < TAG 0x00 (DATA = handle). c12 L707 shape.
+        let unlock = 0xbacd_d03f_0001_0012u64; // EP 0x12 TAG 0x00 TYPE 0x01 PARAM 0x01 DATA 0xbacdd03f
+        assert_eq!(change_lock_state_verdict(&encode_outcome(OUT_REPLIED, unlock, &[0; OUT_SNAP])).unwrap().0, ChangeLockStateVerdict::Unlocked { handle: 0xbacd_d03f });
+        // A paired 0x84 reply PARAM != 0 → Reply { status } (secret required).
+        let reply = 0x0000_0000_ff06_8412u64; // TAG 0x84 TYPE 0x06 PARAM 0xff
+        assert_eq!(change_lock_state_verdict(&encode_outcome(OUT_REPLIED, reply, &[0; OUT_SNAP])).unwrap().0, ChangeLockStateVerdict::Reply { status: -1 });
+        assert_eq!(change_lock_state_verdict(&encode_outcome(OUT_SILENCE, 0, &[0; OUT_SNAP])).unwrap().0, ChangeLockStateVerdict::Silence);
+        assert_eq!(change_lock_state_verdict(&encode_outcome(OUT_NOT_SENT, 0, &[0; OUT_SNAP])).unwrap().0, ChangeLockStateVerdict::NotSent);
     }
 
     #[test]
