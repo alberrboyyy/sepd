@@ -3996,3 +3996,27 @@ hypothèses du journal précédent.
 - Verrous restants : passcode humain (6 o) ; déverrouillage keybag natif en écriture sks (expérience A/J19, à refaire) ;
   et LE dernier inconnu = la sérialisation/chiffrement de la forme externe (`ACMContextGetExternalForm`) → reverse en cours
   (`docs/acm_token.md §9` à venir). Si clé dérivable AP → chemin natif complet à coder ; sinon mur crypto à ce point précis.
+
+## 2026-12-06 — reverse `LocalAuthenticationCredentialServices` (cache dyld) : `ACMContextGetExternalForm` = handle 16 o, PAS un blob chiffré (corrige §8.2)
+- Cache dyld `macos/ipsw27/out/26B131__MacBookPro18,2/dyld_shared_cache_arm64e*` désassemblé (libACM côté client,
+  non strippé, 867 symboles ; image @0x2963D4000). Détail : `docs/acm_token.md §9`. `source: dyld`. Rien `vérifié`.
+- **VU décisif** : `ACMContextGetExternalForm` (@0x2963e00d8) ne sérialise/chiffre RIEN localement — elle fait un
+  roundtrip SCRD cmd 0x13 vers le kext et rend **16 octets** (handle). Inverse kext `…CreateWithExternalForm`
+  exige **16 o** et RMIO SEP sel 0x25. → la « forme externe » ACM = **handle 16 o minté/validé par le SEP**, pas les ~91 o.
+- **VU** : `crypto_deriveKeyAndEncryptData` (AES-GCM, label KDF `"acm_transport"`) n'est appelée QUE par
+  `ACMEncryptData(Ex)` — clé = **argument de l'appelant**, jamais une clé interne/SEP. Pas utilisée par GetExternalForm.
+- **INTERPRÉTÉ** : le bloc ~91 o de sbio 0x27/0x06 = « contexte externalisé » LACS (`-[LACSUnmanagedContext externalize]`
+  → `_encryptData:seed:` → `ACMEncryptDataEx`), AES-GCM dont la clé dérive d'un `seed` = `ACMContextGetData(prop 0xd)`
+  (roundtrip kext/SEP). L'AES-GCM est fait PAR L'AP ; seul intrant non-local = le seed (prop 0xd), lisible via scrd.
+- **VERDICT** : constructible-AP **OUI** — handle via scrd (pas de mur crypto, c'est une référence de session) ; bloc
+  chiffré reproductible localement (CommonCrypto + KDF `"acm_transport"`) DÈS qu'on obtient le seed via scrd. Pas de clé
+  SEP-scellée non-reproductible dans le chemin userland. Mur restant = préalable DÉJÀ connu (keybag déverrouillé + état
+  de contexte autorisé conditionnant la délivrance du seed/handle), rien de nouveau.
+- **Ouvert** : origine exacte de la prop 0xd (AP-posée vs SEP-scellée) = INCONNU ; égalité octet bloc LACS == ~91 o sbio
+  = non prouvée ; **écart de version 26B131 (macOS 26) ↔ 13.7.8 à revérifier** (API stable mais sélecteurs/offsets lus sur 26).
+
+## 2026-12-06 — Reverse forme externe ACM (acm_token.md §9) : PAS de mur crypto — enrôlement natif constructible AP (sans DFU)
+- `ACMContextGetExternalForm` ne chiffre RIEN localement : roundtrip SCRD cmd 0x13 → rend un HANDLE 16 o (réf. de contexte SEP), pas un bloc ~91 o chiffré (corrige §8.2). Reconstruction inverse = SEP sel 0x25 + 16 o.
+- Le bloc chiffré ~91 o de sbio 0x27/0x06 = fait PAR L'AP (AES-GCM CommonCrypto, KDF label "acm_transport"), clé dérivée d'un SEED = `ACMContextGetData(prop 0xd)` obtenu via scrd. AUCUNE clé constante locale NI clé SEP-scellée dans le chemin userland.
+- VERDICT : forme externe + contexte ACM = **constructibles côté AP (OUI)** ; aucun secret SEP non reproductible. Le seul préalable = celui déjà connu (keybag déverrouillé + contexte autorisé conditionnant la délivrance du seed/handle). → **enrôlement natif sans DFU reste la voie ; DFU = dernier recours.**
+- OUVERT (honnête) : (a) origine de prop 0xd (AP-posée vs SEP-scellée) = à trancher par xref `ACMContextSetData`/`_Exec_ACMContextGetData` dans kernel.macho ; (b) égalité octet "LACS externalize == 91 o sbio" non prouvée ; (c) ÉCART VERSION : cache dyld = macOS 26 (26B131), capture = 13.7.8 / kexts 27.2.1 → sélecteurs 0x13/0x25, prop 0xd, label "acm_transport" à REVÉRIFIER sur 13.7.8 avant usage octet. Rien `vérifié`.

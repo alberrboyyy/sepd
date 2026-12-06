@@ -305,5 +305,196 @@ puis des champs propres (VU) :
 
 *Reverseur, 2026-12-06. `source: kext` = `macos/kernel.macho` ; VU trace = `20261206-012002_…-enroll` (OOL inclus).
 Aucune clé/secret/credential/UUID/octet de contexte ACM extrait — formes et hashes tronqués uniquement.*
+
+---
+
+## 8. (2026-12-06) libACM désassemblé : construction credential + forme ACM + protocole scrd — le DFU n'est PAS requis pour la FORME (source: kext)
+
+2026-12-06 — reverseur (Opus 4.8, capstone). **Cible** : coreauthd / `AppleCredentialManager`. Le journal 2026-12-06
+concluait « forme octet du contexte ACM inconnue → DFU + capture OOL scrd obligatoire ». **Ce reverse corrige ce point** :
+le code **libACM est entièrement présent et symbolisé dans `macos/kernel.macho`** (kext `com.apple.driver.AppleCredentialManager` :
+les `_LibCall_*` = côté AP/client, les `_Exec_*`/`ProcessRawCommand` = côté SEP/serveur, les `_LibSer_*` = codec fil ;
+la lib est partagée AP↔SEP, donc les deux faces sont lisibles). coreauthd (`macos/extract/daemons_27.2.1/coreauthd`,
+slice arm64e) embarque **statiquement** cette lib (chaînes `AppleCredentialManager_ClientLibs/common/LibSerialization.c`,
+`LibCallBlock.c`, `CommonUtil.c`) mais est strippé — la logique haute (origine du credential) est dans le cache dyld
+(`LocalAuthenticationCredentialServices`), non désassemblée ici. **Portée FORME uniquement ; aucun octet de secret/
+credential/clé/entropie extrait.** Convention VU/INTERPRÉTÉ/INCONNU. `source: kext` = `macos/kernel.macho`.
+⚠️ Version : kernel = 26B131 (cache dyld même build) ; capture = 13.7.8 ; la STRUCTURE libACM est stable mais à revérifier.
+
+### 8.1 Credential 16 o — construit LOCALEMENT par l'AP (VU, décisif pour Q1)
+- `_LibCall_ACMCredentialCreate` @0xfffffe00092fc690 = **stub local** (`bti c ; b 0xfffffe00092c57ec` = tail-call vers un
+  allocateur) — **aucun aller-retour SEP** (pas de `blraa`/RMIO). Le credential est un **objet mémoire AP**.
+- `_LibCall_ACMCredentialSetProperty` @0xfffffe00092fc6f8 (VU) : dispatch sur l'ID de propriété (w1). Branche
+  **propriété `0x64`** : exige **longueur = 0x10 (16 o)** (`cmp x20,#0x10 ; b.ne err`), lit un **type** à `[cred+0]`
+  (valeurs 1/3/8), pose `len=0x10` à `[cred+0x64]` et **copie les 16 octets bruts à `[cred+0x68]`** — **aucune
+  dérivation/crypto** dans le setter ; les 16 o viennent **verbatim de l'appelant**. **VU.**
+- Donc : le credential 16 o est **100 % côté AP** (objet créé + valeur posée localement) ; il n'apparaît dans **aucune
+  réponse SEP** (recoupe §7.2 : c'est une ENTRÉE). Types VU (chaînes coreauthd) : `ACMCredentialDataAP`,
+  `…PasscodeValidated`, `…PasscodeValidated2`, `…BiometryMatched`, `…Signature` ; primitives `generateRandom`,
+  `crypto_generateRandomSaltLazily`.
+- **VERDICT Q1 — AP OUI.** La valeur 16 o est détenue/posée par l'AP, **jamais forgée par le SEP**. Son origine exacte
+  (nonce aléatoire local vs valeur liée à la validation passcode) est **INTERPRÉTÉE** (type `…DataAP`/`…PasscodeValidated`
+  + présence de `generateRandom` ⇒ très probablement un **identifiant de session généré par l'AP**, distinct du secret
+  6 o passcode de `verify_secret` blob#1, cf. §7.3) ; la preuve octet de l'origine est dans
+  `LocalAuthenticationCredentialServices` (cache dyld, non désassemblé). Dans TOUS les cas de figure, l'AP peut produire
+  cette valeur — rien ne la conditionne à une sortie SEP.
+
+### 8.2 Contexte ACM — handle MINTÉ PAR LE SEP via scrd, forme externe SÉRIALISÉE PAR L'AP (VU, Q2)
+- `_LibCall_ACMContextCreate` @0xfffffe00092fabc8 (VU) : fait un **appel RMIO** au transport (`blraa x24,x17`,
+  **sélecteur `w1=0x24`**, PAC disc `0xc82` ; `w4=0`, pas d'entrée), **fallback sélecteur `w1=1`** si le premier rend
+  `kACMErrorBadParameter`. La **réponse** (taille vérifiée = 0x15=21 o pour sel 0x24, 0x11=17 o pour sel 1) est un
+  **`ACMHandleWithPayload`** : **16 octets de handle** (`ldr q0,[resp+0] ; str q0,[handle]`) **+ u32** (`ldur w8,[resp+0x11]
+  ; str w8,[handle+0x10]`) + 1 octet d'état. Soit un **handle opaque de 20 o (0x14)**. → **le contexte est créé DANS le
+  SEP ; l'AP reçoit seulement un handle.** VU (asserts `*outSize >= sizeof(ACMCmdResponse_ContextCreate)`,
+  `inDataSize == sizeof(ACMHandle)`).
+- `_LibCall_ACMContexAddCredentialWithScope` @0xfffffe00092fb578 (VU) : **sérialise le credential** (via `0x92e303c`/
+  `0x92e3164`, buffer `<data>`) puis **appel RMIO sélecteur `w1=5`** avec ce blob → **le SEP reçoit la valeur 16 o du
+  credential** (liée au handle de contexte). VU.
+- `ACMContextGetExternalForm` : **n'est PAS un `_LibCall` kernel** (absente de la table RMIO) → c'est une fonction
+  **userland/libACM locale** qui **sérialise** le contexte en « forme externe » portable. Primitives voisines VU dans
+  coreauthd : `crypto_deriveKeyAndEncryptData` / `…Decrypt`, `ACMContextUnloadToImage`. → **la forme externe
+  (~91 o, le bloc +0x4c.. du 0x06/0x27, §7/§sbio_enroll 10.3) est FABRIQUÉE PAR L'AP** (sérialisation locale, segment
+  haut-entropie +0x97.. = très probablement chiffré/MAC via clé dérivée — INTERPRÉTÉ), **mais elle encapsule un handle
+  minté par le SEP** (scrd) et le credential 16 o AP.
+- **VERDICT Q2 — fabriqué-par : HYBRIDE.** Sérialisation = AP ; **handle de contexte = SEP (scrd obligatoire)**. L'AP ne
+  peut pas inventer le handle 16 o+u32 : il faut piloter scrd. Structure (VU) : handle = 16 o + u32 ; en-tête commande =
+  « SCRD » (§8.3) ; ACL = DER (constantes `___acm_der_key_*`, §2). **INCONNU** (cache dyld) : disposition exacte des ~91 o
+  de la forme externe et la clé de chiffrement de `crypto_deriveKeyAndEncryptData`.
+
+### 8.3 Protocole scrd (EP 0x0a) — format fil exploitable (VU, Q3)
+- **Endpoint** : `AppleCredentialManager::getSEPEndpoint` @0xfffffe00092f3c9c matche **`'sep-endpoint,scrd'`** sur
+  `AppleSEPManager` (VU) ; pont `ACMBridgeKernelService` avec `_sendBuf`/`_recvBuf`/`_sepContext.responseDataBuffer` (OOL).
+  → confirme le nom **scrd** (= EP 0x0a des docs/traces).
+- **Cadre commande** (`_LibCall_BuildCommand` @0xfffffe00092fa9c0, VU ; validé côté SEP par `ProcessRawCommand` :
+  `command->header == 'SCRD'`, `size >= sizeof(acm_command_t)`) — en-tête **8 octets** :
+  | offset | champ | VU |
+  |---|---|---|
+  | +0x00 | u32 magic **`'SCRD'`** (`0x53435244`) | VU |
+  | +0x04 | u8 catégorie (arg0) | VU |
+  | +0x05 | u8 commande (arg1) | VU |
+  | +0x06 | u8 sous-commande (arg2) | VU |
+  | +0x07 | u8 version = **1** | VU |
+  | +0x08.. | payload sérialisé (`_LibSer_*`) | VU |
+- **Appel transport RMIO** (VU) : `transport(x0=session, w1=sélecteur, w2=flags(=0), x3=inBuf, x4=inLen, x5=outBuf,
+  x6=&ioOutLen)`, PAC disc **`0xc82`** via `blraa`. **Sélecteurs VU** : **0x24** = ContextCreate (resp
+  `ACMCmdResponse_ContextCreate`, 21 o), **1** = ContextCreate fallback (17 o), **5** = AddCredentialWithScope.
+  Autres réponses VU : `…ContextCreateWithTracking`, `…QueryHandleExists(WithTracking)`.
+- **Codec** `_LibSer_*` (sérialise/désérialise/getsize par op) : `ContextCredentialGetProperty`, `RemoveCredentialByType`,
+  `DeleteContext`, `StorageSetData`/`StorageGetData`, `GetAclAuthMethod`… → format **plat/structuré** (LibSerialization.c),
+  pas un DER global (le DER n'est que l'ACL interne). → **assez pour qu'un driver natif construise/pilote scrd.**
+
+### 8.4 VERDICT STRATÉGIQUE (Q4) — enrôlement natif SANS DFU
+**OUI, atteignable sans DFU** — rien dans le chemin n'exige de rebooter macOS ni de capturer l'OOL scrd : **tout le
+protocole ACM/scrd est lisible dans `macos/kernel.macho`** (libACM symbolisé, les deux faces). Le DFU planifié (journal
+2026-12-06) n'apporterait qu'une **vérification octet** de la forme externe/clé de chiffrement (§8.2 INCONNU), pas un
+déblocage. Chemin natif concret (tout sur des endpoints déjà pilotés AP : scrd 0x0a, sks 0x12, sbio 0x08) :
+1. **scrd ContextCreate** (sel 0x24, fallback 1) → récupérer le **handle 20 o** minté par le SEP.
+2. **AP local** : `ACMCredentialCreate` + `SetProperty(0x64, 16 o)` → credential (valeur AP, §8.1).
+3. **sks `verify_secret` (0x21)** : { handle keybag, secret 6 o = passcode (DOIGT/HUMAIN), credential 16 o } → valide le
+   passcode et enregistre le credential (§7.3).
+4. **scrd AddCredentialWithScope** (sel 5) → lier le credential 16 o au contexte SEP.
+5. **AP local** : `ACMContextGetExternalForm` → le blob acmContext ~91 o (§8.2).
+6. **sbio** `0x03` (credential=token) → `0x27` (acmContext) → boucle poses `0x23/0x06/0x65/0x07/0x28/0x08/0x22` →
+   persistance catacomb 0x6c/0x37 + SAVE xART EP 0x13 (route éprouvée) + lockout 0x70 (cf. sbio_enroll §10).
+
+**Recours / verrous restants (honnête)** : (a) la **sérialisation octet exacte** de la forme externe et sa **clé de
+chiffrement** (`crypto_deriveKeyAndEncryptData`) sont INCONNUES ici (logique dans `LocalAuthenticationCredentialServices`,
+cache dyld — désassemblable **sans DFU**, prochaine cible) ; si la clé dérive d'un état keybag/SEP, la forme reste
+productible par l'AP qui détient libACM, mais à confirmer. (b) Le **passcode réel** (secret 6 o) = saisie humaine. (c) Le
+**déverrouillage keybag natif** (sks, jamais fait en écriture) reste le préalable dur (cf. journal, expérience A). (d)
+Écart de version 26B131↔13.7.8 à revérifier. → **Le DFU n'est donc PAS le seul recours** : la donnée manquante est
+atteignable par désassemblage du cache dyld (hors-ligne) + pilotage natif de scrd/sks (écriture SEP = `pending/` + go).
+**Rien ici n'est `vérifié`** (lecture binaire hors-ligne).
+
+*Reverseur, 2026-12-06. Protocole/forme uniquement. Aucun octet de credential/clé/secret/entropie/contexte ACM extrait.
+`source: kext` = `macos/kernel.macho` (bundle `com.apple.driver.AppleCredentialManager`).*
+
+---
+
+## 9. (2026-12-06) `LocalAuthenticationCredentialServices` désassemblé (cache dyld) — `ACMContextGetExternalForm` N'EST PAS un blob chiffré ~91 o : c'est un HANDLE 16 o ; CORRIGE §8.2 (source: dyld)
+
+2026-12-06 — reverseur (Opus 4.8, capstone). **Cible** : le framework **`LocalAuthenticationCredentialServices`**
+(libACM côté client, complet et symbolisé — 867 symboles, LC_SYMTAB non strippé) extrait du **cache dyld déjà présent**
+`macos/ipsw27/out/26B131__MacBookPro18,2/dyld_shared_cache_arm64e*`. Image mach-o @ unslid `0x2963D4000` (mapping global
+reconstruit depuis les 84 sous-caches). **Portée FORME/schéma uniquement ; aucun octet de clé/seed/credential/entropie
+extrait** — seules structures, tailles, sélecteurs et labels KDF (chaînes de constante, pas des secrets). Convention
+VU/INTERPRÉTÉ/INCONNU. `source: dyld` = ce cache. ⚠️ **Écart de version majeur** : cache = **build 26B131 (macOS 26.x)**,
+capture = **13.7.8**, kexts = 27.2.1 → l'**API `ACMContext*` est historiquement stable**, mais sélecteurs/offsets/format
+ci-dessous sont lus sur macOS 26 et **à revérifier sur 13.7.8** avant usage octet.
+
+### 9.1 Ce que fait réellement `ACMContextGetExternalForm` — VU (décisif, corrige §8.2)
+`_ACMContextGetExternalForm` @`0x2963e00d8` (VU, désassemblé) **ne sérialise rien localement et n'appelle aucun crypto** :
+1. `_init` (ouverture transport IOKit vers le kext `AppleCredentialManager`), puis
+2. `_performCommand(x0=ctx, w1=0x13, w2=0, x3=ctx, w4=0x10, …)` — `_performCommand` @`0x2963e8de0` construit une commande
+   **`'SCRD'`** via `_LibCall_BuildCommand` et l'envoie par `_ioKitTransport` au kext (recoupe §8.3) ;
+3. au retour, invoque le bloc de sortie du client avec une **longueur = `0x10` (16 octets)** (`mov w2,#0x10 ; blraa x9,x8`).
+→ **La « forme externe » d'un contexte ACM = un HANDLE opaque de 16 octets** (une référence), **PAS** un bloc sérialisé
+~91 o, **PAS** un blob chiffré. **VU.**
+
+Confirmation par l'inverse (côté kext, `macos/kernel.macho`) : `_LibCall_ACMContextCreateWithExternalForm`
+@`0xfffffe00092faf78` **exige une entrée de 16 o** (`cmp x24,#0x10 ; b.ne err`) et fait un **RMIO vers le SEP**
+(`mov w1,#0x25 ; mov x17,#0xc82 ; blraa x21,x17`, réponse taille 9) → le handle 16 o est **présenté au SEP** pour
+ré-attacher le contexte. **VU.** Donc la forme externe est une **référence mintée/validée par le SEP/kext**, non forgeable
+en dur par l'AP, mais **obtenue via scrd (EP 0x0a) qu'on pilote** — ce n'est pas un mur crypto, c'est un handle de session.
+
+> **Correction de §8.2** : l'hypothèse « `ACMContextGetExternalForm` sérialise ~91 o, probablement chiffrés via
+> `crypto_deriveKeyAndEncryptData` » est **FAUSSE pour cette fonction**. Les ~91 o observés en sbio 0x27/0x06 (§7, §sbio_enroll
+> 10.3) **ne sont pas** la forme externe libACM ; voir §9.3.
+
+### 9.2 Où vit réellement `crypto_deriveKeyAndEncryptData` — VU (xrefs)
+`_crypto_deriveKeyAndEncryptData` @`0x2963e6ecc` → `_crypto_encryptText` → **AES-GCM** (`_ccaes_gcm_encrypt_mode`,
+import VU) avec une clé **dérivée par KDF** (`_crypto_generateKeyFromSharedInfo`, label « shared info » constant
+**`"acm_transport"`** @`0x2963f0c42`, VU). **Seuls appelants (scan de xrefs, VU)** : `_ACMEncryptData`/`_ACMEncryptDataEx`
+(et symétrique `_ACMDecryptData*`). Ces wrappers **tail-call** `crypto_deriveKeyAndEncryptData` en **passant la clé de
+base comme ARGUMENT de l'appelant** (`ACMEncryptData` ne va chercher aucune clé : elle réordonne juste ses args, VU). →
+`crypto_deriveKeyAndEncryptData` est une primitive **« protéger des données sous une clé fournie par l'appelant »**, pas
+un sceau interne. **Elle n'est PAS utilisée par `ACMContextGetExternalForm`.** **VU.**
+
+### 9.3 Le vrai producteur du bloc chiffré (candidat aux ~91 o sbio) : le chemin LACS `externalize` — VU + INTERPRÉTÉ
+`-[LACSUnmanagedContext externalize]` @`0x2963d6328` (couche LocalAuthentication, au-dessus de libACM) mène à
+`-[… _encryptData:seed:externalizedContext:error:]` @`0x2963d6510`, qui **appelle `_ACMEncryptDataEx`** (donc
+AES-GCM, label `"acm_transport"`). **La CLÉ = le `seed`**, produit par `-[… _encryptionSeedForContext:error:]`
+@`0x2963d632c` = **`_ACMContextGetData(ctx, propriété 0xd)`** (VU). Or `ACMContextGetData` → `…GetDataEx` →
+**`_LibCall_ACMContextGetData`** @`0x2963ecf60` = **roundtrip kext/SEP** (VU), pas un calcul local.
+→ **INTERPRÉTÉ** : le bloc ACM auto-portant (~91 o) véhiculé vers le SEP en sbio 0x27/0x06 est ce **« contexte externalisé »
+LACS** : `AES-GCM( clé = KDF("acm_transport", seed), données = contexte sérialisé )`. **VU** : le chiffrement AES-GCM est
+exécuté **par l'AP** (CommonCrypto en process), et la clé **dérive d'un `seed` (prop 0xd) LU dans le contexte ACM** via un
+roundtrip kext/SEP. **INCONNU/non prouvé ici** : (a) l'égalité octet « bloc LACS externalize == ~91 o de sbio 0x27 » (pas
+de capture OOL scrd/LA ; taille et rôle concordent, c'est de l'INTERPRÉTÉ) ; (b) l'**origine exacte de la prop 0xd** —
+valeur posée par l'AP et stockée dans le contexte, ou graine scellée côté SEP liée à l'état authentifié du contexte.
+
+### 9.4 VERDICT (Q de la session) — chiffré O/N, clé d'où, constructible-AP O/N
+- **Structure de la « forme externe » `ACMContextGetExternalForm`** : **handle opaque de 16 octets** (référence de
+  contexte), rendu par roundtrip SCRD cmd `0x13` ; ré-importé via RMIO SEP sel `0x25` (entrée 16 o). **PAS de champs
+  sérialisés ~91 o, PAS de chiffrement.** **VU.**
+- **Chiffré ? Origine de la clé ?** Le **chiffrement AES-GCM existe mais ailleurs** : (i) API `ACMEncryptData` (clé =
+  argument de l'appelant, label `"acm_transport"`) ; (ii) chemin LACS `externalize` (clé = KDF du `seed` = prop 0xd lue
+  dans le contexte via roundtrip kext/SEP). **Aucune clé n'est en dur dans libACM** ; aucune primitive ne scelle sous une
+  clé purement locale constante. **VU** pour le mécanisme ; **INTERPRÉTÉ/INCONNU** pour savoir si le `seed` (prop 0xd) est
+  rejouable/obtenable hors d'un contexte authentifié.
+- **Constructible côté AP ?** **Le handle 16 o : NON en dur, OUI via scrd** (il faut le faire minter par le SEP — endpoint
+  qu'on pilote ; ce n'est pas un mur crypto). **Le bloc chiffré LACS : OUI si l'AP obtient le `seed`** — l'AES-GCM
+  (CommonCrypto + KDF `"acm_transport"`) est 100 % reproductible côté AP/Linux ; le seul intrant non-local est le `seed`
+  (prop 0xd), **lisible via scrd `ACMContextGetData` sur un contexte vivant** (ce que coreauthd fait en process). → **Pas
+  de clé SEP-scellée non-reproductible dans le chemin userland libACM** : la « clé » est un `seed` de contexte récupéré
+  sur scrd (pilotable). **VERDICT : constructible-AP = OUI**, à condition de piloter scrd pour (a) créer/peupler le
+  contexte, (b) lire la prop 0xd, puis reproduire localement KDF+AES-GCM. **Le mur n'est donc PAS « une clé de chiffrement
+  SEP »** ; c'est le **préalable déjà connu** (keybag déverrouillé + état de contexte autorisé) qui conditionne la
+  délivrance du `seed`/handle. Rien de NOUVEAU comme verrou crypto. **INTERPRÉTÉ** (non tranché matériel).
+- **Écart de version 26B131 ↔ 13.7.8** : sélecteurs (0x13/0x25), prop 0xd, label `"acm_transport"`, taille handle 16 o
+  sont lus sur **macOS 26** → **à revérifier sur 13.7.8** (l'API est stable mais les sélecteurs/offsets ont pu bouger).
+
+### 9.5 Points ouverts honnêtes
+- Égalité octet « bloc LACS externalize == ~91 o du sbio 0x27 » = **non prouvée** (INTERPRÉTÉ ; demanderait une capture
+  OOL scrd/LA ou le désassemblage de `biometrickitd`/`LocalAuthentication` côté assembleur du contexte sbio).
+- **Origine de la prop 0xd (le `seed`)** = **INCONNU** : AP-posée vs SEP-scellée. Trancher cela confirmerait/infirmerait
+  définitivement « constructible-AP ». Prochaine cible lisible hors-ligne : xrefs de `ACMContextSetData`/`_Exec_ACMContextGetData`
+  (dans `macos/kernel.macho`) pour voir si 0xd est produite par le SEP.
+- Rien ici n'est `vérifié` (lecture binaire hors-ligne). Tout fait est `source: dyld` (ce cache) ou `source: kext`
+  (`macos/kernel.macho`), VU ou INTERPRÉTÉ comme marqué.
+
+*Reverseur, 2026-12-06. Forme/schéma uniquement. Aucun octet de seed/clé/credential/entropie/contexte ACM extrait
+(uniquement sélecteurs, tailles, et le label KDF constant `"acm_transport"`). `source: dyld` =
+`macos/ipsw27/out/26B131__MacBookPro18,2/dyld_shared_cache_arm64e*` (image `LocalAuthenticationCredentialServices`).*
 </content>
 </invoke>
