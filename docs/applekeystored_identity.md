@@ -714,15 +714,22 @@ CONTREDIT les §8/§9 ci-dessus sur plusieurs points.** Les §8/§9 restent vali
 |---|---|---|
 | discriminant @0x54 | **4** (variante 4) | **1** (variante 1) |
 | handle_y @0x58 | 0 | résidu, **ignoré** (mettre 0) |
-| classe @0x60 | 1 (ou A..D) | **0xffffffff (-1)** |
-| field2 @0x64 | 0 | 0 |
+| mot @0x60 | classe = 1 (ou A..D) | **0** |
+| mot @0x64 | field2 = 0 | **0xffffffff (-1)** |
 | blobs | 3 vides + fv_data vide + u64 final | **blob1 = {len, short name} NON vide** + blob2 vide |
 | longueur totale | 0x80 | **0x78** (pour un nom de 6 o) |
 | handle rendu (réponse) | OOL 0x6c | **OOL 0x58** |
 
 **Le -0xb (BadArgument) des essais J10→J13 est expliqué et tranché** : la §9.4 avait DÉDUIT « le create exige un blob
 de données non vide » — **CONFIRMÉ (source: trace)** : blob1 = le **short name du compte** ("anjali", 6 o). Nos blobs
-vides + mauvaise variante (4) + mauvaise classe (1 au lieu de -1) cumulaient les causes de rejet.
+vides + mauvaise variante (4) + mauvais mots 0x60/0x64 cumulaient les causes de rejet.
+
+**CORRECTION J15 (2026-12-06) — les deux mots 0x60/0x64 étaient INVERSÉS dans la 1re version de ce tableau.** Au
+hexdump d'un `create_keybag` qui RÉUSSIT (`traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll/sep.log.ool/001759_12_A.bin`,
+little-endian, ground truth) : **0x60 = 0x00000000** et **0x64 = 0xffffffff (= -1)**. La 1re rédaction avait mis le -1
+en 0x60 et le 0 en 0x64 (colonnes permutées) ; J14 a émis cette version et a été refusé -0xb sur matériel. Le pilote
+natif pose désormais **0x60 = 0, 0x64 = 0xffffffff** (`sep-proto::sks_keybag` constantes `CKB_0X60`/`CKB_0X64`,
+`docs/sks_native_plan.md` §J15).
 
 **`make_system_keybag` (TAG 0x0d) — correction §6.3/§7** : capture 13.7.8 (seq 1765) = state@0x54=**0** (pas 1),
 handle@0x60=1, **type@0x64 = -502 = -(uid)** (pas un type dérivé opaque ; formule VU = **-uid**, cohérent keybags

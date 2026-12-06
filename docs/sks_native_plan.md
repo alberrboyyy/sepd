@@ -651,3 +651,118 @@ le short name macOS ; le reverse l'INTERPRÈTE comme un simple label non vide (d
 SEP **lie l'enrôlement au short-name/-uid exact** posé à la création, il faudra le bon (docs/applekeystored_identity.md
 §11). (b) `copy_keybag` est-il OBLIGATOIRE entre create et make_system (VU dans la séquence, pas prouvé requis). (c) les
 champs exacts du corps `copy_keybag` (DÉDUIT de la longueur 0x64).
+
+## J15 : contexte avant create_keybag — relecture octet-à-octet de la fenêtre 03 (2026-12-06)
+
+Agent reverseur (Opus 4.8), lecture seule de `traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll/` (`sep.log` +
+OOL `sep.log.ool/`). Confronte le `create_keybag` RÉUSSI de macOS (seq 1759, `001759_12_A.bin`, EP 0x12 TAG 0x01 TYPE
+0x61 PARAM 0 DATA 0x00780000) à NOTRE requête refusée (`logs/20261206-043709_j14-sks-create-keybag-real/`
+`sks_sweep_01_albert_request.bin`, -0xb). **`source: trace`** sauf mention contraire.
+
+### J15.1 Séquence SKS fenêtre 03, du login « anjali » au create_keybag — VU
+Mark `03_login_newaccount` = 1796516865.64 ; 1re op SKS = seq ~1711 (TYPE 0x48). Ops (TYPE = compteur txn ; TAG = op ;
+len = DATA>>16 ; PARAM resp) juste avant create_keybag :
+
+| TYPE | TAG req → resp | len req/resp | PARAM resp | rôle (INTERPRÉTÉ, croise §1.4 / sks_protocol.md) |
+|---|---|---|---|---|
+| 0x48 | 0x48 → 0xc8 | 0x124 / 0x110 | 0x00 | `fv_get_blob_state` |
+| 0x49 | 0x41 → 0xc1 | 0x1c8 / 0xa0 | 0x00 | **déverrouillage keybag login (passcode)** ; déclenche notifs SEP→AP `TAG 0x00` (unlock, DATA=handle) + `0x09` |
+| 0x4a-0x50 | 0x04 ×6, 0x48 | 0x6c / — | 0xfd | série `0x04` (resp PARAM 0xfd = « rien/ok vide »), 1× `fv_get_blob_state` |
+| 0x51 | 0x21 → 0xa1 | 0x7c / — | 0xff | op PARAM 0xff (bénin) |
+| 0x52-0x59 | 0x19 ×8 | 0x68 / — | 0xfd | poll `get_device_state` |
+| 0x5a-0x5b | 0x48 ×2 → 0xc8 | 0x124,0x230 / 0x110 | 0x00 | `fv_get_blob_state` |
+| 0x5c | 0x19 | 0x68 | 0xfd | poll |
+| 0x5d-0x60 | **0x04 ×4** → 0x84 | 0x6c / — | 0xfd | **les 4 dernières ops avant create ; elles ÉCRIVENT le tampon A** |
+| **0x61** | **0x01 → 0x81** | **0x78 / 0x5c** | **0x00** | **`create_keybag` — SUCCÈS**, handle rendu = 1 (resp @0x58) |
+
+L'op qui précède immédiatement create_keybag et laisse le tampon A dans son état final = **seq 1755 (TAG 0x04 TYPE
+0x5f)** puis seq 1757 (TAG 0x04 TYPE 0x60, qui ne réécrit QUE l'en-tête 0x04/0x18).
+
+### J15.2 Décodage octet-à-octet du create_keybag macOS (seq 1759) vs NOTRE requête — VU (décisif)
+En-tête IPC v2 (0x00..0x50) : L=0x50, version 2, condensé @0x04, ts @0x18, puis **champs identité** uniqueid@0x2c=0x1a0,
+uid@0x34=0x186a1, cdhash@0x38 (20 o). Corps (DATA len 0x78) :
+
+| offset | macOS seq 1759 (accepté) | NOTRE requête (refusée -0xb) | verdict |
+|---|---|---|---|
+| 0x50 état | 0 | 0 | OK |
+| 0x54 discriminant | **1** | 1 | OK (variante 1, cf. §11 identity) |
+| **0x58 u64 (handle_y)** | **0x2db5b3bb4fa8e750** (NON NUL) | **0** | **DIFFÈRE** |
+| **0x60 u32** | **0** | **0xffffffff (-1)** | **DIFFÈRE — INVERSÉ** |
+| **0x64 u32** | **0xffffffff (-1)** | **0** | **DIFFÈRE — INVERSÉ** |
+| 0x68 u32 (blob len) | 6 | 6 | OK |
+| 0x6c blob | « anjali » | « albert » | OK (label, §J15.4) |
+
+⇒ **NOTRE requête a TROIS écarts, pas un.** Le plus net et le plus sûrement forgeable : **0x60 et 0x64 sont INVERSÉS**
+— macOS pose **0x60 = 0** et **0x64 = 0xffffffff (-1)** ; notre driver pose l'inverse (−1 en 0x60, 0 en 0x64). Cet écart
+vient d'une **erreur de la table §11 de `applekeystored_identity.md`** (« classe @0x60 = -1, field2 @0x64 = 0 »), qui est
+**contredite par les octets** : le −1 est en **0x64**, pas en 0x60. (Correction à porter dans `applekeystored_identity.md`
+§11 : les colonnes 0x60/0x64 sont permutées.)
+
+### J15.3 Que valait VRAIMENT 0x58 (handle_y) au moment du create_keybag ? — VU + INTERPRÉTÉ
+**VU** : `001759_12_A.bin` +0x58 = `50 e7 a8 4f bb b3 b5 2d` = **0x2db5b3bb4fa8e750** (non nul). Le champ `changed=` du
+tracer pour seq 1759 = `0x4,0x18,0x54,0x60,0x68,0x6c` : **le codec create_keybag N'A PAS écrit 0x58 NI 0x64** — les deux
+sont **RÉSIDUELS**, hérités de l'op précédente (seq 1755/1757 TAG 0x04, qui portaient déjà 0x58=…e750 et 0x64=-1).
+macOS ne pose donc PAS délibérément handle_y pour le create : il s'appuie sur le résidu du tampon A réutilisé.
+
+**Origine de la valeur …e750 — VU** : ce handle (et toute la famille `0x2db5b3bb4fa8exxx`) n'apparaît **QUE dans des
+tampons A (requêtes AP→SEP), à l'offset 0x58, JAMAIS dans un tampon B (réponse)** — recherche exhaustive : 1593 fichiers
+A, 0 fichier B. ⇒ **handle_y est un token/pointeur généré côté AP (noyau macOS)**, pas un handle rendu par le SEP. Il
+**varie par op** (seq 1741/1743 `fv_get_blob_state` : …e621/…e8b0 ; seq 1749 `get_device_state` : …e6bd ; seq 1751-1757
+TAG 0x04 : …e750) : ce sont des pointeurs d'objets AP distincts. Le …e750 du create est juste celui laissé par les TAG
+0x04 qui précèdent. Il est **long-vécu** (déjà utilisé seq 590, phase login admin, ~385 s avant), pas per-login.
+
+**INTERPRÉTÉ (non tranchable au seul binaire/trace)** : comme macOS laisse 0x58 en résidu, **on ne peut PAS prouver que
+le handler SEP de `create_keybag` variante 1 LIT 0x58**. Deux lectures possibles : (a) le SEP l'ignore pour cette
+variante (alors notre 0 est sans effet, et le -0xb vient de l'inversion 0x60/0x64) ; (b) le SEP lit 0x58 et exige
+non-nul (alors notre 0 est une 2e cause). La trace ne départage pas. L'hypothèse J14 « handle_y nul = cause du -0xb »
+est donc **plausible mais NON isolée** : l'inversion 0x60/0x64 est une cause au moins aussi probable et certainement un
+bug de notre côté.
+
+### J15.4 Ce que le driver doit émettre — recommandation graduée
+1. **CORRIGER l'inversion (priorité 1, certain)** : poser **0x60 = 0** et **0x64 = 0xffffffff (-1)**. Notre driver a
+   exactement l'inverse. C'est un bug franc (table §11 permutée). À lui seul il peut expliquer le -0xb : si 0x64 = -1
+   est l'argument « handle parent = aucun / créer à neuf » (cohérent avec le struct libaks `aks_create_bag` word1 = -1,
+   §11.1), alors notre 0 en 0x64 = « handle parent 0 » = argument invalide = BadArgument.
+2. **Poser handle_y @0x58 non-nul (priorité 2, prudent)** : reproduire le motif macOS (0x58 ≠ 0). On ne peut PAS rejouer
+   le pointeur AP exact (…e750, non reproductible, non rendu par le SEP). Valeur candidate = **1** (le SEP a ACCEPTÉ
+   0x58 = 1 à notre getcap/setenv, `sks_protocol.md` §1.6/§1.7) ou **-1**. Coût nul, supprime le 2e écart.
+3. **PAS besoin de rejouer les ops de la fenêtre 03** (unlock 0x41, 0x04, 0x48, 0x19…) : ce sont des services de login
+   macOS ; create_keybag n'en dépend que via le **résidu de tampon** (0x58/0x64), qu'on reproduit en écrivant
+   explicitement les bons octets. (INTERPRÉTÉ — si après 1+2 le -0xb persiste, réévaluer : un prérequis de session
+   réel, p.ex. un déverrouillage keybag TAG 0x41 préalable, redeviendrait candidat.)
+4. Si -0xb persiste après 1+2 : suspects suivants = **champs identité** (uniqueid/uid de l'en-tête ; nous 0/1000, macOS
+   0x1a0/0x186a1 — self-cohérents via le condensé, donc peu probables sauf politique SEP), ou un contexte d'identité
+   que seul macOS pose (piste « macOS crée+enrôle, Linux SERT » via `copy_keybag`).
+
+Le blob « anjali » = short name du compte (VU) ; notre « albert » est un label non vide de même forme → **pas** une
+cause du -0xb (reste l'INCONNU §11 : le SEP lie-t-il l'enrôlement au short-name/-uid exact ?).
+
+### J15.5 Points ouverts (honnêtes)
+- Le handler SEP de `create_keybag` v1 lit-il 0x58 (handle_y) ? **INCONNU** (macOS le laisse en résidu → indécidable
+  par trace). → tranché seulement par un run matériel avec 0x60/0x64 corrigés ET 0x58 non-nul.
+- Un déverrouillage keybag (TAG 0x41) est-il un prérequis de session pour create_keybag ? **INCONNU** (présent dans la
+  fenêtre 03 macOS mais non prouvé requis).
+- L'op qui ÉTABLIT le pointeur handle_y côté AP (avant seq 590) n'est **pas capturée** (OOL 0x12 démarre seq ~580) ; de
+  toute façon c'est un pointeur noyau macOS non reproductible — non pertinent pour forger la requête.
+
+### J15.6 Code J15 (fix appliqué, 2026-12-06) — agent driver
+Les recommandations J15.4 (1 et 2) sont **implémentées** :
+- **Inversion 0x60/0x64 corrigée (priorité 1).** `sep-proto::sks_keybag` pose désormais **0x60 = 0** et
+  **0x64 = 0xffffffff**, via les constantes nommées `CKB_0X60 = 0` / `CKB_0X64 = 0xffffffff` (commentaire « VU trace
+  001759_12_A.bin 2026-12-06, ground truth »). `encode_createkeybag` et la porte noyau `check_createkeybag` sont
+  alignées (la porte refuse tout 0x60 ≠ 0 et tout 0x64 ≠ 0xffffffff). Longueur **0x78**, discriminant **0x54 = 1**,
+  état **0x50 = 0**, handle rendu lu à **réponse +0x58** : inchangés. Table §11 de `applekeystored_identity.md` corrigée
+  (colonnes 0x60/0x64 permutées).
+- **handle_y balayable (priorité 2, filet).** Le sweep `sks-setenv run --sweep` (allow_sks=8) fixe le compte à
+  **« albert »** et **itère `handle_y` (OOL 0x58) sur {0, 1, 0xffffffffffffffff (= -1)}**, STOP au 1er PARAM 0 (verrou
+  « jamais plus d'UN keybag » conservé : stop au 1er succès). 0 d'abord (le reverse pense qu'il suffit une fois
+  l'inversion corrigée), puis 1, puis -1. Le re-armement sur échec est bénin (0 SAVE, VU J9-J13). Le noyau envoie chaque
+  create avec le compteur de transaction incrémenté (3, 4, 5) comme TYPE mailbox.
+- **Tests hors matériel** : `cargo test` vert pour `sep-proto` (21 tests `sks_keybag`, dont la vérification octet-à-octet
+  que l'encodage donne **0x60 = 0 / 0x64 = 0xffffffff**, longueur 0x78, et la reconstruction indépendante Python/hashlib
+  `scratchpad/kbvec_j15.py` → condensé `87ab8484ea074ce566887524d19ade27`, sha256
+  `bdc7a1e1fe3f560b81870456f3e3f512f0ce2991a4c6849e05fd96c759a008e5`) et `sks-setenv` (4 tests). Clippy propre pour
+  `sks-setenv` (sep-proto : 1 warning `manual_range_contains` préexistant, hors scope). **Pas de `.ko` compilé ici** :
+  rebuild sur ALARM contre l'arbre 7.3.7 (J18).
+- **Script** : `pending/j15_sks_create_keybag_fixed.sh` (copie de `j14`, WANT_KO/WANT_TOOL à remplir après build ALARM).
+  Classe = écriture SEP ; 1er run = **go d'Albert**.

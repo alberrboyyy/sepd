@@ -256,31 +256,34 @@ fn build_createkeybag(o: &Opts) -> Result<[u8; proto_kb::CKB_LEN], String> {
         .map_err(|e| format!("create_keybag : {e}"))
 }
 
-/// J14 sweep list of candidate ACCOUNT short names (5..=8 bytes), in the order to try. The real constraint is only
-/// "non-empty" (reverse 2026-12-06); whether the SEP binds enrolment to the exact short name is INCONNU, so the sweep
-/// tries a few plausible labels (the ALARM username first) and STOPS at the first PARAM 0.
-fn sweep_accounts() -> Vec<Vec<u8>> {
-    // Albert 2026-12-06 : 1er run create-only = UN SEUL nom de compte, « albert » (son user ALARM).
-    // On n'essaie pas d'autres labels : un seul create_keybag émis, stop. (Les fallbacks viendront si besoin.)
-    [b"albert"].iter().map(|a| a.to_vec()).collect()
+/// J15 sweep: the account short name is FIXED to « albert » (Albert's ALARM user); the dimension swept is `handle_y`
+/// (OOL 0x58). The J14 failure was the inverted 0x60/0x64 words (fixed in `sks_keybag`), NOT handle_y — but since 0x58
+/// carried a non-reproducible AP pointer on macOS, handle_y is the filet: try a few plausible values and STOP at the
+/// first PARAM 0.
+const SWEEP_ACCOUNT: &[u8] = b"albert";
+
+/// J15 sweep list of candidate `handle_y` values (OOL 0x58), in the order to try: 0 first (the reverse expects 0 to
+/// suffice once the 0x60/0x64 inversion is fixed), then 1, then 0xffffffffffffffff (= -1). STOP at the first PARAM 0.
+fn sweep_handle_ys() -> Vec<u64> {
+    vec![0, 1, u64::MAX]
 }
 
-/// J14: builds one create_keybag sweep record for the given account short name. create_keybag carries NO secret;
-/// `handle_y` is the usual default (0). The kernel gate (`check_createkeybag`) accepts any non-empty 5..=8-byte name.
-fn build_createkeybag_sweep(o: &Opts, account: &[u8]) -> Result<[u8; proto_kb::CKB_LEN], String> {
-    proto_kb::encode_createkeybag(&keybag_fields(ts_us(o)?, o.uniqueid, o.uid, o.cdhash), o.handle_y, account)
+/// J15: builds one create_keybag sweep record for the FIXED account « albert » and the given `handle_y`. create_keybag
+/// carries NO secret; the kernel gate (`check_createkeybag`) accepts any non-empty 5..=8-byte name and any handle_y.
+fn build_createkeybag_sweep(o: &Opts, handle_y: u64) -> Result<[u8; proto_kb::CKB_LEN], String> {
+    proto_kb::encode_createkeybag(&keybag_fields(ts_us(o)?, o.uniqueid, o.uid, o.cdhash), handle_y, SWEEP_ACCOUNT)
         .map_err(|e| format!("create_keybag (balayage) : {e}"))
 }
 
-/// J14: one-line verdict for a sweep iteration.
-fn describe_sweep_line(n: usize, account: &[u8], v: &sks_setenv::CreatekeybagVerdict, raw: u64) -> String {
+/// J15: one-line verdict for a sweep iteration (account fixed, handle_y swept).
+fn describe_sweep_line(n: usize, handle_y: u64, v: &sks_setenv::CreatekeybagVerdict, raw: u64) -> String {
     use sks_setenv::CreatekeybagVerdict as V;
-    let a = String::from_utf8_lossy(account);
+    let a = String::from_utf8_lossy(SWEEP_ACCOUNT);
     match v {
-        V::Handle(h) => format!("create sweep n°{n} (account=\"{a}\") → SUCCÈS PARAM=0 handle={h:#010x} mot {raw:#018x}\n"),
-        V::Refus(r) => format!("create sweep n°{n} (account=\"{a}\") → ÉCHEC ({r}) mot {raw:#018x}\n"),
-        V::Silence => format!("create sweep n°{n} (account=\"{a}\") → SILENCE\n"),
-        V::NotSent => format!("create sweep n°{n} (account=\"{a}\") → NON ENVOYÉ\n"),
+        V::Handle(h) => format!("create sweep n°{n} (account=\"{a}\" handle_y={handle_y:#018x}) → SUCCÈS PARAM=0 handle={h:#010x} mot {raw:#018x}\n"),
+        V::Refus(r) => format!("create sweep n°{n} (account=\"{a}\" handle_y={handle_y:#018x}) → ÉCHEC ({r}) mot {raw:#018x}\n"),
+        V::Silence => format!("create sweep n°{n} (account=\"{a}\" handle_y={handle_y:#018x}) → SILENCE\n"),
+        V::NotSent => format!("create sweep n°{n} (account=\"{a}\" handle_y={handle_y:#018x}) → NON ENVOYÉ\n"),
     }
 }
 
@@ -408,19 +411,21 @@ fn run(o: &Opts) -> Result<i32, String> {
         if !se_accepted {
             return Err("set_env non ACCEPTÉ : balayage create_keybag impossible (rien envoyé)".into());
         }
-        let accounts = sweep_accounts();
-        log(&format!("balayage create_keybag : {} nom(s) de compte à essayer, STOP au 1er PARAM 0", accounts.len()));
-        for (i, account) in accounts.iter().enumerate() {
-            let account = account.as_slice();
+        let handle_ys = sweep_handle_ys();
+        let aname = String::from_utf8_lossy(SWEEP_ACCOUNT);
+        log(&format!(
+            "balayage create_keybag : compte « {aname} » fixe, {} valeur(s) de handle_y à essayer {{0, 1, -1}}, STOP au 1er PARAM 0",
+            handle_ys.len()
+        ));
+        for (i, &handle_y) in handle_ys.iter().enumerate() {
             let n = i + 1;
-            let aname = String::from_utf8_lossy(account);
-            let label = format!("create_keybag balayage n°{n} (account=\"{aname}\")");
-            let accepted = write_request(&mut f, &mut || build_createkeybag_sweep(o, account).map(|b| b.to_vec()), deadline, &label)?;
+            let label = format!("create_keybag balayage n°{n} (account=\"{aname}\" handle_y={handle_y:#018x})");
+            let accepted = write_request(&mut f, &mut || build_createkeybag_sweep(o, handle_y).map(|b| b.to_vec()), deadline, &label)?;
             if !accepted {
                 log("le noyau n'attend plus de create_keybag (balayage terminé côté noyau : succès antérieur ou liste close) : arrêt");
                 return Ok(1);
             }
-            save(&o.out_dir, &format!("sks_sweep_{n:02}_{aname}_request.bin"), &build_createkeybag_sweep(o, account)?);
+            save(&o.out_dir, &format!("sks_sweep_{n:02}_hy{handle_y:016x}_request.bin"), &build_createkeybag_sweep(o, handle_y)?);
             // Read ONE per-iteration outcome record (blocks until the kernel got the paired reply / silence).
             let mut rec = vec![0u8; sks_ipc::OUT_SIZE];
             let nr = f.read(&mut rec).map_err(|e| format!("lecture du verdict balayage n°{n} : {e}"))?;
@@ -431,17 +436,17 @@ fn run(o: &Opts) -> Result<i32, String> {
             if nr < sks_ipc::OUT_SIZE {
                 return Err(format!("verdict balayage n°{n} trop court ({nr} o < {} o) : /dev/sep_sks pas en mode allow_sks=8", sks_ipc::OUT_SIZE));
             }
-            save(&o.out_dir, &format!("sks_sweep_{n:02}_{aname}_outcome.bin"), &rec);
+            save(&o.out_dir, &format!("sks_sweep_{n:02}_hy{handle_y:016x}_outcome.bin"), &rec);
             // Verdict ty-agnostique : le compteur de transaction incrémente par create (3, 4, 5, …), et le noyau a déjà
             // apparié la réponse sur ce compteur ; côté outil on ne vérifie pas le TYPE exact.
             let (v, raw, _snap) = createkeybag_sweep_verdict(&rec)?;
-            print!("{}", describe_sweep_line(n, account, &v, raw));
+            print!("{}", describe_sweep_line(n, handle_y, &v, raw));
             if let sks_setenv::CreatekeybagVerdict::Handle(h) = v {
-                log(&format!("BALAYAGE SUCCÈS : account=\"{aname}\" → handle={h:#010x} (STOP, aucun make_system, 1 keybag)"));
+                log(&format!("BALAYAGE SUCCÈS : account=\"{aname}\" handle_y={handle_y:#018x} → handle={h:#010x} (STOP, aucun make_system, 1 keybag)"));
                 return Ok(0);
             }
         }
-        log("balayage terminé : tous les noms ont échoué (aucun PARAM 0) ; le noyau passe au 0x73 (aucun keybag créé)");
+        log("balayage terminé : tous les handle_y ont échoué (aucun PARAM 0) ; le noyau passe au 0x73 (aucun keybag créé)");
         return Ok(1);
     }
     // 3) null_d_key (--nulldkey, allow_sks=4): the kernel accepts it only once set_env was ACCEPTÉ; the two

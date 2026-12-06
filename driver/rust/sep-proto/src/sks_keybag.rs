@@ -17,7 +17,7 @@
 //!
 //! **Byte layout — VU capture 2026-12-06 (little-endian; bodies after the 0x54-byte IPC v2 header):**
 //!   - `create_keybag` (0x78 bytes for a 6-byte name, DATA 0x00780000): discriminant/state u32 = 1 @0x54, handle_y u64 =
-//!     0 @0x58, parent u32 = 0xffffffff @0x60 ("no parent"), field2 u32 = 0 @0x64, blob1 {len @0x68 = name length, data
+//!     0 @0x58, word @0x60 = 0, word @0x64 = 0xffffffff (= -1), blob1 {len @0x68 = name length, data
 //!     @0x6c = account short name}, blob2 len u32 = 0 (empty) as the last field. Reply TAG 0x81 PARAM 0 → the SEP handle
 //!     (= 1 in the capture) at OOL B +0x58.
 //!   - `copy_keybag` (0x64 bytes, DATA 0x00640000): header + state 0 + handle_y u64 + handle u32 @0x60 (the create
@@ -27,8 +27,9 @@
 //!     the create handle @0x60, neg_uid u32 @0x64 (two's complement of the account uid; 0xfffffe0a for uid 502), blob
 //!     len u32 = 0 @0x68 (EMPTY — NO uuid). Reply TAG 0x8d PARAM 0 = marked system.
 //!
-//! The two NAMED constants `CKB_DISCRIMINANT` (1) and `CKB_PARENT` (0xffffffff) are flagged "VU capture 2026-12-06, à
-//! confirmer avec le reverse" so they are trivial to adjust should the reverse revise them.
+//! The NAMED constants `CKB_DISCRIMINANT` (1 @0x54), `CKB_0X60` (0 @0x60) and `CKB_0X64` (0xffffffff @0x64) are flagged
+//! "VU trace 001759_12_A.bin 2026-12-06, ground truth" so they are trivial to adjust should the reverse revise them.
+//! J15 note: J14 had 0x60/0x64 PERMUTED (0xffffffff @0x60, 0 @0x64) and was refused -0xb — fixed here.
 //!
 //! **Userland inputs** (free, NOT checked in value by the kernel gate): the account short name (blob1 of `create_keybag`,
 //! any NON-EMPTY label — the capture's was the macOS short name; under Linux it is the ALARM username, a parameter), the
@@ -60,9 +61,9 @@ pub const UUID_LEN: usize = 16;
 // ACCEPTED, reply PARAM 0, handle 1). It SUPERSEDES the former "variant 4" skeleton (3 empty blobs + fv_data + final
 // u64), which was §8's reading of the AP kernelcache and is WRONG for 13.7.8. Body after the 0x54-byte IPC header:
 //   0x54 u32 = CKB_DISCRIMINANT (1)   — VU capture 2026-12-06 (was 4); a NAMED constant, easy to adjust with the reverse
-//   0x58 u64 = handle_y (0 on macOS: residual; a userland input here, default 0)
-//   0x60 u32 = CKB_PARENT (0xffffffff) — VU capture 2026-12-06 ("class = -1, no parent"); NAMED, easy to adjust
-//   0x64 u32 = 0 (field2, reserved)
+//   0x58 u64 = handle_y (0 on macOS: residual; a userland input here, swept over {0, 1, -1} in J15)
+//   0x60 u32 = CKB_0X60 (0)            — VU trace 001759_12_A.bin 2026-12-06, ground truth; NAMED, easy to adjust
+//   0x64 u32 = CKB_0X64 (0xffffffff)   — VU trace 001759_12_A.bin 2026-12-06, ground truth (J14 had 0x60/0x64 SWAPPED)
 //   0x68 u32 = blob1 length = len(account short name)
 //   0x6c     = blob1 data   = the account short name (any NON-EMPTY label; "anjali" in the capture), 4-byte aligned
 //   then u32 = 0 (blob2 length, EMPTY) → END. NO 3rd blob, NO fv_data, NO final u64.
@@ -83,12 +84,16 @@ pub const CKB_DATA: u32 = (CKB_LEN as u32) << 16;
 /// Discriminant / state word (OOL 0x54). VU capture 2026-12-06 = **1** (NOT the 4 the AP-kernelcache §8 predicted —
 /// that "variant 4" reading is wrong for 13.7.8). NAMED so it is trivial to adjust if the reverse revises it.
 pub const CKB_DISCRIMINANT: u32 = 1;
-/// Parent/class word (OOL 0x60). VU capture 2026-12-06 = **0xffffffff** ("class = -1, no parent keybag"). NAMED,
-/// trivial to adjust. (The former `class`/`field2` pair and the J13 sweep over them are RETIRED by this real decode.)
-pub const CKB_PARENT: u32 = 0xffff_ffff;
-/// Reserved u32 (OOL 0x64): 0 (no field2 in the real body).
-pub const OFF_CKB_FIELD2: usize = 0x64;
-pub const OFF_CKB_PARENT: usize = 0x60;
+/// Word at OOL 0x60. VU trace `001759_12_A.bin` 2026-12-06, ground truth (a create_keybag the SEP ACCEPTED) = **0**.
+/// J15 FIX: J14 sent 0xffffffff here and 0 at 0x64 — the two u32 were PERMUTED (an error of
+/// `applekeystored_identity.md` §11, columns 0x60/0x64 inverted) → refused -0xb on hardware. The ground-truth hexdump
+/// has 0x60 = 0 and 0x64 = 0xffffffff.
+pub const CKB_0X60: u32 = 0;
+/// Word at OOL 0x64. VU trace `001759_12_A.bin` 2026-12-06, ground truth = **0xffffffff** (= -1). See CKB_0X60 for the
+/// J15 swap fix.
+pub const CKB_0X64: u32 = 0xffff_ffff;
+pub const OFF_CKB_0X60: usize = 0x60;
+pub const OFF_CKB_0X64: usize = 0x64;
 /// blob1 length (OOL 0x68) = account short-name length.
 pub const OFF_CKB_BLOBLEN: usize = 0x68;
 /// blob1 data (OOL 0x6c) = the account short name (userland input, 4-byte aligned, zero-padded).
@@ -275,8 +280,8 @@ pub fn encode_createkeybag(f: &KeybagFields, handle_y: u64, account: &[u8]) -> R
     write_header(&mut b, f);
     b[OFF_STATE..OFF_STATE + 4].copy_from_slice(&CKB_DISCRIMINANT.to_le_bytes()); // discriminant = 1 (VU capture)
     b[OFF_HANDLE_Y..OFF_HANDLE_Y + 8].copy_from_slice(&handle_y.to_le_bytes());
-    b[OFF_CKB_PARENT..OFF_CKB_PARENT + 4].copy_from_slice(&CKB_PARENT.to_le_bytes()); // 0xffffffff (VU capture)
-    // field2 (0x64) = 0 (left zero).
+    b[OFF_CKB_0X60..OFF_CKB_0X60 + 4].copy_from_slice(&CKB_0X60.to_le_bytes()); // 0x60 = 0 (VU trace 001759_12_A.bin)
+    b[OFF_CKB_0X64..OFF_CKB_0X64 + 4].copy_from_slice(&CKB_0X64.to_le_bytes()); // 0x64 = 0xffffffff (VU trace 001759)
     b[OFF_CKB_BLOBLEN..OFF_CKB_BLOBLEN + 4].copy_from_slice(&(account.len() as u32).to_le_bytes());
     b[OFF_CKB_ACCOUNT..OFF_CKB_ACCOUNT + account.len()].copy_from_slice(account);
     // blob1 padding (up to 0x74) and blob2 length (0x74) = 0: left zero.
@@ -296,7 +301,7 @@ pub struct CreatekeybagReq {
 }
 
 /// Kernel gate on the 0x78 bytes of the real `create_keybag`: exact length, the CONSTANT fields (header constants,
-/// discriminant 1, parent 0xffffffff, field2 0, blob1 length in 5..=8, blob1 padding + blob2 length 0), the v2 digest
+/// discriminant 1, word 0x60 = 0, word 0x64 = 0xffffffff, blob1 length in 5..=8, blob1 padding + blob2 length 0), the v2 digest
 /// recomputed, cdhash in one of the two documented AP forms. The userland values (handle_y, the account short name)
 /// are NOT constrained in value (free). Returns them for the log.
 pub fn check_createkeybag(b: &[u8]) -> Result<CreatekeybagReq> {
@@ -308,13 +313,13 @@ pub fn check_createkeybag(b: &[u8]) -> Result<CreatekeybagReq> {
     if disc != CKB_DISCRIMINANT {
         return Err(Error::OutOfRange("create_keybag discriminant (0x54) != 1 (VU capture 2026-12-06)", u64::from(disc)));
     }
-    let parent = le32(b, OFF_CKB_PARENT)?;
-    if parent != CKB_PARENT {
-        return Err(Error::OutOfRange("create_keybag parent word (0x60) != 0xffffffff (VU capture)", u64::from(parent)));
+    let w60 = le32(b, OFF_CKB_0X60)?;
+    if w60 != CKB_0X60 {
+        return Err(Error::OutOfRange("create_keybag word 0x60 != 0 (VU trace 001759_12_A.bin 2026-12-06)", u64::from(w60)));
     }
-    let field2 = le32(b, OFF_CKB_FIELD2)?;
-    if field2 != 0 {
-        return Err(Error::OutOfRange("create_keybag field2 (0x64) != 0", u64::from(field2)));
+    let w64 = le32(b, OFF_CKB_0X64)?;
+    if w64 != CKB_0X64 {
+        return Err(Error::OutOfRange("create_keybag word 0x64 != 0xffffffff (VU trace 001759_12_A.bin 2026-12-06)", u64::from(w64)));
     }
     let account_len = le32(b, OFF_CKB_BLOBLEN)? as usize;
     if account_len < CKB_ACCOUNT_MIN || account_len > CKB_ACCOUNT_MAX {
@@ -697,8 +702,9 @@ mod tests {
         assert_eq!(le64(&b, 0x18).unwrap(), EX_TS);
         assert_eq!(le32(&b, 0x54).unwrap(), 1); // discriminant = 1 (VU capture)
         assert_eq!(le64(&b, 0x58).unwrap(), EX_HANDLE_Y); // handle_y
-        assert_eq!(le32(&b, 0x60).unwrap(), 0xffff_ffff); // parent = -1
-        assert_eq!(le32(&b, 0x64).unwrap(), 0); // field2
+        assert_eq!(le32(&b, 0x50).unwrap(), 0); // état (within the 0x4c u64, VU trace 001759)
+        assert_eq!(le32(&b, 0x60).unwrap(), 0); // 0x60 = 0 (VU trace 001759_12_A.bin 2026-12-06, ground truth)
+        assert_eq!(le32(&b, 0x64).unwrap(), 0xffff_ffff); // 0x64 = -1 (VU trace 001759)
         assert_eq!(le32(&b, 0x68).unwrap(), EX_ACCOUNT.len() as u32); // blob1 len
         assert_eq!(&b[0x6c..0x6c + EX_ACCOUNT.len()], EX_ACCOUNT); // account short name
         assert_eq!(le32(&b, 0x74).unwrap(), 0); // blob2 len (empty), last field
@@ -725,13 +731,14 @@ mod tests {
         assert_eq!(neg_uid(EX_UID), EX_NEGUID);
     }
 
-    /// Full-request fingerprint vs an independent Python/hashlib construction (session ALARM 2026-12-06, J14 real body,
-    /// `scratchpad/kbvec_real.py`). Values are the ARBITRARY example set, NOT the real userland values.
+    /// Full-request fingerprint vs an independent Python/hashlib construction (J15 real body with the ground-truth
+    /// 0x60=0 / 0x64=0xffffffff, `scratchpad/kbvec_j15.py`). Values are the ARBITRARY example set, NOT the real userland
+    /// values. These vectors changed from J14 because the two words at 0x60/0x64 were SWAPPED (the -0xb bug).
     #[test]
     fn requests_match_independent_construction() {
         let ckb = encode_createkeybag(&fields(), EX_HANDLE_Y, EX_ACCOUNT).unwrap();
-        assert_eq!(&ckb[0x04..0x14], &hex16("402cda70aa32519aa29dde5873b50d71"));
-        assert_eq!(sha256(&ckb), hex32("d8ac316343dd7804f310d9d2f4950394f104eed1a83764f7ce5006c51818469d"));
+        assert_eq!(&ckb[0x04..0x14], &hex16("87ab8484ea074ce566887524d19ade27"));
+        assert_eq!(sha256(&ckb), hex32("bdc7a1e1fe3f560b81870456f3e3f512f0ce2991a4c6849e05fd96c759a008e5"));
 
         let mskb = encode_mskb(&fields(), EX_HANDLE_Y, 0, EX_NEGUID);
         assert_eq!(&mskb[0x04..0x14], &hex16("2143be8ce9dcd7c7b19466005e117c83"));
@@ -762,8 +769,8 @@ mod tests {
 
     #[test]
     fn gates_refuse_constant_changes() {
-        // create_keybag: header constants, discriminant 1, parent 0xffffffff, field2 0, blob1 length, blob2 len 0 are
-        // checked; handle_y and the account short name are NOT.
+        // create_keybag: header constants, discriminant 1, word 0x60 = 0, word 0x64 = 0xffffffff, blob1 length, blob2
+        // len 0 are checked; handle_y and the account short name are NOT.
         let good = encode_createkeybag(&fields(), EX_HANDLE_Y, EX_ACCOUNT).unwrap();
         for &o in &[0x00usize, 0x14, 0x20, 0x24, 0x4c, 0x54, 0x60, 0x64, 0x68, 0x74] {
             let mut b = good;
@@ -818,18 +825,21 @@ mod tests {
         assert!(!is_copykeybag_reply(&Word::new(0x12, 0x02, COPY_TXN, 0, 0), COPY_TXN)); // request, bit 7 clear
     }
 
-    /// J14 (source: trace 2026-12-06): what WE emit must be the REAL body — discriminant 1, parent 0xffffffff, total
-    /// length 0x78, DATA 0x00780000. Guards against regressing to the wrong "variant 4" 0x80 skeleton.
+    /// J15 (source: trace 2026-12-06, ground truth 001759_12_A.bin): what WE emit must be the REAL body — discriminant
+    /// 1, word 0x60 = 0, word 0x64 = 0xffffffff (J14 had these two u32 SWAPPED → -0xb), total length 0x78, DATA
+    /// 0x00780000. Guards against regressing to the wrong "variant 4" 0x80 skeleton OR to the J14 inverted words.
     #[test]
     fn create_keybag_is_real_body_length_0x78() {
         assert_eq!(CKB_DISCRIMINANT, 1);
-        assert_eq!(CKB_PARENT, 0xffff_ffff);
+        assert_eq!(CKB_0X60, 0);
+        assert_eq!(CKB_0X64, 0xffff_ffff);
         assert_eq!(CKB_LEN, 0x78);
         assert_eq!(CKB_DATA, 0x0078_0000);
         let b = encode_createkeybag(&fields(), EX_HANDLE_Y, EX_ACCOUNT).unwrap();
         assert_eq!(b.len(), 0x78);
         assert_eq!(le32(&b, OFF_STATE).unwrap(), 1); // discriminant we emit
-        assert_eq!(le32(&b, OFF_CKB_PARENT).unwrap(), 0xffff_ffff);
+        assert_eq!(le32(&b, OFF_CKB_0X60).unwrap(), 0); // ground truth 0x60 = 0
+        assert_eq!(le32(&b, OFF_CKB_0X64).unwrap(), 0xffff_ffff); // ground truth 0x64 = -1
         assert_eq!(createkeybag_word().data, 0x0078_0000);
     }
 

@@ -1,0 +1,1 @@
+valeurs userland : ACCOUNT='albert' (6 o) ; UID_VAL=1000 (neg_uid) ; HANDLE_Y=0

@@ -1,0 +1,24 @@
+sks_setenv: cpx-encryption-mode = 2 (--cpx 2)
+sks_setenv: /dev/sep_sks ouvert
+sks_setenv: get_capabilities accepté par le noyau après 111 essai(s) EAGAIN
+sks_setenv: écrit /home/albert/Desktop/sep-touchid/logs/20261206-043709_j14-sks-create-keybag-real/sks_getcap_request.bin
+sks_setenv: set_env accepté par le noyau après 0 essai(s) EAGAIN
+sks_setenv: set_env (0x470 o) — mot > EP 0x12 TAG 0x2a TYPE 0x02 PARAM 0 DATA 0x04700000
+sks_setenv:   en-tête v2 ; 0x04 condensé v2 = b8194cd7765fb86dc72da635da4bf48b
+sks_setenv:   état 0 ; u64 1 ; blob 0x40c o : version 1, cpx-encryption-mode 2, mode 4, 0x400 o réservés nuls
+sks_setenv:   horodatage 188321607 µs ; uniqueid 0x0 ; uid 1000 ; cdhash 05fe405753166f125559e7c9ac558654f107c7e9 (SHA-1 de l'uniqueid)
+sks_setenv:   +0x000 : 50 00 00 00 b8 19 4c d7 76 5f b8 6d c7 2d a6 35
+sks_setenv:   +0x010 : da 4b f4 8b 02 00 00 00 47 8f 39 0b 00 00 00 00
+sks_setenv:   +0x020 : 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+sks_setenv:   +0x030 : 00 00 00 00 e8 03 00 00 05 fe 40 57 53 16 6f 12
+sks_setenv:   +0x040 : 55 59 e7 c9 ac 55 86 54 f1 07 c7 e9 00 00 00 00
+sks_setenv:   +0x050 : 00 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00
+sks_setenv:   +0x060 : 0c 04 00 00 01 00 00 00 02 00 00 00 04 00 00 00
+sks_setenv:   +0x070 .. +0x470 : 0x400 o à zéro (réservé)
+sks_setenv: écrit /home/albert/Desktop/sep-touchid/logs/20261206-043709_j14-sks-create-keybag-real/sks_setenv_request.bin
+sks_setenv: balayage create_keybag : 1 nom(s) de compte à essayer, STOP au 1er PARAM 0
+sks_setenv: create_keybag balayage n°1 (account="albert") accepté par le noyau après 1 essai(s) EAGAIN
+sks_setenv: écrit /home/albert/Desktop/sep-touchid/logs/20261206-043709_j14-sks-create-keybag-real/sks_sweep_01_albert_request.bin
+sks_setenv: écrit /home/albert/Desktop/sep-touchid/logs/20261206-043709_j14-sks-create-keybag-real/sks_sweep_01_albert_outcome.bin
+sks_setenv: balayage terminé : tous les noms ont échoué (aucun PARAM 0) ; le noyau passe au 0x73 (aucun keybag créé)
+sks_setenv rc=1 (0 = create_keybag a rendu un handle [PARAM 0] = SUCCÈS, 1 = refusé, 2 = rien écrit / erreur)

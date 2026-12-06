@@ -3782,3 +3782,37 @@ Vu / fait :
 - INCONNU (matériel) : l'identifiant exact à mettre dans le blob sous Linux natif (défaut = utilisateur ALARM ; le SEP
   lie-t-il l'enrôlement au short-name/-uid exact ?) ; `copy_keybag` obligatoire ou non entre create et make_system ;
   champs exacts de `copy_keybag` (DÉDUIT de la longueur 0x64).
+
+## 2026-12-06 — J14 (run matériel, ALARM, go Albert) — create_keybag natif REFUSÉ -0xb malgré le corps réel
+- Contexte : kernel MAJ 7.3.7-1-1-ARCH ; kmod reporté à l'ABI Rust asahi 7.3.7 (renommages 1:1, journal build j18) ;
+  DFU fait par Albert ENTRE les runs de nov. et aujourd'hui → SEP post-DFU propre. Boot DTB avait perdu l'alias `sep`
+  (régénéré par la MAJ) ; rétabli (`custom.cfg` test-PMP retiré + `update-m1n1 DTBS=…-sep.dtb`), alias+sepfw confirmés.
+- Run `pending/j14_sks_create_keybag_real.sh` (create-only, sweep « albert », allow_sks=8). Log
+  `logs/20261206-043709_j14-sks-create-keybag-real`. Store sauvegardé `…-230441.avant-j14-043709`.
+- **VU (matériel, n=1)** : getcap RÉPONDU (theirs 2 → v2), setenv ACCEPTÉ (état 0), sks/skdl/scrd ouverts, **sbio VIVANT**.
+  `> create_keybag EP 0x12 TAG 0x01 TYPE 0x03 DATA 0x00780000` (corps réel : disc 1, parent 0xffffffff, blob « albert »
+  6 o, handle_y 0) → `< TAG 0x81 TYPE 0x03 PARAM 0xf5 (= -11 = -0xb) DATA 0`. **Même mur que J10/J13 (-0xb).** 12 SAVE xART
+  (re-scellement normal du boot chaîné). Pas de panic, Mac sain.
+- **INTERPRÉTÉ** : le corps réel (capture 12-06) était NÉCESSAIRE (plus de -0xd « mauvaise variante ») mais PAS SUFFISANT.
+  Sur SEP post-DFU propre, le -0xb n'est PAS un conflit d'identité → il est intrinsèque au contexte de la requête.
+  Hypothèse forte et testable : **`handle_y` (OOL 0x58) = 0** ; macOS portait à 0x58 un handle NON NUL laissé par l'op SKS
+  qui PRÉCÈDE create_keybag (seq 1757, TYPE 0x60), qu'on a sautée → « handle nul » = BadArgument. À décoder : les ops SKS
+  juste avant create_keybag (fenêtre 03, seq ~1756-1758) et le handle qu'elles établissent. Alternative : le SEP exige un
+  contexte d'identité que seul macOS pose (→ piste « macOS crée+enrôle, Linux SERT le keybag » via copy_keybag export).
+- Service : store du service /var/lib/sepd périmé (SEP a avancé) → NE PAS réactiver sans décision Albert.
+
+## 2026-12-06 — J15 (reverseur, Opus 4.8, lecture seule) — le -0xb : inversion 0x60/0x64 + handle_y, pas handle_y seul
+- Trace : `traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll/` (create_keybag RÉUSSI seq 1759/1761) vs
+  `logs/20261206-043709_j14-sks-create-keybag-real/sks_sweep_01_albert_request.bin` (notre requête refusée). Hors matériel.
+- Détail complet : `docs/sks_native_plan.md` §J15. Décodage octet-à-octet confronté.
+- **VU (source: trace)** : create_keybag macOS (0x78 o) = disc@0x54=1, **handle_y@0x58=0x2db5b3bb4fa8e750 (NON NUL)**,
+  **@0x60=0**, **@0x64=0xffffffff (-1)**, blob@0x68 « anjali ». Notre requête = 0x58=**0**, @0x60=**-1**, @0x64=**0** :
+  **TROIS écarts, dont 0x60/0x64 INVERSÉS.** L'inversion vient d'une erreur de la table §11 d'`applekeystored_identity.md`
+  (le −1 est en 0x64, pas 0x60) — octets à l'appui.
+- **VU** : le tracer (`changed=`) montre que macOS n'écrit PAS 0x58 ni 0x64 pour le create — ce sont des **résidus** de
+  l'op précédente (TAG 0x04 seq 1755). handle_y (famille 0x2db5b3bb4fa8e7xx) est un **pointeur AP** (1593 req A, 0 réponse
+  B), variable par op, long-vécu (déjà seq 590) → non reproductible et peut-être non lu par le handler v1.
+- **INTERPRÉTÉ** : l'hypothèse J14 « handle_y nul = cause » est plausible mais NON isolée ; l'inversion 0x60/0x64 est
+  une cause au moins aussi probable (si 0x64=-1 = « handle parent = aucun », notre 0 = argument invalide = BadArgument).
+- **À faire (driver)** : (1) corriger 0x60=0, 0x64=-1 ; (2) 0x58 non-nul (candidat 1, accepté au getcap/setenv) ;
+  (3) PAS besoin de rejouer la fenêtre 03. Re-run matériel = go Albert (classe neuve).
