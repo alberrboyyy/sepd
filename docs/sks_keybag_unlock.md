@@ -808,3 +808,78 @@ de cassé.
 
 *Analyste, 2026-12-07. Résultat matériel n=1 ; protocole/forme uniquement, aucun octet de secret extrait (matière = nos
 32 o 0x5a). Lien : §10 (d'où vient le « jeton » d'enrôlement) ; §8 (unlock natif) ; §10.9 (fix de forme 0x90).*
+
+---
+
+## 12. 2026-12-07 — ★ J25 : round-trip kc_wrap/kc_unwrap natif (VU) — le scellé keyclass 7 est RELISABLE octet-près
+
+Agent analyste (sur ALARM via c9). **RÉSULTAT MATÉRIEL** (pas de reverse). Convention : **VU** = lu dans la trace
+(octets, mots mailbox, VERDICT noyau) ; **DÉDUIT** = interprété ; **INCONNU** = non tranché. **Rien `vérifié`**
+(round-trip n=1 ; le sceptique tranchera). **Aucun octet de secret extrait** — la matière d'entrée est **nos propres
+octets** (32 o constants 0x5a), le blob enveloppé et la clé rendue sont des sorties du SEP.
+`source: trace` = `logs/20261207-172341_j25-native-enroll-roundtrip/` (`kernel.log`, `sks_roundtrip.log`,
+`sks_kc_wrap_request.bin`, `sks_roundtrip_outcome.bin`, `store.txt`).
+
+**Tranche le point ouvert §11.6** (« round-trip `kc_unwrap` (0x45) NON testé »). **Réponse matérielle : le blob 40 o
+rendu par kc_wrap se désenveloppe en EXACTEMENT les 32 o d'entrée → l'aller-retour natif est octet-près.**
+
+### 12.1 Chaîne complète à `allow_sks=16` — VU (toutes PARAM 0)
+Identique à J24 §11.1 : getcap RÉPONDU → set_env ACCEPTÉ → create_keybag **handle 0x01** → copy_keybag copié →
+make_system_keybag **marqué system** (neg_uid 0xfffffc18) → change_lock_state cible 0 **DÉVERROUILLÉ** (NOTIF
+`< TAG 0x00`, `sks_roundtrip.log` l.60-65). Keybag = **SYSTEM**, créé **SANS passcode** (A1 = unlock sans
+`change_secret`). Puis **kc_wrap** (identique J24 §11.2/§11.3 : req mot `0x0090000000070812`, 32 o 0x5a @wire+0x6c ;
+rép `< TAG 0x88 PARAM 0 DATA 0x00880000` ; B12 len `0x28`=40 @+0x58 + blob 40 o @+0x5c). **kc_wrap passe donc à n=2
+(J24 + J25).** NB : le blob enveloppé 40 o est **différent** de J24 (`e9 30 0e 7e …` vs `87 18 21 d0 …`) — clé de wrap
+par passe (cohérent §10.2, où le contenu enveloppé diffère à chaque boot sous macOS). **VU.**
+
+### 12.2 kc_unwrap — requête (VU, blob 40 o chaîné KERNEL-SIDE)
+Le noyau ré-injecte **lui-même** le blob 40 o rendu par kc_wrap dans un kc_unwrap, **sans écriture userland** (pas de
+fichier re-présenté). Mot mailbox : `> EP 0x12 TAG 0x45 TYPE 0x08 PARAM 0 DATA 0x00980000` (= `0x0098000000084512`,
+`kernel.log` l.395-396). A12 = **0x98 o** (keyclass 7 + blob enveloppé 40 o). **VU.**
+
+### 12.3 kc_unwrap — réponse (VU octets, `kernel.log` hexdump B12 l.405-407 + `sks_roundtrip_outcome.bin`)
+Mot mailbox : `< EP 0x12 TAG 0xc5 TYPE 0x08 PARAM 0 DATA 0x00940000` (= `0x009400000008c512` ; op 0x45 txn 0x08 len
+0x94 flag 0, l.397-398). **PARAM 0 = succès.** Dans le tampon B12 à la réponse (hexdump VU) :
+
+| offset B12 | valeur | lecture | statut |
+|---|---|---|---|
+| +0x58 | `20 00 00 00` | **len = 0x20 = 32 o** du 1er champ (la clé claire rendue) | VU |
+| +0x5c..+0x7b | `5a 5a … 5a` (32 o) | **clé claire 32 o = EXACTEMENT les 32 o d'entrée du kc_wrap (0x5a)** | VU |
+| +0x7c | `10 00 00 00` | **2e champ len = 0x10 = 16 o** (recoupe §10.2 : 32 o @+0x5c + 16 o @+0x78) | VU |
+
+Dans `sks_roundtrip_outcome.bin`, le record de réponse kc_unwrap (en-tête `SKG1 … 12 c5 08 00` @0x420) porte aux
+offsets `0x490` : `20 00 00 00` (len 32) puis `5a 5a … 5a` (32 o) puis `0x4b4` : `10 00 00 00` (len 16) — **mêmes
+octets** que le hexdump noyau. **VU.**
+
+### 12.4 Round-trip OK — VU (double vérification)
+La clé claire 32 o rendue par kc_unwrap == **EXACTEMENT** les 32 o d'entrée du kc_wrap (constante 0x5a). Preuve double :
+- **Noyau** : VERDICT `kernel.log` l.417 — « ROUND-TRIP OK (PARAM 0 ; TAG 0xc5 ; clé claire 32 o rendue == les 32 o
+  d'entrée du kc_wrap) → le scellé natif keyclass 7 est RELISABLE octet-près » (comparaison `sks_kcu_key_match`).
+- **Outil** : `sks_roundtrip.log` l.79-80 — « ROUND-TRIP OK … » et `rc=0` (0 = kc_wrap ACCEPTÉ PARAM 0 ET kc_unwrap
+  rend EXACTEMENT les 32 o d'entrée).
+
+→ **DÉDUIT** : le scellé keyclass 7 posé nativement (32→40 o, overhead 8 o = forme key-wrap RFC3394, §10.2) est
+**relisable octet-près** sur notre keybag SYSTEM natif. L'aller-retour était déjà prouvé octet-près dans la capture
+macOS (fen.04, §10.2, sous le keybag −502) ; **ici reproduit NATIVEMENT sur notre keybag SYSTEM sans passcode/ACM**.
+
+### 12.5 Note technique — chaînage dans la même passe (VU)
+Le blob enveloppé **ne survit PAS à un reboot** : la clé de wrap est **liée au keybag du run** (recréé à chaque passe
+par la chaîne identité create→copy→make_system). D'où le **chaînage kernel-side** : kc_unwrap est alimenté par la
+sortie de kc_wrap **dans la même passe**, pas par un fichier re-injecté entre deux runs. (Conséquence : un J-futur qui
+voudrait re-désenvelopper devra ré-exécuter kc_wrap d'abord, ou poser un keybag persistant — persistance xART
+**INCONNU** ici, cf. §3.3.) **VU (le blob est consommé dans la passe) / DÉDUIT (lien au keybag du run).**
+
+### 12.6 Innocuité (VU)
+**Store inchangé** : **0 nouveau SAVE keystore** (`store.txt`) ; sbio **VIVANT** après le run. Rien de cassé.
+
+### 12.7 Portée / ce qui N'EST PAS prouvé (en clair)
+- **kc_wrap passe à n=2** (J24 §11 + J25) ; **round-trip kc_unwrap à n=1.** Pas `vérifié` (pas de prédiction écrite
+  avant ni de répétition dédiée — le sceptique tranche).
+- **Matière = 32 o CONSTANTS arbitraires (0x5a)**, **PAS** un vrai gabarit de capteur. On a prouvé que le scellé est
+  relisable octet-près, pas qu'un gabarit bio réel passe l'aller-retour.
+- Reste pour un vrai Touch ID : **(1)** vrai gabarit capteur (sbio `commandStartEnroll` 0x03, session doigt) ;
+  **(2)** réutilisation au MATCH (le scellé relu sert-il à un match sbio ultérieur ?).
+
+*Analyste, 2026-12-07. Round-trip matériel n=1 ; protocole/forme uniquement, aucun octet de secret extrait (matière =
+nos 32 o 0x5a). Liens : §11 (kc_wrap keyclass 7 accepté, n=1) ; §10 / §10.2 (aller-retour wrap/unwrap sous macOS) ;
+§8 (unlock natif).*
