@@ -144,6 +144,60 @@ pub const ENROLL_INDATA_LEN: usize = 0x44;
 /// no invented value (the earlier `u32[0] = 1` proposal guessed the meaning of that bit: dropped). HYPOTHESIS that the
 /// SEP answers a zero struct at all.
 pub const ENROLL_INDATA_MIN: [u8; ENROLL_INDATA_LEN] = [0; ENROLL_INDATA_LEN];
+
+// --- J21 native enrollment: FAITHFUL enroll_indata_v2_t (allow_sks=13) --------------------------------------------
+// VU capture 2026-12-06 `traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll/sep.log.ool/003329_08_A.bin`, the
+// enroll_indata starts at file +0x1c (after the gt_packet header), 68 bytes:
+//   +0x00 u32 usingAuthToken = 0 ; +0x04 u32 uid ; +0x08 u32 0 ; +0x0c u32 tokenLength = 0x10 ;
+//   +0x10 16-byte credential/token ; +0x20..0x44 zero.
+// uid and the 16-byte token are AP-CHOSEN (free, acm_token.md §18: the token is the AP credential, NOT a SEP-minted
+// handle). For J21 the token = OUR nonce, the SAME 16 bytes we pass to verify_secret (0x21). Nothing is invented.
+pub const ENROLL_UID_OFF: usize = 0x04;
+pub const ENROLL_TOKLEN_OFF: usize = 0x0c;
+pub const ENROLL_TOKEN_OFF: usize = 0x10;
+pub const ENROLL_TOKEN_LEN: usize = 16;
+
+/// Builds a faithful `enroll_indata_v2_t` (0x44 bytes) for J21: `uid` and the 16-byte `token` are the caller's own
+/// values; every other field matches the VU capture (usingAuthToken 0, tokenLength 0x10, tail zero).
+pub fn build_enroll_indata(uid: u32, token: &[u8]) -> Result<[u8; ENROLL_INDATA_LEN]> {
+    if token.len() != ENROLL_TOKEN_LEN {
+        return Err(Error::Unexpected("enroll_indata token length (want 16)"));
+    }
+    let mut b = [0u8; ENROLL_INDATA_LEN];
+    b[ENROLL_UID_OFF..ENROLL_UID_OFF + 4].copy_from_slice(&uid.to_le_bytes());
+    b[ENROLL_TOKLEN_OFF..ENROLL_TOKLEN_OFF + 4].copy_from_slice(&(ENROLL_TOKEN_LEN as u32).to_le_bytes());
+    b[ENROLL_TOKEN_OFF..ENROLL_TOKEN_OFF + ENROLL_TOKEN_LEN].copy_from_slice(token);
+    Ok(b)
+}
+
+/// Kernel gate on a J21 enroll_indata (allow_sks=13, EP 0x08 0x03): exact 0x44 length, usingAuthToken (+0x00) = 0,
+/// word (+0x08) = 0, tokenLength (+0x0c) = 0x10, tail (+0x20..) = 0. uid (+0x04) and the 16-byte token (+0x10) are
+/// FREE (AP-chosen, §18). The token MUST equal the one posted to verify_secret — the kernel passes it in and checks.
+pub fn check_enroll_indata(b: &[u8], want_uid: u32, want_token: &[u8]) -> Result<()> {
+    if b.len() != ENROLL_INDATA_LEN {
+        return Err(Error::Unexpected("enroll_indata length != 0x44"));
+    }
+    let le = |o: usize| u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
+    if le(0x00) != 0 {
+        return Err(Error::Unexpected("enroll_indata usingAuthToken (+0x00) != 0"));
+    }
+    if le(0x08) != 0 {
+        return Err(Error::Unexpected("enroll_indata +0x08 != 0"));
+    }
+    if le(ENROLL_UID_OFF) != want_uid {
+        return Err(Error::Unexpected("enroll_indata uid (+0x04) != expected"));
+    }
+    if le(ENROLL_TOKLEN_OFF) != ENROLL_TOKEN_LEN as u32 {
+        return Err(Error::Unexpected("enroll_indata tokenLength (+0x0c) != 0x10"));
+    }
+    if want_token.len() != ENROLL_TOKEN_LEN || b[ENROLL_TOKEN_OFF..ENROLL_TOKEN_OFF + ENROLL_TOKEN_LEN] != *want_token {
+        return Err(Error::Unexpected("enroll_indata token (+0x10) != the verify_secret credential"));
+    }
+    if b[ENROLL_TOKEN_OFF + ENROLL_TOKEN_LEN..].iter().any(|&x| x != 0) {
+        return Err(Error::Unexpected("enroll_indata tail (+0x20..) != 0"));
+    }
+    Ok(())
+}
 /// The one bio step: admitted once, right after the last step of the 2nd pass (`LIMIT_PASS2`), only at bio level 1.
 /// Reply bounds (0, 0) = what the kext expects (out 0); the kernel never checks them for this step: whatever the SEP
 /// answers is captured raw (B8 snapshot), nothing is ever asked or answered after it.
@@ -403,6 +457,30 @@ mod tests {
             p[..f.len()].copy_from_slice(f);
         }
         p
+    }
+
+    #[test]
+    fn j21_enroll_indata_matches_capture() {
+        // VU capture 003329_08_A.bin, file+0x1c..+0x60 (68 bytes): uid 0x1f6, token 8e99…83f6.
+        let token = [
+            0x8e, 0x99, 0x1d, 0x23, 0x1a, 0xae, 0xcf, 0xec, 0x89, 0x42, 0xdc, 0x22, 0xbf, 0x9a, 0x83, 0xf6,
+        ];
+        let want: [u8; ENROLL_INDATA_LEN] = [
+            0x00, 0x00, 0x00, 0x00, 0xf6, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x8e,
+            0x99, 0x1d, 0x23, 0x1a, 0xae, 0xcf, 0xec, 0x89, 0x42, 0xdc, 0x22, 0xbf, 0x9a, 0x83, 0xf6, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        ];
+        let got = build_enroll_indata(0x1f6, &token).unwrap();
+        assert_eq!(got, want, "faithful enroll_indata must equal the VU capture");
+        // Gate accepts our own build with the matching token/uid, rejects a wrong token or a dirty tail.
+        assert!(check_enroll_indata(&got, 0x1f6, &token).is_ok());
+        assert!(check_enroll_indata(&got, 0x1f6, &[0u8; 16]).is_err());
+        assert!(check_enroll_indata(&got, 999, &token).is_err());
+        let mut dirty = got;
+        dirty[0x40] = 1;
+        assert!(check_enroll_indata(&dirty, 0x1f6, &token).is_err());
+        assert!(build_enroll_indata(0, &[0u8; 15]).is_err());
     }
 
     #[test]
