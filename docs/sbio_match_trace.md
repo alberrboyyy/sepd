@@ -162,6 +162,51 @@ d'unlock ne présuppose donc **ni** keybag ouvert **ni** ACM en session sur le f
 
 ---
 
+## A-bis. UNLOCK-PAR-TOUCH — relevé exhaustif des passes réelles (VU)
+
+> Contexte macOS des captures (confirmé Albert) : (1) création user, (2) enrôlement doigt 1, (3) enrôlement doigt 2,
+> (4) suppression doigt 2, (5) plusieurs unlock Touch + unlock mot de passe. Les passes `0x09` se classent en
+> **auto-vérif d'enrôlement** (armées par `0x27`, dans la fenêtre d'enrôlement) vs **unlock-par-touch réel**
+> (hors enrôlement). Ci-dessous **uniquement les unlock-par-touch réels** (VU, trace+ligne).
+
+| cas | trace / fenêtre | `>0x09` (L) | verdict (`match_info_t +0x00`) | **0x27 armement ?** | **scrd 0x0a avant la capture ?** | keybag EP 0x12 |
+|---|---|---|---|---|---|---|
+| **succès** | ENR `06_touchid_unlock` | L8103 | **0x1f6** (uid 502), id `6013adda…68d5` | **NON** (0 sur 60 s) | **AUCUN sur ≥10 s** (silence total 686→696.48) | **verrouillé** avant → **ouvert** après (notif `TAG=0x00 DATA=0xfffffe0a`, L8109) |
+| **refus ×5** | ENR `07_touchid_refus` | L9032, L9086, L9140, L9194, L9248 | **0xffffffff** (×5) | **NON** (0) | **aucun pendant les passes** (793→796.7) | reste **fermé** (0 notif d'ouverture) |
+| **succès** | F2 (après `02_enroll_finger2_done`) | L5075 | **0x1f6** (uid 502), id `21565f1a…72d5` | **NON** (0) | heartbeat `0c/15,55/b0,18/00` ~1 s avant (voir note) | **ouvert** après (notif `TAG=0x00 DATA=0xfffffe0a`, t=1015.33) |
+
+**Séquence EP 0x08 d'un unlock-par-touch (VU ENR L8103, octet-près des opcodes) :**
+```
+0x23 → 0x06 → 0x65 ×2(frag fe/fd) → 0x07 → 0x28 → 0x09(VERDICT) → 0x1f → 0x22 → 0x0b → 0x70 → 0x21
+```
+- **Pas de 0x8001 isolé sur le fil** : la capture interne du kext (0x8001, cf. `sbio_match.md` §1.3) **n'apparaît
+  pas** comme transaction mailbox ; côté fil la capture est `0x65` (image). Le `0x09` req a charge **vide**
+  (`total=0`) ; la réponse est le `match_info_t` 0xca2.
+- **acmContext : sans objet** — aucun `0x27`/`0x25` dans un unlock-par-touch (VU, 3/3 cas + C3 13.5). Donc **aucun
+  octet d'acmContext n'est porté** au moment de l'unlock (ni vide ni 16 o : la commande d'armement n'est pas émise).
+
+**La question scrd, réponse nette (VU) :** dans le cas le plus propre (**ENR succès**), il y a **≥10 s de silence
+scrd 0x0a** avant la capture, et le **premier** mot 0x0a ne tombe qu'**après** le verdict (t=696.773, après même le
+`0x70`). Le trafic 0x0a observé près de F2 est **le même triplet de polling** `0x0c→0x15 / 0x55→0xb0 / 0x18→0x00`
+que l'on voit en idle, au boot et au **login mot de passe** — un battement de fond, **jamais** une rafale
+spécifique au match (type « ContextCreate »). → **l'unlock-par-touch est indépendant de l'ACM scrd** (VU sur le
+fil ; le *contenu* 0x0a reste INCONNU faute d'OOL, mais aucune op 0x0a ne **gate** la capture/le verdict).
+
+### Contraste unlock-par-TOUCH vs unlock-par-MOT-DE-PASSE (VU)
+
+| | unlock-par-touch | unlock-par-mot-de-passe (DEL `01_login_pwd`) |
+|---|---|---|
+| passe de match EP 0x08 (`0x23…0x09`) | **oui** (capture image + verdict `0x09`) | **non** — 0 capture `0x23`, 0 verdict `0x09` (VU) |
+| keystore EP 0x12 `verify_secret` (0x21) | non requis au match | **oui** (1×, le code saisi est vérifié par le SEP) |
+| ouverture keybag | déclenchée par le **verdict `0x09` positif** | déclenchée par `verify_secret` OK |
+| acmContext / 0x27 | absent | sans objet |
+
+→ **Ce que le Touch remplace** : le `verify_secret` (preuve du code) est remplacé par la **passe de match sbio
+`0x23…0x09`**. Dans les deux cas, c'est la **preuve acceptée par le SEP** (match réussi ou code correct) qui
+**ouvre le keybag** — pas une étape ACM séparée. (VU ; `hypothèse` pour « le SEP exige strictement l'un ou l'autre ».)
+
+---
+
 ## ENRÔLEMENT 13.7.8 — réponses F, G, H, I
 
 ### I. La commande 0x03 (commandStartEnroll) et la suite (VU ENR)
