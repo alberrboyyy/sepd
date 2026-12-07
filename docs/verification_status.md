@@ -170,3 +170,12 @@ prouve qu'un hôte non macOS soit accepté par le SEP : ce n'est vérifiable que
 - **Boot chaîné natif complet** (master servi + 4 lockers sans UUID, 0 SAVE) → `sks` (0x12) annoncé en 0xFD, skdl/sks/scrd
   ouverts sans RPC, **sbio VIVANT au 0x73** : `vérifié` (n=2). Réfute « sbio gated derrière l'init SKS sur boot chaîné ».
   Non testé : chaîné sans ouvrir skdl/sks/scrd ; init capteur complète sur chaîné ; enrôlement.
+
+## Mise à jour 2026-12-07 (analyste) — voie keystore-directe : muré → **VU n=1** (J24, kc_wrap keyclass 7 accepté sans passcode/ACM)
+
+| Message ou champ | Sens / EP | Description | Source | Statut | Preuve | Manque pour `vérifié` |
+|---|---|---|---|---|---|---|
+| `> 0x12 TAG 0x08 TYPE 0x07` kc_wrap(keyclass 7) sur keybag SYSTEM natif déverrouillé SANS passcode/ACM → `< TAG 0x88 PARAM 0`, blob 40 o | > / < 0x12 | scellement keyclass 7 natif (voie keystore-directe d'enrôlement) | T | **VU n=1 (matériel, pas `vérifié`)** : ACCEPTÉ PARAM 0 | `logs/20261207-163646_j24-native-enroll-kcwrap/` : req mot `0x0090000000070812` (32 o 0x5a @wire+0x6c), rép `0x0088000000078812`, B12 len 0x28 @+0x58 + blob 40 o @+0x5c ; store inchangé (0 SAVE) ; chaîne getcap→set_env→create→copy→make_system→unlock(NOTIF TAG 0x00)→kc_wrap, toutes PARAM 0 | **n=2** (re-run) + **round-trip `kc_unwrap`** (blob 40 o → 32 o d'origine) + matière = vrai gabarit capteur (ici 32 o constants arbitraires) + réutilisation au MATCH |
+
+- **Ce que ça change** : la ligne « `> 0x12 TAG 0x2f/0x41/0x18` » et le verdict J21/J22 « enrôlement keystore-directe muré par passcode/ACM » sont **renversés**. Le `kc_wrap` keyclass 7 (unique écriture de secret keystore de l'enrôlement macOS, `sks_keybag_unlock.md` §10.2) est accepté **sans** `change_secret`/`verify_secret`/credential ACM. Les `change_secret` −13 / `verify_secret` −5 (J21/J22) **n'étaient pas sur la route de l'enrôlement** (§9/§10). Détail octet-près : `sks_keybag_unlock.md` §11.
+- **Pas `vérifié`** (règle en tête) : n=1, pas de prédiction écrite avant ni de répétition sur captures distinctes. C'est un **VU matériel** fort. À faire passer `vérifié` seulement après n=2 + round-trip (le sceptique tranche).

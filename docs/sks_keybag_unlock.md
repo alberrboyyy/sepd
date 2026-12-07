@@ -712,3 +712,99 @@ extrait. Faits VU : fen.04 EP 0x12 = {copy_keybag_uuid 0x06, get_device_state 0x
 ×13}, tout sur handle −502, keyclass 7, aller-retour wrap/unwrap octet-identique ; 0x1c = 0 occurrence (capture entière) ;
 `verify_secret` 0x21 + credential 16 o = au LOGIN (seq 3319, PARAM 0), pas pendant le doigt ; `kc_wrap_data` @0x995a2bc =
 wrapper mince (sél. 0x08), gating SEPOS.*
+
+---
+
+## 11. 2026-12-07 — ★ J24 : kc_wrap keyclass 7 natif ACCEPTÉ (VU n=1) — la voie keystore-directe est OUVERTE
+
+Agent analyste (sur ALARM via c9). **RÉSULTAT MATÉRIEL** (pas de reverse). Convention : **VU** = lu dans la trace
+(octets, mots mailbox, VERDICT noyau) ; **DÉDUIT** = interprété ; **INCONNU** = non tranché. **Rien `vérifié`** (n=1 ;
+le sceptique tranchera). **Aucun octet de secret extrait** — la matière d'entrée est **nos propres octets** (32 o
+constants 0x5a), et le blob rendu est une sortie du SEP. `source: trace` = `logs/20261207-163646_j24-native-enroll-kcwrap/`
+(`kernel.log`, `sks_kcwrap.log`, `sks_kc_wrap_request.bin`, `sks_kc_wrap_outcome.bin`, `store.txt`).
+
+**Tranche le point ouvert décisif de §10.5/§10.7/§10.8** (« `kc_wrap` d'une clé keyclass 7 sur un keybag déverrouillé
+SANS passcode est-il accepté par le SEP, ou refusé faute de passcode/ACM ? — c'est LE point qui décide voie native vs
+mur ACM, non lisible hors-ligne »). **Réponse matérielle : ACCEPTÉ (PARAM 0). La voie native est ouverte.**
+
+### 11.0 Les deux runs (VU)
+- **n=0** (`logs/20261207-162922_…`) : échec AP-local au tout premier appel — `get_capabilities` refusé par le noyau,
+  « Invalid argument (os error 22) » (`sks_kcwrap.log` l.3). Cause : le niveau `allow_sks=15` n'était pas routé dans le
+  `match identity` de `write_iter` (getcap EINVAL). **Rien envoyé au SEP.** Fix = commit `3cb5ee3`.
+- **n=1** (`logs/20261207-163646_…`) : après le fix, la chaîne complète passe (ci-dessous).
+
+### 11.1 Chaîne complète à `allow_sks=15` — VU (toutes PARAM 0)
+getcap **RÉPONDU** (en-tête v2 négociée, VERDICT l.219) → set_env **ACCEPTÉ** (l.251) → create_keybag **handle 0x01**
+(l.284 ; le noyau note l'offset de lecture B+0x58 « DÉDUIT à confirmer matériel ») → copy_keybag **copié** →
+make_system_keybag **marqué system** (neg_uid 0xfffffc18, l.342) → change_lock_state cible 0 **DÉVERROUILLÉ**
+(NOTIF `< TAG 0x00 TYPE 0x01 DATA 0xfffffc18`, l.347-348). → **unlock natif reproduit** (n=8, cf. §8). Keybag = **SYSTEM**
+(`make_system_keybag`), **créé SANS passcode** (`change_secret` jamais joué ici). **VU.**
+
+### 11.2 kc_wrap — requête (VU octets, `sks_kc_wrap_request.bin`, wire 0x90 o)
+Mot mailbox : `> EP 0x12 TAG 0x08 TYPE 0x07 PARAM 0 DATA 0x00900000` (= `0x0090000000070812`). Corps après en-tête IPC
+0x50 (little-endian, offsets **wire** VU) :
+
+| offset wire | octets | champ | statut |
+|---|---|---|---|
+| +0x50 / +0x54 | `00000000` / `00000000` | discriminant/état = **0** (= `KCW_STATE`, confirme §10.9) | VU |
+| +0x58 | `18 fc ff ff ff ff ff ff` | handle_y u64 = `0xfffffffffffffc18` (= −1000, session) | VU |
+| +0x60 | `18 fc ff ff` | neg_uid `0xfffffc18` = **handle keybag** (= −uid, le nôtre) | VU |
+| +0x64 | `07 00 00 00` | **keyclass = 7** | VU (valeur) ; sémantique INTERPRÉTÉ (§10.8) |
+| +0x68 | `20 00 00 00` | blob#1 len = **0x20 (32 o)** | VU |
+| +0x6c..+0x8b | `5a … 5a` (32 o) | **matière bio = 32 o constante 0x5a** (nos octets, PAS un vrai gabarit) | VU |
+| +0x8c | `00 00 00 00` | u32 de queue = 0 (le champ que §10.9 avait trouvé manquant → len 0x90, pas 0x8c) | VU |
+
+→ **La correction de forme §10.9 (len 0x90 + mot de queue @0x8c) était la bonne** : la trame a été acceptée (si elle
+avait été trop courte de 4 o, le refus aurait été de FORME). **VU.**
+
+### 11.3 kc_wrap — réponse (VU, `kernel.log` hexdump B12 + `sks_kc_wrap_outcome.bin`)
+Mot mailbox : `< EP 0x12 TAG 0x88 TYPE 0x07 PARAM 0 DATA 0x00880000` (= `0x0088000000078812` ; op 0x08 txn 0x07 len 0x88
+flag 0). **PARAM 0 = succès.** Dans le tampon B12 à la réponse (hexdump VU) :
+
+| offset B12 | valeur | lecture |
+|---|---|---|
+| +0x58 | `28 00 00 00` | **len = 0x28 = 40 o** du blob enveloppé | VU |
+| +0x5c..+0x83 | `87 18 21 d0 …` (+0x7c = `… 97 98 ca e8`) | **blob enveloppé 40 o** (les 4 derniers o @+0x80 non dumpés ; complet dans `sks_kc_wrap_outcome.bin`) | VU (octets dumpés) |
+
+**DÉDUIT** : nos **32 o** d'entrée ressortent en **40 o** enveloppés (overhead 8 o = AES key-wrap RFC3394). C'est
+**exactement la forme du scellement d'enrôlement** `kc_wrap(0x08)` sous le keybag −502 de la capture macOS
+`20261206-012002` (§10.2 : réponse 40 o @+0x5c, entrée 32 o). Même len @+0x58, même blob @+0x5c. Que ce blob soit « la
+clé bio scellée » = **DÉDUIT** (recoupe §10.2) ; les offsets/longueurs eux-mêmes = **VU**.
+
+Aussi VU dans la fenêtre d'écoute, avant la réponse kc_wrap : `< TAG 0x04 TYPE 0x01 DATA 0xfffffc18` (ré-notification
+lock-change, étiquetée « autre (jamais vu) ») et `< TAG 0x84 TYPE 0x06 DATA 0x00640001` (réponse RPC appariée du
+change_lock_state, 0x04|0x80). Rôle non interprété ; notés pour mémoire.
+
+### 11.4 Innocuité (VU)
+**Store inchangé** : les 4 `locker_save_*.bin` + `master_2.bin` de `store.txt` sont datés du 6 déc. 23:02 (identiques
+entre n=0 et n=1 au `diff` ; seul `sepd.log` a grossi) → **0 nouveau SAVE keystore**. sbio **VIVANT** après le run. Rien
+de cassé.
+
+### 11.5 Ce que ça renverse (honnête)
+- **La conclusion J21/J22 « enrôlement natif muré par passcode/ACM sur le chemin keystore-directe » est FAUSSE.** Le
+  `kc_wrap` keyclass 7 — **l'unique écriture de secret keystore de l'enrôlement** macOS (§10.2) — est **accepté sur notre
+  keybag SYSTEM natif déverrouillé SANS passcode et SANS credential ACM**.
+- **`change_secret` −13 (§9, J21) et `verify_secret` −5 (§9.5, J21/J22) n'étaient PAS sur la route de l'enrôlement.** Ils
+  relèvent du monde « passcode utilisateur » (§9.3/§15), que l'enrôlement macOS lui-même **ne joue pas** (§10 : 0×
+  `change_secret`, 0× `verify_secret` pendant le doigt, 0× `authentication_token_create` 0x1c). → confirme la thèse §10
+  (le « jeton » d'enrôlement n'est pas forgé ; c'est l'emballage `kc_wrap`/`kc_unwrap`) **et** la correction
+  `acm_token.md` §0.
+
+### 11.6 Portée / ce qui N'EST PAS prouvé (en clair)
+- **Matière = 32 o CONSTANTS arbitraires (0x5a)**, **PAS** un vrai gabarit de capteur. On a prouvé que le SEP **accepte et
+  enveloppe** une clé keyclass 7, pas qu'un gabarit bio réel passe à l'identique.
+- **Round-trip `kc_unwrap` (0x45) NON testé** : le blob 40 o est dans `sks_kc_wrap_outcome.bin`, disponible pour un J25
+  (le ré-injecter, attendre les 32 o d'origine @+0x5c + 16 o @+0x78, cf. §10.2).
+- **Réutilisation au MATCH non testée** (le scellement sert-il à un match sbio ultérieur ?).
+- **n=1** : à confirmer **n=2** (même chaîne, 2e run) avant tout `vérifié`.
+- Sémantique exacte de **keyclass 7** et acceptation sur un keybag d'une autre classe : INCONNU / hors périmètre.
+
+### 11.7 Prochaine expérience suggérée (ordre de rentabilité)
+1. **J25 round-trip `kc_unwrap`** (le moins cher, re-run de classe déjà éprouvée sur l'unlock + ajout d'un kc_unwrap) :
+   réinjecter le blob 40 o de `sks_kc_wrap_outcome.bin` et vérifier qu'on récupère **exactement** nos 32 o d'entrée →
+   prouve l'aller-retour natif octet-près (comme §10.2 le montre sous macOS). **+** 2e kc_wrap = **confirme n=2**.
+2. **Gabarit capteur** : remplacer la matière 32 o constante par une vraie sortie de capteur (nécessite la session
+   doigt + le chemin sbio) — bien plus cher, à cadrer séparément (classe neuve → go Albert).
+
+*Analyste, 2026-12-07. Résultat matériel n=1 ; protocole/forme uniquement, aucun octet de secret extrait (matière = nos
+32 o 0x5a). Lien : §10 (d'où vient le « jeton » d'enrôlement) ; §8 (unlock natif) ; §10.9 (fix de forme 0x90).*

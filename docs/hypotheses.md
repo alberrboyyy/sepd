@@ -113,6 +113,37 @@ ces 4 inconnues ne sont pas levées, le −5 résiduel reste ininterprétable. D
 
 ---
 
+# ★ J24 (2026-12-07, analyste) — la voie keystore-directe N'EST PAS murée : kc_wrap keyclass 7 ACCEPTÉ nativement SANS passcode/ACM (VU n=1)
+
+> **Renverse** le verdict J21/J22 (« enrôlement natif keystore-directe muré par passcode/ACM ») **et** le cadrage « pivot
+> MATCH-sous-macOS » du bloc J23 ci-dessus. Le run `logs/20261207-163646_j24-native-enroll-kcwrap/` montre que le SEP
+> **accepte** l'unique écriture de secret keystore de l'enrôlement (kc_wrap keyclass 7, §10.2) sur NOTRE keybag system
+> natif, **déverrouillé sans credential**, **sans passcode ni ACM**. Détail octet-près : `sks_keybag_unlock.md` §11.
+
+- Statut : **VU n=1 (matériel)** — PAS `vérifié` (pas de prédiction écrite avant, pas de n=2 ni de round-trip).
+- Fondé sur : `logs/20261207-163646_j24-native-enroll-kcwrap/kernel.log` + `sks_kc_wrap_request.bin` /
+  `sks_kc_wrap_outcome.bin` / `store.txt` ; run raté n=0 (getcap EINVAL, niveau 15 non routé dans `write_iter`) :
+  `logs/20261207-162922_…`, fix commit `3cb5ee3`.
+- **VU** : chaîne à `allow_sks=15` toute PARAM 0 — getcap RÉPONDU → set_env ACCEPTÉ → create_keybag handle 0x01 →
+  copy_keybag → make_system_keybag (system, neg_uid 0xfffffc18) → change_lock_state cible 0 **DÉVERROUILLÉ** (NOTIF
+  `< TAG 0x00 DATA 0xfffffc18`) → **kc_wrap** `> TAG 0x08 TYPE 0x07 PARAM 0 DATA 0x00900000` (keyclass 7 @wire+0x64,
+  32 o constants 0x5a @+0x6c) → **`< TAG 0x88 PARAM 0 DATA 0x00880000`**, blob **40 o** rendu (B12 len 0x28 @+0x58,
+  blob @+0x5c). **Store inchangé (0 SAVE), sbio VIVANT.**
+- **DÉDUIT** : 32→40 o = key-wrap RFC3394, **même forme que le scellement d'enrôlement macOS** (§10.2, keybag −502). Que
+  le blob 40 o soit « la clé bio scellée » = DÉDUIT ; les offsets/longueurs = VU.
+- **Ce que ça réfute** : `change_secret` −13 (§9) et `verify_secret` −5 (§9.5) **ne sont PAS sur la route de
+  l'enrôlement** — ils relèvent du monde passcode-utilisateur que l'enrôlement macOS ne joue pas (§10 : 0× 0x07, 0× 0x21
+  pendant le doigt, 0× 0x1c). Confirme la thèse §10 (le « jeton » n'est pas forgé) et la correction `acm_token.md` §0.
+  **Le bloc J23 ci-dessus reste juste sur 0x42 (mort-né), mais son cadrage « il faut d'abord poser un secret / pivot
+  MATCH-sous-macOS » est caduc** : le secret n'était pas requis.
+- **PORTÉE / NON prouvé** : (1) matière = 32 o CONSTANTS arbitraires, **pas** un vrai gabarit capteur ; (2) **round-trip
+  `kc_unwrap` non testé** (blob 40 o dans `sks_kc_wrap_outcome.bin`) ; (3) réutilisation au MATCH non testée ; (4) **n=1**.
+- **Expérience suivante (AUTO/matériel, go Albert)** : **J25 round-trip `kc_unwrap`** (re-run de l'unlock déjà éprouvé +
+  kc_unwrap du blob 40 o → attendre nos 32 o @+0x5c) → prouve l'aller-retour natif octet-près **et** confirme n=2. Puis,
+  plus cher : matière = vrai gabarit capteur (session doigt). **Le sceptique tranche le passage à `vérifié`.**
+
+---
+
 # Revue sceptique — ESSAI VOIE C n°1 (4 lockers rejoués, sbio annoncé, puis BIFURCATION du SEP) — 2026-11-11 (agent sceptique)
 
 > **RÉVISION 2026-11-11 (fin journée)** : une 1re version de cette section reposait sur un fait FAUX transmis puis corrigé par
