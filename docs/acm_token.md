@@ -1560,3 +1560,120 @@ combinaison de flags invalide — **pas** par `acmContext.length==0` sur le chem
 toléré, 0x27 @0x9790f2c, 0x25 @0x9791024) ; pré-gate = `isMesaDeviceAvailable` @0x97a55f8 ; gate verrou dans
 IOBiometricService (`isEnabledForUnlock` @0xa449240, `getLockState` @0xa447044). Validation SEP de l'acmContext = INCONNU
 (hors binaire AP).*
+
+---
+
+## 18. (2026-12-07) enrôlement natif : le jeton 16 o est-il validé par le SEP, ou liable via verify_secret(0x21) sur notre keybag ?
+
+2026-12-07 — reverseur (Opus 4.8, capstone). **Cible** : `AppleSEPKeyStore` (`verify_secret` 0x21) + `AppleMesaSEPDriver`
+(`commandStartEnroll` 0x03 / `enroll_indata_v2_t`) dans `macos/kernel.macho` (13.7.8), pour trancher si le **jeton 16 o**
+d'enrôlement est **validé par le SEP** (→ mur ACM §16) ou simplement **lié au keybag/session** via `verify_secret` (→
+atteignable nativement). **Portée FORME/flux uniquement ; aucun octet de secret/template/jeton extrait.** Convention
+**VU** / **DÉDUIT** / **INCONNU**. `source: kext` = `macos/kernel.macho`. Rien n'est `vérifié`.
+
+### 18.0 VERDICT (en tête)
+
+- **(A/B) Toute la VALIDATION du jeton 16 o et du secret est SEPOS-interne — invisible dans `kernel.macho`.**
+  `verify_secret` (0x21) est **packagé puis envoyé au SEP** : `__ipc_verify_secret_v1` @`0x9970c7c` n'appelle que
+  `_gen_ipc_header` @`0x9982cb0` + le codec `_code_ipc_verify_secret` @`0x997b0c4` (primitives `__word`/`__blob`), **aucun
+  appel ACM**, et `secretFromInput` @`0x994da00` se contente de **copier** le blob d'entrée (borné 0x1000). Côté sbio,
+  `commandStartEnroll` ne fait que **transmettre** `enroll_indata_v2_t` au SEP. → **le kext AP ne valide ni le secret ni
+  le jeton** ; il relaie des valeurs **choisies par l'AP**. Ce que le SEP en fait (valider vs lier) **n'est pas
+  reconstructible hors-ligne**. **VU (AP ne valide pas) / INCONNU (SEP).**
+- **(C) Le jeton 16 o est CHOISI PAR L'AP (VU, §8.1) — pas minté par le SEP.** `ACMCredentialSetProperty(0x64, 16 o)`
+  **recopie les 16 o verbatim**, sans crypto ; le jeton n'apparaît dans **aucun** buffer SEP→AP (VU §7.2/§8.1). → **rien
+  n'empêche, côté format, d'enrôler avec un jeton 16 o de notre choix** lié à **notre** keybag natif. Le **seul** verrou
+  possible restant est une **validation SEPOS** (le SEP exigerait que ce jeton soit un credential **pré-enregistré dans
+  un credential-set ACM** créé par `ContextCreate`+`AddCredentialWithScope`). **Cette exigence n'est ni confirmée ni
+  infirmée par `kernel.macho`.** **DÉDUIT (plausible : liaison keystore, pas ACM) / INCONNU (à trancher au doigt).**
+- **(D) Séquence native d'enrôlement = déductible et cohérente** (18.3), avec **un seul inconnu** : la validation SEPOS
+  du jeton. C'est l'expérience au doigt qui tranche (comme §17 pour l'unlock).
+
+### 18.1 (A) `verify_secret` (0x21) — ce qui est VU vs SEPOS-interne
+
+- **VU (flux AP)** : requête `verify_secret` = `{ handle keybag, secret[6 o] (blob#1), credential[16 o] (blob#2) }`
+  (forme §7.3), **sérialisée** par `_code_ipc_verify_secret` (`__word`/`__blob`) dans un en-tête IPC
+  (`_gen_ipc_header`) et **envoyée au SEP**. `__ipc_verify_secret_v1` **ne touche à rien d'ACM** (aucun `bl` vers
+  AppleCredentialManager ; seuls `gen_ipc_header` + une allocation). `secretFromInput` **copie** le secret d'entrée tel
+  quel. → **l'AP ne vérifie pas** la provenance du credential 16 o ; il le transmet. **VU.**
+- **INCONNU (SEP)** : si le SEP **valide** le credential 16 o (contre un credential-set ACM / une ACL) ou s'il le **lie**
+  simplement (enregistre un jeton de preuve attaché au keybag déverrouillé) **n'est pas dans ce binaire** — le handler
+  `verify_secret` s'exécute dans **SEPOS**. **DÉDUIT (modèle AKS + §8.1)** : le SEP traite le credential comme une
+  **preuve opaque bornée à la session keybag authentifiée** (il la régénère/compare en interne, §1.4), **pas** comme un
+  objet dont il vérifie l'origine — donc **n'importe quelle valeur consistante** devrait convenir **tant que le secret
+  (passcode) est bon et le keybag déverrouillé**. **Non prouvable hors-ligne.**
+
+### 18.2 (B) `0x03 commandStartEnroll` — couplage keystore (verify_secret↔enroll), pas ACM visible
+
+- **VU** : `commandStartEnroll` @`0x9790a30` (AP) valide l'environnement (`isMesaDeviceAvailable`, `!_mesaDisabled`) puis
+  **transmet** `enroll_indata_v2_t` au SEP et lance la capture (`0x8001`). Le champ jeton = `{usingAuthToken, tokenLength
+  ≤ 32, token[32]}` (§A.1). Le chemin de la trace = **`usingAuthToken = 0`** (CredentialSet) + `tokenLength = 0x10` +
+  `token` = le **même 16 o** que `verify_secret` blob#2 (VU trace §7.2). **Aucun contrôle AP** du token contre un
+  `ContextCreate`/credential-set. **VU.**
+- **DÉDUIT** : le couplage réel est **keystore** — `verify_secret` **enregistre** le credential 16 o contre le keybag
+  authentifié, et l'enrôlement 0x03 **présente le même** credential (cohérence par-session). Le fait que ce soit la
+  **même valeur** dans `verify_secret`, `0x03` et le `0x27` d'auto-vérif (VU trace) **est un couplage par identité de
+  valeur**, pas une preuve d'une validation ACM. **DÉDUIT / INCONNU** = si le SEP exige en plus que ce 16 o ait été
+  **lié à un credential-set ACM** (`ContextCreate`+`AddCredentialWithScope`, §8.2) avant de l'accepter → alors mur §16.
+  **Non visible dans `kernel.macho`.**
+
+> **Distinction clé (VU, recoupe §13 vs §8.1)** : il existe **deux** objets 16 o dans l'univers ACM —
+> (i) le **credential** (valeur **AP-choisie**, `ACMCredentialSetProperty`, §8.1) = **le jeton d'enrôlement** de la trace ;
+> (ii) le **handle de credential-set** (16 o **aléatoire minté par le SEP** dans `CreateCredentialSet`/`ContextCreate`,
+> §13.3). **Le jeton d'enrôlement est (i), pas (ii)** → il n'est **pas** intrinsèquement un objet SEP-minté. C'est ce qui
+> rend l'enrôlement natif **envisageable** sans `ContextCreate`, **si** le SEP ne réclame pas la liaison (i)↔credential-set.
+
+### 18.3 (D) Séquence native minimale d'enrôlement — VU vs DÉDUIT
+
+```
+1. EP 0x12  create_keybag + change_lock_state (unlock)   [VU acquis, n=5 — keybag natif créé+déverrouillé]
+2. EP 0x12  verify_secret (0x21) :
+      { handle = notre keybag (neg_uid), secret[6 o] = dérivé de NOTRE passcode (posé via change_secret),
+        credential[16 o] = CHOISI PAR NOUS }                [VU forme ; DÉDUIT : enregistre notre jeton]
+3. EP 0x08  0x03 commandStartEnroll :
+      enroll_indata_v2_t{ uid = notre uid, usingAuthToken = 0, tokenLength = 0x10, token = notre 16 o } [VU forme]
+4. EP 0x08  poses du doigt (HUMAIN) → handleEnrollment : 0x8001 (capture) × N → sous-résultats          [VU flux]
+5. EP 0x08  0x6c (persistance catacomb) → 0x27 (auto-vérif, acmContext = notre 16 o) → 0x09 (verdict)    [VU flux]
+      + SAVE xART EP 0x13 (route éprouvée)                                                                [VU acquis]
+```
+- **VU** : la forme de chaque message (verify_secret, 0x03, 0x8001/0x6c/0x27/0x09), et le fait que le jeton est AP-choisi
+  (§8.1) et relayé sans contrôle AP (18.1/18.2).
+- **DÉDUIT** : que `verify_secret` **enregistre** notre jeton sur notre keybag et que `0x03` l'accepte parce qu'il
+  **correspond** (couplage keystore), sans exiger de `ContextCreate` ACM.
+- **secret 6 o (passcode)** : **VU** `secretFromInput` ne fait que copier le blob ; le SEP le compare au keybag. → le
+  secret à présenter = **celui que nous avons posé** (notre `change_secret`, cf. `keybag_native_path.md` / change_secret
+  0x07). La **forme exacte** du 6 o (PIN brut vs dérivé) = **INTERPRÉTÉ** (§7.3) ; mais elle doit être **la nôtre**, pas
+  celle d'un compte macOS. **DÉDUIT** (cohérent : on contrôle le secret puisqu'on a fait `change_secret`).
+
+### 18.4 L'unique inconnu décisif (honnête)
+
+- **La validation SEPOS du jeton 16 o** (A/B) : le SEP **lie**-t-il simplement notre credential au keybag (→ enrôlement
+  natif **OK**), ou **exige**-t-il qu'il provienne d'un credential-set ACM créé par `ContextCreate` (→ mur §16) ?
+  **Impossible à trancher depuis `kernel.macho`** (handlers `verify_secret`/enroll dans SEPOS). **Tous les indices VU
+  convergent vers "liaison keystore, jeton AP-choisi"** (§8.1 AP-choisi/no-crypto ; AP ne valide pas ; §1.4 le SEP
+  régénère/compare en interne = cohérent avec une preuve bornée-session), **mais ce n'est pas une preuve**.
+- **Second inconnu** (mineur) : l'auto-vérif `0x27` de fin d'enrôlement porte un acmContext (= notre 16 o) ; comme pour
+  l'unlock (§17), l'AP **tolère** cet acmContext et la **validation SEP est l'inconnue** — ici la valeur est notre jeton,
+  déjà enregistré en 2, donc cohérente.
+- **Expérience qui tranche (au doigt, écriture SEP = cadre neuf → go d'Albert)** : sur notre keybag natif déverrouillé,
+  `verify_secret` avec **notre** secret + un jeton 16 o **arbitraire mais consistant**, puis `0x03` avec le même jeton,
+  puis poser le doigt. Si l'enrôlement progresse (captures acceptées, `0x6c`/`0x09` OK) → **le jeton n'est PAS validé
+  contre l'ACM** → enrôlement natif **acquis**. S'il est refusé tôt (verify_secret ou 0x03 renvoie une erreur) → le SEP
+  exige la liaison credential-set ACM → retour au mur §16 (il faudrait `ContextCreate`, donc la session, §16).
+
+### 18.5 Verdict synthétique
+
+- **Peut-on enrôler avec un jeton 16 o CHOISI PAR NOUS, sur NOTRE keybag natif, sans ACM `ContextCreate` ?**
+  **DÉDUIT : OUI, probablement** — le jeton est AP-choisi (VU), l'AP ne le valide pas (VU), et le couplage observé est
+  keystore (verify_secret↔enroll, DÉDUIT). **Condition / inconnu unique** : que le SEP ne réclame pas, en interne, que ce
+  jeton soit un credential d'un credential-set ACM (INCONNU SEPOS). C'est **le seul test au doigt** qui sépare
+  « enrôlement natif acquis » de « mur ACM §16 ». Contrairement à l'enrôlement *via la couche ACM de login* (muré §16),
+  **la voie keystore-directe (verify_secret → 0x03) est, côté AP, entièrement ouverte et pilotable**.
+- Rien n'est `vérifié` (binaire hors-ligne). `source: kext` = `macos/kernel.macho` (AppleSEPKeyStore + AppleMesaSEPDriver,
+  13.7.8).
+
+*Reverseur, 2026-12-07. Flux/forme uniquement ; aucun octet de secret/jeton/template extrait. Faits VU :
+`__ipc_verify_secret_v1` @0x9970c7c = `gen_ipc_header`+codec, **aucun ACM** ; `secretFromInput` @0x994da00 = copie bornée ;
+`_code_ipc_verify_secret` @0x997b0c4 sérialise `{handle, secret[6], credential[16]}` ; `commandStartEnroll` @0x9790a30
+relaie `enroll_indata_v2_t` (token usingAuthToken=0/len 0x10) ; jeton 16 o = AP-choisi (§8.1), ≠ handle credential-set
+SEP-minté (§13.3). Validation SEPOS du jeton = INCONNU (hors binaire AP).*
