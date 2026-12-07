@@ -4406,6 +4406,7 @@ mod drv {
                     }
                 };
                 core.sks_req.copy_from_slice(req);
+                core.acm_uid = f.uid; // VU §13 : UID de session réutilisé par le cadre scrd ContextCreate (J20-A, chaîne identité)
                 core.sks_gc = GcPhase::ReqReady;
                 dev_info!(self.dev, "sks getcap : requête acceptée (horodatage {} µs, uniqueid {:#x}, uid {})\n", f.ts_us, f.uniqueid, f.uid);
                 self.cv.notify_all();
