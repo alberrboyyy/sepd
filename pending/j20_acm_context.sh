@@ -1,21 +1,23 @@
 #!/usr/bin/env bash
-# ⚠️ CE RUN (J20-A) = SONDE scrd ContextCreate (EP 0x0a), OFFLINE. = la chaîne J19-A1 COMPLÈTE (allow_sks=10) PUIS
-#       UN mot scrd ContextCreate. Paramètre : allow_sks=12 (`run --acm-context`).
+# ⚠️ CE RUN (J20-A CORRIGÉ §13) = SONDE scrd ContextCreate (EP 0x0a), OFFLINE. = la chaîne J19-A1 COMPLÈTE (allow_sks=10)
+#       PUIS UN mot scrd ContextCreate AVEC L'UID DE SESSION. Paramètre : allow_sks=12 (`run --acm-context`).
 # BUT : J20-A rejoue d'abord EXACTEMENT la voie J19-A1 (getcap → set_env → create_keybag → copy_keybag →
 #       make_system_keybag → change_lock_state cible 0 = UNLOCK, compte « albert »/uid 1000/handle_y 1 par défaut, corps
 #       gagnants J15/J16, SANS secret), PUIS le noyau émet LUI-MÊME UN mot scrd ContextCreate sur EP 0x0a (le credential
-#       manager, jamais piloté jusqu'ici). Les 8 octets du cadre SCRD ContextCreate sont FOURNIS PAR LE NOYAU (PAS
-#       d'écriture userland) : `44 52 43 53 24 00 00 01` = magic 'SCRD' (u32 LE 0x53435244) | catégorie 0x24 (ContextCreate)
-#       | cmd 0 | subcmd 0 | version 1 | payload VIDE (docs/acm_token.md §11.0/§11.1). Ces 8 octets sont **VU** (reversés
-#       octet par octet dans macos/kernel.macho, AppleCredentialManager, 13.7.8), ZÉRO inconnu.
-#       L'ENVELOPPE MAILBOX est désormais **VU** (acm_token.md §12, qui a réfuté la 1re hypothèse [TAG 1, DATA=len<<16]
-#       responsable du SILENCE matériel initial) : le noyau envoie D'ABORD l'INIT scrd obligatoire (mot EP 0x0a TAG 1,
-#       longueur 8 en bits 16-31, DATA 0 ; OOL = 44 52 43 53 0A 28 00 00 ; fire-and-forget, aucune réponse), PUIS
-#       ContextCreate (mot EP 0x0a TAG 3, longueur 8 en bits 16-31, DATA 0 ; OOL = 44 52 43 53 24 00 00 01). Pas de
-#       compteur dans le mot ; OOL = cadre SCRD BRUT (pas d'en-tête IPC v2, pas de digest). Succès = réponse mot EP 0x0a
-#       TAG 3 (écho, PAS |0x80) longueur 0x15 + 21 o en OOL B → le noyau lit le HANDLE de contexte (16 premiers octets,
-#       VU §11.1) ; état = octet OOL +0x10 (≠ 0 = REFUS). Reste INTERPRÉTÉ : le sens de l'INIT (cat 0x0a/cmd 0x28) et
-#       le remplissage de l'octet endpoint (§12.9). Si quelque chose cloche encore : SILENCE = bénin, fail-closed.
+#       manager). CORRECTION issue du run du 2026-12-07 : le 1er essai (cadre 8 o SANS UID) a reçu **erreur SEP 94** —
+#       le reverse (acm_token.md §13) a montré que `CreateCredentialSet` EXIGE un payload UID (`uid = *(u32 LE)`). Le
+#       cadre est donc maintenant **12 octets, FOURNIS PAR LE NOYAU** (PAS d'écriture userland) :
+#       `44 52 43 53 24 00 00 01` (magic 'SCRD' u32 LE 0x53435244 | cat 0x24 ContextCreate | cmd 0 | subcmd 0 | ver 1)
+#       + **UID u32 LE** (par défaut l'UID du get_capabilities = notre compte, p.ex. 1000 = E8 03 00 00 ; override
+#       insmod `scrd_acm_uid=502` pour tester l'UID de session macOS capturé). En-tête **VU** (reversé octet par octet,
+#       AppleCredentialManager 13.7.8) ; la VALEUR d'UID = entrée appelant DÉDUITE (§13).
+#       ENVELOPPE MAILBOX **VU** (§12, validée matériel le 2026-12-07 : INIT acquitté TAG 1 + ContextCreate répondu TAG 3) :
+#       le noyau envoie D'ABORD l'INIT scrd obligatoire (mot EP 0x0a TAG 1, longueur 8 en bits 16-31, DATA 0 ; OOL =
+#       44 52 43 53 0A 28 00 00 ; fire-and-forget), PUIS ContextCreate (mot EP 0x0a TAG 3, longueur 12 en bits 16-31,
+#       DATA 0 ; OOL = les 12 o ci-dessus). Pas de compteur dans le mot ; OOL = cadre SCRD BRUT (pas d'en-tête IPC v2,
+#       pas de digest). Réponse = mot EP 0x0a TAG 3 (écho, PAS |0x80) dont le champ **info** (bits 32-63 = DATA) est le
+#       CODE RETOUR SEP : **info 0 = SUCCÈS** → 21 o en OOL B, handle 16 o au début, statut à +0x10 ; **info ≠ 0 = ERREUR
+#       SEP** (ex. 94 = cadre sans UID). Si ERREUR persiste même avec UID : bénin, fail-closed, on relit `info`.
 #       RIEN n'est `vérifié` matériel.
 # ENDPOINTS TOUCHÉS : 0xFF/0xFE (boot), 0x00 (CNTL : SECMODE + tampons 0x13/0x08/0x17/0x12/0x0a, comme J16/J19),
 #       0x13 (xART : store servi par sepd ; make_system ET change_lock_state peuvent déclencher des SAVE xART [persistance]
@@ -24,16 +26,17 @@
 #       GetcapGate, SetenvGate, CreatekeybagGate, CopyKeybagGate, MskbAfterCopyGate, puis VarWordGate pour change_lock_state ;
 #       A12 recontrôlé à chaque op : constantes / condensé v2 / cdhash ; nom de compte, uid, handle LIBRES, non contrôlés en
 #       valeur, seulement en forme/longueur),
-#       **0x0a : UN mot scrd ContextCreate** (porte d'envoi NEUVE `ScrdCtxGate`, n'admet QUE ce mot armé, une seule fois,
-#       sous allow_sks=12 uniquement ; les 8 octets du cadre sont posés par le noyau et relus avant envoi [A0a relu ≠ cadre
-#       → Halted]),
+#       **0x0a : UN mot scrd INIT + UN mot scrd ContextCreate** (porte d'envoi NEUVE `ScrdCtxGate`, n'admet QUE ces 2 mots
+#       armés, une fois chacun, sous allow_sks=12 uniquement ; les octets des cadres [8 o INIT, 12 o ContextCreate+UID] sont
+#       posés par le noyau et relus avant envoi [A0a relu ≠ cadre → Halted]),
 #       0x08 (UN mot 0x73). AUCUN mot à 0x17. PAS de relais, PAS de capteur, PAS de doigt. Paramètre : allow_sks=12.
 #       J20-A (12) est identité+keystore+scrd PUR : la garde du probe REFUSE toute combinaison avec allow_sbio_relay /
 #       allow_sbio_bio (fail-closed). EP 0x0a est le SEUL endpoint touché au-delà de 0x12 ; aucun autre mot n'y va jamais.
-# CLASSE / RISQUE : = J19-A1 (déjà la chaîne identité + change_lock_state 0x04) + UNE commande scrd en PLUS. Le cadre SCRD
-#       ContextCreate est **VU** (zéro octet inventé) ; l'ENVELOPPE mailbox vers 0x0a est **INTERPRÉTÉE** → au pire SILENCE
-#       (0x0a ne répond pas), bénin. Classe d'envoi NEUVE (1er mot vers EP 0x0a de tout le projet) ET 1er run d'un script
-#       neuf → **1er run = « go » explicite d'Albert REQUIS + reboot.** Claude ne lance PAS ce script. Fail-closed à la 1re
+# CLASSE / RISQUE : = J19-A1 (déjà la chaîne identité + change_lock_state 0x04) + INIT + UNE commande scrd ContextCreate.
+#       En-tête du cadre **VU** ; la VALEUR d'UID posée est DÉDUITE (§13) ; l'enveloppe mailbox est **VU** (validée le
+#       2026-12-07). Au pire : le SEP renvoie encore une ERREUR (info ≠ 0) → bénin, aucun état modifié par un ContextCreate
+#       en échec. Le cadre ContextCreate-AVEC-UID n'a JAMAIS été émis (classe neuve) → **1er run = « go » explicite d'Albert
+#       REQUIS + reboot.** Claude ne lance PAS ce script. Fail-closed à la 1re
 #       incohérence (A12/A0a relu ≠ cadre → Halted). PAS de doigt, pas forcément le mot de passe macOS. Au pire : SAVE xART
 #       (copie du store faite AVANT) via la chaîne identité, Touch ID macOS + FileVault cassés (macOS déclaré SACRIFIABLE,
 #       Albert 2026-11-22 ; récupérable DFU + ré-enrôlement), SEP figé/panique jusqu'au reboot (SEPOS relancé par un `reboot`
@@ -43,17 +46,20 @@
 #       est actif, si sepd tourne, ou si STORE = /var/lib/sepd.
 # RÉSULTAT ATTENDU : comme J19-A1 jusqu'au change_lock_state (« VERDICT sks change_lock_state : DÉVERROUILLÉ (NOTIF < TAG
 #       0x00) » attendu après le J19-A1 vérifié), PUIS :
-#         « scrd INIT > EP 0x0a TAG 1 longueur 0x8 … » puis « scrd ContextCreate > EP 0x0a TAG 3 longueur 0x8 … » puis
-#              * « VERDICT scrd ContextCreate : handle=… (RÉPONDU) » (le credential manager répond, handle 16 o lisible)
-#              * OU « … REFUS (réponse appariée PARAM ≠ 0) »
-#              * OU « … SILENCE (enveloppe mailbox INTERPRÉTÉE probablement fausse — bénin) ».
-#              sks_setenv rc 0 = ContextCreate RÉPONDU avec un handle.
+#         « scrd INIT > EP 0x0a TAG 1 longueur 0x8 … » puis « scrd ContextCreate > EP 0x0a TAG 3 longueur 0xc … + UID … » puis
+#              * « VERDICT scrd ContextCreate : RÉPONDU info 0 → SUCCÈS ; handle=… » (le credential manager crée le contexte,
+#                handle 16 o lisible en OOL B) — LE RÉSULTAT ESPÉRÉ, débloque GetData (J20-B)
+#              * OU « … ERREUR SEP info=N » (N ≠ 94 = nouvelle précondition ; N = 94 encore = l'UID ne suffit pas → essayer
+#                scrd_acm_uid=502, ou reverse de la précondition suivante)
+#              * OU « … SILENCE » (très improbable désormais, l'enveloppe a répondu le 2026-12-07).
+#              sks_setenv rc 0 = ContextCreate SUCCÈS (info 0).
 #       Fichiers sks_change_lock_state_request.bin / sks_acm_context_outcome.bin dans le log. Puis « VERDICT sbio : VIVANT ».
-#       INCONNUS (non tranchables hors matériel) : (1) l'enveloppe mailbox exacte de scrd (TAG/TYPE/DATA, OOL split) — SILENCE
-#       = hypothèse fausse ; (2) si le compteur de transaction est GLOBAL (→ TYPE 7) ou PAR ENDPOINT (→ TYPE 1) ; (3) le
-#       wrapping octet exact de la réponse (handle supposé en B0a +0, VU §11.1 mais jamais capturé sur le fil).
-# PRÉPARÉ PAR : agent driver (session ALARM), 2026-12-06 (J20-A, sonde scrd ContextCreate OFFLINE). JAMAIS LANCÉ.
-#       1er run = « go » d'Albert : 1er mot jamais émis vers EP 0x0a + enveloppe mailbox INTERPRÉTÉE.
+#       INCONNUS (non tranchables hors matériel) : (1) la VALEUR d'UID attendue (1000 notre compte vs 502 session macOS —
+#       DÉDUIT §13, d'où l'override scrd_acm_uid) ; (2) l'existence d'une précondition SEP supplémentaire (AddCredential/
+#       SetData) avant un ContextCreate acceptable — une erreur ≠ 94 le dirait ; (3) le wrapping octet exact de la réponse
+#       succès (handle en B0a +0, VU §11.1/§13 mais jamais capturé sur le fil).
+# PRÉPARÉ PAR : agent driver (session ALARM), 2026-12-06 puis CORRIGÉ 2026-12-07 (§13 : ajout de l'UID, erreur 94 comprise).
+#       1er run du cadre ContextCreate-AVEC-UID (classe neuve) = « go » d'Albert.
 #
 # Usage (root, boot normal SANS le service : /etc/sep-touchid/disabled présent, puis reboot) :
 #   [ACCOUNT=albert] [UID_VAL=1000] [HANDLE_Y=1] pending/j20_acm_context.sh [STORE]        # allow_sks=12
@@ -69,8 +75,8 @@
 set -euo pipefail
 J20=${J20:-/home/albert/kbuild/j20}
 SERVICE_STORE=/var/lib/sepd
-WANT_KO=51ab475e0b415535639640be9b247ca1e21d9d1258ced33dcef477facd261530
-WANT_TOOL=eba1a3ed379ff40fc0171360bd74f747efd711cb990237d43517ac389dc46e35
+WANT_KO=6078bf45ebbf6857e1957a615a2dc15c5697bdfbc0065c875c844064ec2da5ee
+WANT_TOOL=2a07d7a4f77db3cfdc4d3a92ab0df9e68c45c267726c9f251731a1292b88d2bf
 WANT_SEPD=6ad1992f12b0d300b37b6b20ba2e9e3c0cc44d4e02bd7b74ce031cc958e37f4a
 WANT_OVL=c6e39be2a04028bc8eb5aa2175ae7ce5052c961ee42a6040d378a6d435010309
 WANT_DTBO=8adbcb089a430fa63718c90a43dd5423afe0d52c8bfd0dc7eab0d60c51119771
@@ -140,7 +146,7 @@ done
 
 LOG=/home/albert/Desktop/sep-touchid/logs/$(date +%Y%m%d-%H%M%S)_j20-acm-context
 mkdir -p "$LOG"
-echo "J20-A (allow_sks=12) : chaîne J19-A1 (compte « $ACCOUNT » uid=$UID_VAL handle_y=$HANDLE_Y) puis scrd ContextCreate (EP 0x0a, 8 o VU fournis par le noyau)" | tee "$LOG/userland.txt"
+echo "J20-A §13 (allow_sks=12) : chaîne J19-A1 (compte « $ACCOUNT » uid=$UID_VAL handle_y=$HANDLE_Y) puis scrd INIT + ContextCreate (EP 0x0a, 12 o = en-tête VU + UID de session, fournis par le noyau ; override scrd_acm_uid absent = UID du getcap)" | tee "$LOG/userland.txt"
 echo "STORE = $STORE (servi tel quel) :" | tee "$LOG/store.txt"; ls -l "$STORE" | tee -a "$LOG/store.txt"
 sha256sum "$STORE"/*.bin >> "$LOG/store.txt"
 BAK="${STORE%/}.avant-j20-$(date +%Y%m%d-%H%M%S)"; cp -a "$STORE" "$BAK"; echo "copie du store avant run : $BAK" | tee -a "$LOG/store.txt"
@@ -165,7 +171,7 @@ set +e
     --dev /dev/sep_sks --wait-s 300 --cpx 2 --out-dir "$LOG" > "$LOG/sks_acm.out" 2> "$LOG/sks_acm.log"
 SE=$?
 set -e
-echo "sks_setenv rc=$SE (0 = scrd ContextCreate RÉPONDU avec handle, 1 = REFUS/SILENCE/non déverrouillé, 2 = rien écrit / erreur)" | tee -a "$LOG/sks_acm.log"
+echo "sks_setenv rc=$SE (0 = scrd ContextCreate SUCCÈS info 0 + handle, 1 = ERREUR SEP/SILENCE/non déverrouillé, 2 = rien écrit / erreur)" | tee -a "$LOG/sks_acm.log"
 for i in $(seq 1 1800); do
     journalctl -k -b --no-pager | grep -q "sep_native.*table de découverte" && break
     sleep 0.1

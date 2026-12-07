@@ -806,11 +806,14 @@ pub fn describe_change_lock_state_verdict(v: &ChangeLockStateVerdict, raw: u64, 
 pub enum ScrdContextVerdict {
     NotSent,
     Silence,
-    /// Reply with status (OOL +0x10) == 0 and a full 21-byte OOL: the 16-byte ACM context handle (VU `acm_token.md` §11.1).
+    /// Reply whose mailbox `info` field (DATA) != 0 = SEP error code (VU §13; run J20-A returned 94 for a frame without
+    /// the session UID). Checked BEFORE the OOL, since on error the SEP writes nothing to OOL B.
+    SepError { info: u32 },
+    /// Reply with info == 0, OOL status (+0x10) == 0 and a full 21-byte OOL: the 16-byte ACM context handle (VU §11.1/§13).
     Handle([u8; 16]),
-    /// Reply, status 0, but the snapshot was shorter than a full reply (< 21 bytes).
+    /// Reply (info 0), but the snapshot was shorter than a full reply (< 21 bytes).
     RepliedShort,
-    /// Reply with the OOL status byte (+0x10) != 0 (a refusal).
+    /// Reply with info == 0 but the OOL status byte (+0x10) != 0 (a refusal).
     Refused { status: u8 },
     Error(String),
 }
@@ -824,12 +827,16 @@ pub fn scrd_context_verdict(rec: &[u8]) -> Result<(ScrdContextVerdict, u64, Vec<
         _ => {
             // The kernel stores the received reply word; it should be a scrd reply (EP 0x0a, TAG 3 echo, length 0x15).
             let w = Word::decode(raw);
+            let info = scrd::scrd_reply_info(&w);
             if !scrd::is_scrd_reply(&w) {
-                ScrdContextVerdict::Error(format!("mot {raw:#018x} n'est pas une réponse scrd appariée (EP 0x0a, TAG 3, longueur 0x15)"))
+                ScrdContextVerdict::Error(format!("mot {raw:#018x} n'est pas une réponse scrd appariée (EP 0x0a, TAG 3)"))
+            } else if info != 0 {
+                // VU §13: the mailbox `info` field (DATA) is the SEP return code; != 0 = error (no OOL written).
+                ScrdContextVerdict::SepError { info }
             } else if snap.len() < scrd::CTX_CREATE_REPLY_LEN {
                 ScrdContextVerdict::RepliedShort
             } else if snap[scrd::CTX_CREATE_HANDLE_LEN] != 0 {
-                // Status byte at OOL +0x10 (VU §11.1), NOT the mailbox word (whose `param` is the length high byte).
+                // Status byte at OOL +0x10 (VU §11.1), reached only on info == 0.
                 ScrdContextVerdict::Refused { status: snap[scrd::CTX_CREATE_HANDLE_LEN] }
             } else if let Some(h) = scrd::parse_context_create_reply(&snap) {
                 ScrdContextVerdict::Handle(h)
@@ -846,10 +853,13 @@ pub fn describe_scrd_context_verdict(v: &ScrdContextVerdict, raw: u64, snap: &[u
     match v {
         ScrdContextVerdict::NotSent => s.push_str("VERDICT scrd ContextCreate : NON ENVOYÉ (scrd non ouvert, ou chaîne J19-A1 incomplète)\n"),
         ScrdContextVerdict::Silence => {
-            s.push_str("VERDICT scrd ContextCreate : SILENCE (aucune réponse EP 0x0a TAG 3 longueur 0x15)\n");
+            s.push_str("VERDICT scrd ContextCreate : SILENCE (aucune réponse EP 0x0a TAG 3)\n");
+        }
+        ScrdContextVerdict::SepError { info } => {
+            let _ = writeln!(s, "VERDICT scrd ContextCreate : ERREUR SEP info={info} ({info:#x}) mot {raw:#018x}");
         }
         ScrdContextVerdict::Handle(h) => {
-            let _ = writeln!(s, "VERDICT scrd ContextCreate : handle={} (RÉPONDU, état 0) mot {raw:#018x}", hex(h));
+            let _ = writeln!(s, "VERDICT scrd ContextCreate : handle={} (RÉPONDU info 0 → SUCCÈS, état 0) mot {raw:#018x}", hex(h));
         }
         ScrdContextVerdict::RepliedShort => {
             let _ = writeln!(s, "VERDICT scrd ContextCreate : RÉPONDU mais instantané B0a trop court (< 21 o) mot {raw:#018x}");
@@ -1112,7 +1122,11 @@ mod tests {
         let mut refused_snap = [0u8; OUT_SNAP];
         refused_snap[scrd::CTX_CREATE_HANDLE_LEN] = 0x05;
         assert_eq!(scrd_context_verdict(&encode_outcome(OUT_REPLIED, reply, &refused_snap)).unwrap().0, ScrdContextVerdict::Refused { status: 0x05 });
-        // A word that is NOT a scrd reply (wrong TAG / length) → Error.
+        // The VU J20-A error reply `0a 03 00 40 5e 00 00 00`: info (DATA) = 94 != 0 → SepError, even though the OOL snap
+        // would parse a (zero) handle. info is checked first (VU §13).
+        let err_reply = Word::new(scrd::EP_SCRD, scrd::TAG_CMD, 0x00, 0x40, 94).encode();
+        assert_eq!(scrd_context_verdict(&encode_outcome(OUT_REPLIED, err_reply, &snap)).unwrap().0, ScrdContextVerdict::SepError { info: 94 });
+        // A word that is NOT a scrd reply (wrong TAG) → Error.
         let not_reply = Word::new(scrd::EP_SCRD, scrd::TAG_INIT, 0x15, 0, 0).encode();
         assert!(matches!(scrd_context_verdict(&encode_outcome(OUT_REPLIED, not_reply, &snap)).unwrap().0, ScrdContextVerdict::Error(_)));
         assert_eq!(scrd_context_verdict(&encode_outcome(OUT_SILENCE, 0, &[0; OUT_SNAP])).unwrap().0, ScrdContextVerdict::Silence);

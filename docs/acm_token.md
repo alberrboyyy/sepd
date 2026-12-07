@@ -910,3 +910,165 @@ réponse. → Pour un driver natif : attendre un mot `endpoint=0x0a, TAG=<écho 
 *Reverseur, 2026-12-06. Forme/octets du mot mailbox et de l'OOL uniquement. Aucun octet de credential/clé/seed/secret
 extrait. `source: kext` = `macos/kernel.macho` (bundle `com.apple.driver.AppleCredentialManager`, macOS 13.7.8 /
 xnu-8796.141.3).*
+
+---
+
+## 13. (2026-12-07) scrd ContextCreate : réponse J20-A décodée (= ERREUR) + le payload UID manquant — corrige §11.1/§12.6
+
+2026-12-07 — reverseur (Opus 4.8, capstone). **Cible** : la réponse matérielle réelle du SEP à notre ContextCreate
+(run J20-A, EP 0x0a scrd), décodée depuis les deux faces de la lib ACM dans `macos/kernel.macho` (bundle
+`com.apple.driver.AppleCredentialManager`, 13.7.8). **Portée FORME/octets/sélecteurs uniquement. Aucun octet de
+credential/clé/seed/secret/UID extrait.** Convention **VU** (lu au désassemblage) / **DÉDUIT** (interprété, cohérent) /
+**INCONNU** (pas tranchable sur ce binaire). `source: kext` = `macos/kernel.macho`. Rien n'est `vérifié` (hors-ligne).
+
+### 13.0 VERDICT (en tête) — ContextCreate J20-A a ÉCHOUÉ (erreur SEP), et notre cadre était incomplet
+
+Deux faits VU, chacun décisif :
+
+1. **Le mot de réponse `0x0000005e4000030a` est une RÉPONSE D'ERREUR, pas un handle.** Le champ **info** (bits 32-63 du
+   mot) = **`0x5e` = 94** est le **code de retour/erreur du SEP** : `handleSEPMessage` (VU) teste `info != 0` et, si vrai,
+   journalise **« SEP returned error, request=%d, info=%d, length=%d »** et **renvoie `info` comme `err`**. `info == 0`
+   = succès ; `info != 0` = **échec, code = info**. Donc **ContextCreate a renvoyé l'erreur SEP 94** ; **aucun handle,
+   aucune forme externe** n'a été produit — ce qui explique l'OOL B0a entièrement à zéro.
+2. **Notre cadre ContextCreate était incomplet** : le handler SEP de cat 0x24 (`CreateCredentialSet`, VU) **exige un
+   payload d'au moins 4 octets contenant un UID** (`uid = *(u32 LE)inData`). Notre cadre J20-A ne portait **que l'en-tête
+   8 o** (`44 52 43 53 24 00 00 01`), **sans UID**. → Cadre **malformé** pour ce handler.
+
+**⇒ Corrige §11.1 et §12.6** qui affirmaient « ContextCreate = payload VIDE, 8 octets ». **FAUX** : le payload doit
+porter l'UID (voir 13.2). Le modèle « handle 16 o dans un OOL de 21 o » (§11/§12) **reste correct pour le cas SUCCÈS**
+(13.3) ; J20-A ne l'a pas réfuté — J20-A a simplement **échoué** (pas de succès ⇒ pas d'OOL ⇒ pas de « longueur 0x15 »).
+
+### 13.1 Décodage du mot de réponse scrd — VU (`handleSEPMessage` @`0xfffffe00092f2fc8`)
+
+Le handler d'entrée décode le mot 64-bit `w` reçu du SEP (VU, instructions) :
+`endpoint = w & 0xff` (asserté **== 10**) ; `request(TAG) = bits 8-15` ; **`info = bits 32-63`** (`lsr #0x20`) ;
+**`length = bits 16-31`** (`ubfx #0x10,#0x10`). Puis : `str info,[ctx+0]`, `strb TAG,[ctx+4]` ; **`cbz info` → si
+`info != 0`, log « SEP returned error »** ; enfin `length` octets d'OOL sont copiés dans `responseDataBuffer` (assert
+`length <= responseDataBufferSize`), et la fonction **retourne `err = info`** (`info==0 → 0`, sinon `info`). **VU.**
+
+| octets du mot (LE) | champ | J20-A `0a 03 00 40 5e 00 00 00` | sens | statut |
+|---|---|---|---|---|
+| [0] bits 0-7 | endpoint | `0x0a` | scrd | VU |
+| [1] bits 8-15 | request / **TAG** | `0x03` | écho de notre TAG=3 | VU |
+| [2..3] bits 16-31 | **length16** | `0x4000` | nb d'octets d'OOL annoncé | VU |
+| [4..7] bits 32-63 | **info** | `0x0000005e = 94` | **code de retour SEP** (0=succès, ≠0=erreur) | VU |
+
+- **L'octet `0x40` (byte [3]) N'EST PAS un flag/param** : c'est le **poids fort de `length16`** (`length = 0x4000`).
+  Il n'y a **pas** de champ « type/param » séparé pour scrd (≠ convention sks) — bits 16-31 = une seule longueur u16,
+  bits 32-63 = info. **VU** (cf. §12.2, re-confirmé ici sur `handleSEPMessage`). → **`0x40` n'est pas un bit
+  « données disponibles / appeler GetData ».**
+- **`info = 94` = code d'erreur SEP**, **pas** un handle court, **pas** une longueur de forme externe à venir. **VU**
+  (chemin « SEP returned error » + `err = info`).
+- `length = 0x4000` sur une réponse d'erreur = **non significatif** (= exactement la taille du tampon OOL B que notre
+  driver avait déclarée ; probable écho/reliquat). **DÉDUIT** ; sur succès, `length` vaudrait `0x15` (21) — cf. 13.3.
+
+### 13.2 Ce que `ContextCreate` (cat 0x24) exige vraiment — VU (`CreateCredentialSet` @`0xfffffe00092aea10`)
+
+Côté SEP, `_ProcessRawCommand` (@`0xfffffe00092ad604`, VU) dispatche sur `buf[4]` (catégorie) via table
+@`0xfffffe00092ae954`. **cat 0x24 → `CreateCredentialSet` @`0xfffffe00092aea10`** (VU) — le « contexte ACM » **est** un
+credential-set keyé par UID. Ce handler (VU) :
+
+- `cmp *outSize, #0x14 ; b.ls err` → **exige un tampon de réponse > 0x14 (≥ 21 o)** (sinon erreur, assert
+  `*outSize >= sizeof(ACMCmdResponse_ContextCreateWithTracking)`). **VU.**
+- `cbz inData,err ; cmp inSize,#3 ; b.ls err` → **exige `inData != 0` ET `inSize ≥ 4`** (sinon renvoie
+  **`kACMErrorBadParameter` = −3**, assert `inData && inSize >= sizeof(uid_t)`). **VU.**
+- **`ldr w24, [inData]`** → lit **`uid = *(u32 LE) du payload`** ; journal **« Got session UID = 0x%lx (%ld) »**. **VU.**
+- puis `Util_GenerateRandom(…, 0x10)` → un **ID de credential-set aléatoire 16 o** (= le handle rendu, cf. §10.3). **VU.**
+
+> **Cadre ContextCreate CORRECT (corrige §11.1/§12.6) — en-tête VU, UID DÉDUIT du handler :**
+> ```
+>   mailbox word (LE 64b) : endpoint=0x0A | TAG=0x03 | length16=0x000C | DATA=0x00000000
+>   OOL (_sendBuf, 12 o)  : 44 52 43 53  24 00 00 01  <uid u32 LE>
+>                           'SCRD'       cat ver       UID (ex. 502 = F6 01 00 00)
+> ```
+> Total OOL = 8 (en-tête) + 4 (UID) = **12 octets** ; `length16 = 0x0C`. **VU** pour l'en-tête et l'exigence `inSize≥4` +
+> `uid=*(u32)inData` ; **DÉDUIT** = l'UID à poser = l'UID de session de l'utilisateur (ex. 502, cf. keybag −502 §7.3).
+
+- **Le client noyau `LibCall_ACMContextCreate` (@`0x92fabc8`) envoie `inBuf=0,inLen=0` (VU)** — donc **lui** produirait
+  `inSize=0` → l'erreur −3 du handler. C'est un **point de gap** : la création de contexte d'enrôlement de macOS
+  n'emprunte **pas** ce `LibCall` nu (il créerait un contexte sans UID, refusé). L'entrée réelle qui porte l'UID vit
+  **au-dessus** (couche LocalAuthentication/coreauthd, cache dyld userland — **non désassemblée ici**). **VU** (le
+  `LibCall` nu n'a pas d'UID) ; **INCONNU** = quelle fonction userland préfixe l'UID (hors `macos/kernel.macho`).
+- **Fallback cat 0x01** (si −3) : appelle **le même `CreateCredentialSet`** (VU @`0x92ad84c`), exige `*outSize>0x10`
+  (≥ 17), réponse **17 o** = `{16 o handle}{1 o status}` (sans u32 payload). **Il exige aussi l'UID** (même handler) →
+  le repli ne sauve pas un cadre sans UID.
+
+### 13.3 Réponse ContextCreate en cas de SUCCÈS — handle DANS l'OOL (confirme §11/§12), VU
+
+Sur succès (`info == 0`), `CreateCredentialSet` écrit la réponse dans le tampon OOL (arg `response`) ; `handleSEPMessage`
+la recopie dans `responseDataBuffer` (= OOL B) et `sendSEPCommand` (@`0x92f1364`, VU) la `memmove` vers le tampon de
+sortie de l'appelant. Disposition **VU** (cf. §11.1 + écriture `str q0,[resp]`, `strb status,[resp+0x10]`,
+`str payload,[resp+0x11]`) :
+
+```
+mot de réponse : endpoint=0x0A | TAG=0x03 (écho) | length16=0x0015 (21) | info=0x00000000 (succès)
+OOL B (21 o)   : [+0x00] 16 o  handle de contexte (ACMHandle = l'ID credential-set aléatoire 16 o)
+                 [+0x10]  1 o  status/tracking
+                 [+0x11]  4 o  u32 payload (variante « WithTracking » ; 17 o / absent pour le fallback cat 0x01)
+```
+
+→ **Confirme** : sur succès, le **handle 16 o EST dans l'OOL** (21 o), le mot ne porte que `TAG + length + info=0`.
+J20-A a vu l'OOL B à zéro **uniquement parce que info=94 (erreur)** : aucune réponse n'a été écrite. **VU.**
+→ Le modèle §11/§12 n'est donc **pas** réfuté pour le succès ; il manquait l'**UID** dans la requête.
+
+### 13.4 Identité du code 94 — VU partiel + INCONNU honnête
+
+- **VU** : 94 est bien un **code d'erreur SEP** (chemin « SEP returned error », renvoyé comme `err`). Ce **n'est pas**
+  `−3` (`kACMErrorBadParameter`, l'erreur du handler cat 0x24 si `inSize<4`), **ni** `−1` (le code de refus de
+  `Permissions_VerifyCaller` @`0x92bff7c`, qui renvoie `csetm` = `0xFFFF…FFFF` si `caller & required == 0`). 94 est un
+  **petit entier positif**, distinct de ces deux-là.
+- **INCONNU** : le nom/sens exact de 94 n'est **pas** un littéral de `macos/kernel.macho`. Les seules erreurs ACM
+  nommées présentes sont `kACMErrorSuccess`, `kACMErrorBadParameter`, `kACMErrorNotFound` (strrefs, VU) ; aucune n'a la
+  valeur 94. Le code 94 est **produit à l'intérieur du SEP** (le firmware SEPOS a sa propre numérotation/chemin) et n'est
+  pas reconstituable depuis ce binaire AP. **DÉDUIT** (plausible, non prouvé) : un refus de **précondition de session/
+  gating** du serveur ACM du SEP (p.ex. cadre/session pas dans l'état attendu), ou la réaction du SEP à un cadre
+  ContextCreate **sans UID**. **À trancher uniquement matériel** : réémettre ContextCreate **avec** le payload UID (13.2)
+  et observer `info` (0 = succès + handle en OOL ; sinon nouveau code à décoder).
+
+### 13.5 Suite GetData (cat 0x29) — frame inchangé, mais BLOQUÉ tant que ContextCreate n'a pas rendu un handle
+
+- **Toujours valable (VU, §11.2 + `_ProcessRawCommand` case cat 0x29 @`0x92aded0`)** : GetData est la **catégorie 0x29**,
+  en-tête `44 52 43 53 29 00 00 01`, payload `{16 o ACMHandle}{u32 dataType}{u8 getSizeOnly}{u32 count}{params…}` ; pour
+  le « seed » : `dataType=0x0d` (DÉDUIT, dyld §9.3), `getSizeOnly=0`, `count=0` → 25 o de payload, 33 o d'OOL total ;
+  mailbox `{ep0a, TAG3, length16=0x21, DATA=0}`. La réponse (octets de storage) atterrit dans **OOL B** (lecture pure
+  `_Exec_ACMContextGetData`, §10.1).
+- **Dépendance dure** : le champ `ACMHandle` (16 o) de GetData = **les 16 premiers octets rendus par un ContextCreate
+  RÉUSSI** (13.3). Tant que ContextCreate renvoie `info≠0`, **il n'existe aucun handle** → GetData est **prématuré**.
+  **VU** (GetData désérialise `size >= sizeof(ACMHandle)+…` et le handle doit être celui d'un contexte vivant).
+- **Étape obligatoire entre ContextCreate et GetData** (Q D) : pour lire une **propriété utile** (seed 0xd), le contexte
+  doit d'abord être **peuplé/autorisé** — `AddCredentialWithScope` (cat 5, §11.3) puis éventuellement `SetData` (cat
+  0x28). Mais **la toute première marche est de réussir ContextCreate (UID)** ; le reste (§8.4) suit. **DÉDUIT** (ordre
+  des selectors §8.4) ; **VU** = la seule contrainte octet de GetData est un handle valide + `dataType≠0`.
+
+### 13.6 Réponses directes aux questions A-D
+
+- **A.** Octet `0x40` = **poids fort de `length16`** (length=0x4000), **pas** un flag ni un bit « data available ».
+  `DATA = 0x5e = 94` = **code d'erreur/statut du SEP** (champ `info`, bits 32-63 ; 0=succès). **Pas** un handle, **pas**
+  une longueur de forme externe. → **ContextCreate a échoué (erreur 94).** VU.
+- **B.** GetData = **cat 0x29**, frame et payload **VU** (13.5 / §11.2) ; le handle y est **réinjecté** (16 o du
+  ContextCreate réussi), **pas** le couple 0x40/0x5e (qui n'est ni un handle ni réutilisable). Réponse = octets de
+  storage dans **OOL B**. Mais **inexploitable avant un ContextCreate réussi**.
+- **C.** **Corrigé** : ContextCreate **ne renvoie rien en OOL uniquement parce qu'il a ÉCHOUÉ** (info=94). En **succès**,
+  il renvoie **21 o en OOL** (handle 16 o + status + u32), `info=0`, `length=0x15`. La donnée n'est **pas** « récupérée
+  en 2e temps » : le handle est **dans la réponse OOL de ContextCreate lui-même**. **VU.** Ce qu'on a raté = **le payload
+  UID** (13.2).
+- **D.** **Étape obligatoire manquée AVANT tout** : fournir l'**UID (4 o)** dans le payload de ContextCreate (sinon −3 /
+  échec). Ensuite, pour une forme/seed exploitable : ContextCreate(UID) → (credential AP local) → `AddCredentialWithScope`
+  (cat 5) → [`SetData` cat 0x28 si besoin] → `GetData` (cat 0x29). **DÉDUIT** (§8.4) sur l'ordre ; **VU** sur l'exigence UID.
+
+### 13.7 Points ouverts honnêtes
+
+- **Nom exact de l'erreur 94** = **INCONNU** (SEP-interne, absent de `kernel.macho`). À trancher matériel en réémettant
+  ContextCreate **avec** l'UID.
+- **Quelle fonction userland préfixe l'UID** au cadre ContextCreate (coreauthd/LocalAuthentication, cache dyld) =
+  **INCONNU ici** ; VU seulement que le `LibCall_ACMContextCreate` noyau **n'envoie pas** d'UID. Le fait **VU** utilisable :
+  le **handler SEP lit `*(u32)inData` comme UID** — c'est ce que notre driver natif doit fournir.
+- **length=0x4000 sur erreur** = **DÉDUIT** non significatif (écho probable de la taille OOL B déclarée).
+- Rien n'est `vérifié` (binaire hors-ligne). Tout fait est `source: kext` (`macos/kernel.macho`, 13.7.8 /
+  xnu-8796.141.3), VU/DÉDUIT/INCONNU comme marqué.
+
+*Reverseur, 2026-12-07. Forme/octets/sélecteurs uniquement. Aucun octet de credential/clé/seed/secret/UID extrait.
+`source: kext` = `macos/kernel.macho` (bundle `com.apple.driver.AppleCredentialManager`, macOS 13.7.8 /
+xnu-8796.141.3). Symboles clés VU : `handleSEPMessage` @0x92f2fc8, `sendSEPCommand` @0x92f1364,
+`LibCall_ACMContextCreate` @0x92fabc8, `ACMKernelTransport` @0x92fa444, `_ProcessRawCommand` @0x92ad604,
+`CreateCredentialSet` @0x92aea10, `Permissions_VerifyCaller` @0x92bff7c.*

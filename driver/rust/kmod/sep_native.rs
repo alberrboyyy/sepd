@@ -198,11 +198,15 @@ kernel::module_platform_driver! {
         },
         allow_sks: u32 {
             default: 0,
-            description: "J7a (needs allow_sbio=1, sbio_open=1, allow_sbio_relay=0): 0 (default) = nothing; 1 = after the early sbio open, CNTL-open skdl 0x17 (0x4000), sks 0x12 (0x8000) and scrd 0x0a (0x4000), each only once announced and acked, in that order, then listen passively 10 s, then the 0x73. NEVER any word to 0x17/0x12/0x0a (no skdl ping, no sks RPC); 2 (J9a) = as 1, then ONE sks get_capabilities (> 0x12 TAG 0x4d TYPE 0x01 DATA 0x00640000, 0x64-byte A12 written once by userspace to /dev/sep_sks, checked: constants, SHA-256/16 digest, cdhash form), listen 10 s, VERDICT, then the 0x73; 3 (J9b) = as 2, then once the getcap reply negotiated v2, ONE sks set_env (> 0x12 TAG 0x2a TYPE 0x02 DATA 0x04700000, 0x470-byte A12 written by userspace as a 2nd write, checked: header+blob constants, v2 digest, cdhash form), listen, VERDICT, then the 0x73; 4 (J9c) = as 3, then SKIPPING the two perform_operation, ONE sks null_d_key (> 0x12 TAG 0x0a TYPE 0x03 DATA 0x00600000, 0x60-byte A12 written by userspace as a 3rd write, checked: header constants, v2 digest, cdhash form; byte layout VU in the kernelcache: header+status(0)+u64(1), no blob), listen, VERDICT (RÉPONDU PARAM/état / ERREUR / SILENCE / NON ENVOYÉ), then the 0x73; 5 (J10, device-identity keybag) = as 3 (getcap+set_env), then SKIPPING perform_operation AND null_d_key, ONE sks create_keybag (> 0x12 TAG 0x01 TYPE 0x03 DATA 0x00780000, 0x78-byte A12, 4th write, REAL body VU trace 2026-12-06; checked: header constants, discriminant 1, word 0x60 = 0, word 0x64 = 0xffffffff (J15: these two were SWAPPED in J14 → -0xb), account blob 5..=8 bytes, empty blob2, v2 digest, cdhash form; the account short name and handle_y(u64 0x58) are FREE userland values, NOT checked), read back the SEP handle at OOL B +0x58, then ONE sks make_system_keybag (> 0x12 TAG 0x0d TYPE 0x04 DATA 0x006c0000, 0x6c-byte A12, 5th write; checked: header constants, state 0, blob length 0 (empty), v2 digest, cdhash form; handle_y/neg_uid FREE userland, loaded_handle plugged in by the kernel from the create_keybag reply then re-digested) [NOTE J14: the successful HV sequence inserts copy_keybag (TAG 0x02) between create and make_system; wiring it is pending], listen, VERDICTs (create_keybag handle/REFUS, make_system_keybag marqué system/REFUS), then the 0x73; 6 (J11 PIVOT, standalone make_system_keybag) = as 3 (getcap+set_env), then SKIPPING perform_operation, null_d_key AND create_keybag, ONE sks make_system_keybag STANDALONE (> 0x12 TAG 0x0d TYPE 0x03 DATA 0x006c0000, 0x6c-byte A12, 3rd transaction; same OOL body as allow_sks=5's make_system but loaded_handle (0x60) and handle_y (0x58) are USERLAND inputs — no create reply to plug in, UNKNOWN handle tested with 0 by default; checked: header constants, state 0, blob length 0 (empty), v2 digest, cdhash form; neg_uid/loaded_handle/handle_y FREE userland), listen, VERDICT (marqué system/REFUS/handle), then the 0x73; 7 (J12, load_keybag) = as 3 (getcap+set_env), then SKIPPING perform_operation, null_d_key AND create_keybag, ONE sks load_keybag (> 0x12 TAG 0x03 TYPE 0x03 DATA 0x00740000, 0x74-byte A12, 3rd transaction; checked: header constants, state 0, blob length 0x10 = uuid, v2 digest, cdhash form; handle_y (0x58) and uuid (0x64) FREE userland), read back the SEP handle at OOL B +0x58, then (only if load_keybag replied PARAM 0) ONE sks make_system_keybag CHAINED (> 0x12 TAG 0x0d TYPE 0x04 DATA 0x006c0000, 0x6c-byte A12; same gate as allow_sks=5, loaded_handle plugged in by the kernel from the load_keybag reply then re-digested), listen, VERDICTs (load_keybag handle/REFUS, make_system_keybag marqué system/REFUS), then the 0x73; 8 (J13 create_keybag SWEEP) = as 3 (getcap+set_env), then SKIPPING perform_operation, null_d_key AND load_keybag, a SWEEP of create_keybag: userspace writes create_keybag records ONE BY ONE (J15: account FIXED to 'albert', sweeping handle_y over {0, 1, -1}; 0x78-byte A12, same A12 content gate check_createkeybag as allow_sks=5), the kernel sends each with the INCREMENTING transaction counter as the mailbox TYPE (get_capabilities=1, set_env=2, swept creates=3,4,5,… modulo 256; the counter is NOT in the digested OOL body, no re-digest), reads the reply paired on that current counter, and on PARAM != 0 (e.g. -0xb) RE-ARMS for the NEXT record with the next counter (no SAVE; a failed create is benign, VU J9-J12), on PARAM == 0 STOPS the sweep (reads the handle at OOL B +0x58, never chains make_system, never creates more than ONE keybag); RUNNABLE with no secret userland value (the account short name is free, non-empty); allow_sks=6/7 need --uid (make_system neg_uid) resp. --uuid; 9 (J16, full device-identity chain) = as 5 (getcap+set_env then create_keybag with the J15 WINNING body: discriminant 1, 0x60=0, 0x64=0xffffffff, account 'albert', handle_y=1), but INSERTS copy_keybag (> 0x12 TAG 0x02 TYPE 0x04 DATA 0x00640000, 0x64-byte A12, VU trace 001763_12_A.bin: state 0, handle_y userland, loaded_handle = the CREATE handle plugged in by the kernel via finalize_copykeybag then re-digested) between create_keybag and make_system_keybag, and make_system then becomes the 5th transaction (> 0x12 TAG 0x0d TYPE 0x05 DATA 0x006c0000, same OOL body as allow_sks=5's but ring-word TYPE 0x05 — loaded_handle is STILL the create handle, not a copy handle, since copy's reply carries the serialized keybag, not a handle); 5 outcome records (getcap, set_env, create_keybag, copy_keybag, make_system_keybag); make_system may trigger SAVE xART (identity persistence, class handled by xart_gate); nothing else ever to 0x12/0x17/0x0a; 10 (J19-A1, native keybag UNLOCK) = exactly the full identity chain of 9 (getcap, set_env, create_keybag, copy_keybag, make_system_keybag), then — only if make_system was marqué system — ONE sks change_lock_state (> 0x12 TAG 0x04 TYPE 0x06 DATA 0x00740000, fixed 0x74-byte A12 written by userspace, 6th transaction, byte layout VU capture 001769; checked by check_change_lock_state: header constants, state 0 = unlock branch, TARGET 0 = UNLOCK, account blob length 5..=8, padding zero, v2 digest, cdhash form; handle_y (u64 @0x58, identity session) and neg_uid (u32 @0x60 = keybag handle) and the account short name are FREE userland; NO credential — A1 is a BYTE-EXACT replay of the captured macOS unlock), listen for the SEP→AP unlock NOTIFICATION < TAG 0x00 (success) or a paired 0x84 reply (PARAM != 0 = a secret is required → try A2), VERDICT (DÉVERROUILLÉ / secret requis / SILENCE / NON ENVOYÉ), then the 0x73; 11 (J19-A2) = as 10 but INSERTS ONE sks change_secret BEFORE the change_lock_state (> 0x12 TAG 0x07 TYPE 0x06 DATA len<<16, 6th transaction; checked by check_change_secret: header constants, discriminant 1, flag 0, 4 {len,data} blobs then generation_option 0, v2 digest, cdhash form; blob#1 old secret EMPTY, blob#2 = NEW secret S = FREE userland bytes transported RAW — the kext does not hash, blob#3/#4 EMPTY by default with role INCONNU, all FREE userland), making change_lock_state the 7th transaction (TYPE 0x07) with the SAME body as A1 (short name, NO credential — the posted secret S lives only in the preceding change_secret); 6 outcome records for 10, 7 for 11; J19 (10/11) is identity+keystore PURE and is NEVER admitted with allow_sbio_relay or allow_sbio_bio (fail-closed at probe); change_secret / change_lock_state may trigger SAVE xART; nothing else ever to 0x12/0x17/0x0a; 12 (J20-A, scrd ContextCreate probe) = EXACTLY the J19-A1 chain of 10 (getcap, set_env, create_keybag, copy_keybag, make_system_keybag, change_lock_state A1 unlock), then the scrd sequence on EP 0x0a (mailbox envelope VU acm_token.md §12, which refuted the earlier guess that got SILENCE): FIRST the mandatory scrd INIT (kernel writes the 8 VU bytes 44 52 43 53 0A 28 00 00 itself, word TAG 1, length 8 in bits 16-31, DATA 0 — fire-and-forget, no reply), THEN ONE ContextCreate (8 VU bytes 44 52 43 53 24 00 00 01, word TAG 3, length 8 in bits 16-31, DATA 0 — NO transaction counter in the word; the OOL is the RAW SCRD frame, no IPC v2 header/digest). The scrd send door admits EXACTLY those two armed words (init then create), once each, EP 0x0a hard-pinned, budget 2 max. It listens for the reply < EP 0x0a TAG 3 (echo, NOT |0x80) length 0x15 (21 bytes in OOL B → 16-byte context handle at +0, status byte at +0x10), VERDICT (scrd ContextCreate handle=… RÉPONDU état 0 / REFUS état≠0 / SILENCE / NON ENVOYÉ), then the 0x73; 7 outcome records for 12 (identity 5 + change_lock_state + scrd ContextCreate); J20-A (12) is identity+keystore+scrd PURE, NEVER admitted with allow_sbio_relay or allow_sbio_bio (fail-closed at probe), and EP 0x0a is the ONLY endpoint it writes to beyond 0x12 — the send door admits only those two armed scrd words and nothing else (every other level still sends nothing to 0x0a)",
+            description: "J7a (needs allow_sbio=1, sbio_open=1, allow_sbio_relay=0): 0 (default) = nothing; 1 = after the early sbio open, CNTL-open skdl 0x17 (0x4000), sks 0x12 (0x8000) and scrd 0x0a (0x4000), each only once announced and acked, in that order, then listen passively 10 s, then the 0x73. NEVER any word to 0x17/0x12/0x0a (no skdl ping, no sks RPC); 2 (J9a) = as 1, then ONE sks get_capabilities (> 0x12 TAG 0x4d TYPE 0x01 DATA 0x00640000, 0x64-byte A12 written once by userspace to /dev/sep_sks, checked: constants, SHA-256/16 digest, cdhash form), listen 10 s, VERDICT, then the 0x73; 3 (J9b) = as 2, then once the getcap reply negotiated v2, ONE sks set_env (> 0x12 TAG 0x2a TYPE 0x02 DATA 0x04700000, 0x470-byte A12 written by userspace as a 2nd write, checked: header+blob constants, v2 digest, cdhash form), listen, VERDICT, then the 0x73; 4 (J9c) = as 3, then SKIPPING the two perform_operation, ONE sks null_d_key (> 0x12 TAG 0x0a TYPE 0x03 DATA 0x00600000, 0x60-byte A12 written by userspace as a 3rd write, checked: header constants, v2 digest, cdhash form; byte layout VU in the kernelcache: header+status(0)+u64(1), no blob), listen, VERDICT (RÉPONDU PARAM/état / ERREUR / SILENCE / NON ENVOYÉ), then the 0x73; 5 (J10, device-identity keybag) = as 3 (getcap+set_env), then SKIPPING perform_operation AND null_d_key, ONE sks create_keybag (> 0x12 TAG 0x01 TYPE 0x03 DATA 0x00780000, 0x78-byte A12, 4th write, REAL body VU trace 2026-12-06; checked: header constants, discriminant 1, word 0x60 = 0, word 0x64 = 0xffffffff (J15: these two were SWAPPED in J14 → -0xb), account blob 5..=8 bytes, empty blob2, v2 digest, cdhash form; the account short name and handle_y(u64 0x58) are FREE userland values, NOT checked), read back the SEP handle at OOL B +0x58, then ONE sks make_system_keybag (> 0x12 TAG 0x0d TYPE 0x04 DATA 0x006c0000, 0x6c-byte A12, 5th write; checked: header constants, state 0, blob length 0 (empty), v2 digest, cdhash form; handle_y/neg_uid FREE userland, loaded_handle plugged in by the kernel from the create_keybag reply then re-digested) [NOTE J14: the successful HV sequence inserts copy_keybag (TAG 0x02) between create and make_system; wiring it is pending], listen, VERDICTs (create_keybag handle/REFUS, make_system_keybag marqué system/REFUS), then the 0x73; 6 (J11 PIVOT, standalone make_system_keybag) = as 3 (getcap+set_env), then SKIPPING perform_operation, null_d_key AND create_keybag, ONE sks make_system_keybag STANDALONE (> 0x12 TAG 0x0d TYPE 0x03 DATA 0x006c0000, 0x6c-byte A12, 3rd transaction; same OOL body as allow_sks=5's make_system but loaded_handle (0x60) and handle_y (0x58) are USERLAND inputs — no create reply to plug in, UNKNOWN handle tested with 0 by default; checked: header constants, state 0, blob length 0 (empty), v2 digest, cdhash form; neg_uid/loaded_handle/handle_y FREE userland), listen, VERDICT (marqué system/REFUS/handle), then the 0x73; 7 (J12, load_keybag) = as 3 (getcap+set_env), then SKIPPING perform_operation, null_d_key AND create_keybag, ONE sks load_keybag (> 0x12 TAG 0x03 TYPE 0x03 DATA 0x00740000, 0x74-byte A12, 3rd transaction; checked: header constants, state 0, blob length 0x10 = uuid, v2 digest, cdhash form; handle_y (0x58) and uuid (0x64) FREE userland), read back the SEP handle at OOL B +0x58, then (only if load_keybag replied PARAM 0) ONE sks make_system_keybag CHAINED (> 0x12 TAG 0x0d TYPE 0x04 DATA 0x006c0000, 0x6c-byte A12; same gate as allow_sks=5, loaded_handle plugged in by the kernel from the load_keybag reply then re-digested), listen, VERDICTs (load_keybag handle/REFUS, make_system_keybag marqué system/REFUS), then the 0x73; 8 (J13 create_keybag SWEEP) = as 3 (getcap+set_env), then SKIPPING perform_operation, null_d_key AND load_keybag, a SWEEP of create_keybag: userspace writes create_keybag records ONE BY ONE (J15: account FIXED to 'albert', sweeping handle_y over {0, 1, -1}; 0x78-byte A12, same A12 content gate check_createkeybag as allow_sks=5), the kernel sends each with the INCREMENTING transaction counter as the mailbox TYPE (get_capabilities=1, set_env=2, swept creates=3,4,5,… modulo 256; the counter is NOT in the digested OOL body, no re-digest), reads the reply paired on that current counter, and on PARAM != 0 (e.g. -0xb) RE-ARMS for the NEXT record with the next counter (no SAVE; a failed create is benign, VU J9-J12), on PARAM == 0 STOPS the sweep (reads the handle at OOL B +0x58, never chains make_system, never creates more than ONE keybag); RUNNABLE with no secret userland value (the account short name is free, non-empty); allow_sks=6/7 need --uid (make_system neg_uid) resp. --uuid; 9 (J16, full device-identity chain) = as 5 (getcap+set_env then create_keybag with the J15 WINNING body: discriminant 1, 0x60=0, 0x64=0xffffffff, account 'albert', handle_y=1), but INSERTS copy_keybag (> 0x12 TAG 0x02 TYPE 0x04 DATA 0x00640000, 0x64-byte A12, VU trace 001763_12_A.bin: state 0, handle_y userland, loaded_handle = the CREATE handle plugged in by the kernel via finalize_copykeybag then re-digested) between create_keybag and make_system_keybag, and make_system then becomes the 5th transaction (> 0x12 TAG 0x0d TYPE 0x05 DATA 0x006c0000, same OOL body as allow_sks=5's but ring-word TYPE 0x05 — loaded_handle is STILL the create handle, not a copy handle, since copy's reply carries the serialized keybag, not a handle); 5 outcome records (getcap, set_env, create_keybag, copy_keybag, make_system_keybag); make_system may trigger SAVE xART (identity persistence, class handled by xart_gate); nothing else ever to 0x12/0x17/0x0a; 10 (J19-A1, native keybag UNLOCK) = exactly the full identity chain of 9 (getcap, set_env, create_keybag, copy_keybag, make_system_keybag), then — only if make_system was marqué system — ONE sks change_lock_state (> 0x12 TAG 0x04 TYPE 0x06 DATA 0x00740000, fixed 0x74-byte A12 written by userspace, 6th transaction, byte layout VU capture 001769; checked by check_change_lock_state: header constants, state 0 = unlock branch, TARGET 0 = UNLOCK, account blob length 5..=8, padding zero, v2 digest, cdhash form; handle_y (u64 @0x58, identity session) and neg_uid (u32 @0x60 = keybag handle) and the account short name are FREE userland; NO credential — A1 is a BYTE-EXACT replay of the captured macOS unlock), listen for the SEP→AP unlock NOTIFICATION < TAG 0x00 (success) or a paired 0x84 reply (PARAM != 0 = a secret is required → try A2), VERDICT (DÉVERROUILLÉ / secret requis / SILENCE / NON ENVOYÉ), then the 0x73; 11 (J19-A2) = as 10 but INSERTS ONE sks change_secret BEFORE the change_lock_state (> 0x12 TAG 0x07 TYPE 0x06 DATA len<<16, 6th transaction; checked by check_change_secret: header constants, discriminant 1, flag 0, 4 {len,data} blobs then generation_option 0, v2 digest, cdhash form; blob#1 old secret EMPTY, blob#2 = NEW secret S = FREE userland bytes transported RAW — the kext does not hash, blob#3/#4 EMPTY by default with role INCONNU, all FREE userland), making change_lock_state the 7th transaction (TYPE 0x07) with the SAME body as A1 (short name, NO credential — the posted secret S lives only in the preceding change_secret); 6 outcome records for 10, 7 for 11; J19 (10/11) is identity+keystore PURE and is NEVER admitted with allow_sbio_relay or allow_sbio_bio (fail-closed at probe); change_secret / change_lock_state may trigger SAVE xART; nothing else ever to 0x12/0x17/0x0a; 12 (J20-A, scrd ContextCreate probe) = EXACTLY the J19-A1 chain of 10 (getcap, set_env, create_keybag, copy_keybag, make_system_keybag, change_lock_state A1 unlock), then the scrd sequence on EP 0x0a (mailbox envelope VU acm_token.md §12, which refuted the earlier guess that got SILENCE): FIRST the mandatory scrd INIT (kernel writes the 8 VU bytes 44 52 43 53 0A 28 00 00 itself, word TAG 1, length 8 in bits 16-31, DATA 0 — fire-and-forget, no reply), THEN ONE ContextCreate (12 VU bytes 44 52 43 53 24 00 00 01 + session UID u32 LE, word TAG 3, length 12 in bits 16-31, DATA 0 — NO transaction counter; the OOL is the RAW SCRD frame, no IPC v2 header/digest. VU §13: CreateCredentialSet reads uid = *(u32 LE); the earlier 8-byte no-UID frame returned SEP error 94. The UID = the get_capabilities uid (our account, e.g. 1000) unless the scrd_acm_uid module param overrides it). The scrd send door admits EXACTLY those two armed words (init then create), once each, EP 0x0a hard-pinned, budget 2 max. It listens for the reply < EP 0x0a TAG 3 (echo, NOT |0x80) whose info field (DATA) is the SEP return code — info 0 = success (21 bytes in OOL B → 16-byte context handle at +0, status byte at +0x10), info != 0 = SEP error — VERDICT (scrd ContextCreate handle=… SUCCÈS / ERREUR SEP info=N / SILENCE / NON ENVOYÉ), then the 0x73; 7 outcome records for 12 (identity 5 + change_lock_state + scrd ContextCreate); J20-A (12) is identity+keystore+scrd PURE, NEVER admitted with allow_sbio_relay or allow_sbio_bio (fail-closed at probe), and EP 0x0a is the ONLY endpoint it writes to beyond 0x12 — the send door admits only those two armed scrd words and nothing else (every other level still sends nothing to 0x0a)",
         },
         allow_sbio_bio: u32 {
             default: 0,
             description: "E-ENROLL-START (needs allow_sbio_params=3): 0 (default) = nothing; 1 = after the 2nd 0x63 of the 2nd pass, ONE 0x03 commandStartEnroll with a FIXED 68-byte all-zero enroll_indata_v2_t (content unknown: hypothesis), then listen only: every later sbio word is handed raw to /dev/sep_sbio, never answered, no other command ever (no 0x06/0x23/0x09/0x65, never EP 0x12)",
+        },
+        scrd_acm_uid: u32 {
+            default: 0,
+            description: "J20-A (allow_sks=12) scrd ContextCreate session UID put in the 12-byte frame (VU acm_token.md §13: CreateCredentialSet reads uid = *(u32 LE); the 8-byte no-UID frame returned SEP error 94). 0 (default) = reuse the uid of the get_capabilities request (our account, e.g. 1000); non-zero = override (e.g. 502 to try the captured-macOS session uid). Only consulted at allow_sks=12.",
         },
     },
 }
@@ -440,6 +444,11 @@ mod drv {
         param_allow_sks() == 12
     }
 
+    /// J20-A : override of the scrd ContextCreate session UID (VU §13). 0 = reuse the get_capabilities uid.
+    fn param_scrd_acm_uid() -> u32 {
+        *crate::module_parameters::scrd_acm_uid.value_ref()
+    }
+
     /// Raison lisible d'une erreur de `sep-proto`.
     fn why(e: &crate::Error) -> &'static str {
         match e {
@@ -648,10 +657,11 @@ mod drv {
 
     /// J20-A (allow_sks=12) : avancement de la SÉQUENCE scrd sur EP 0x0a (VU `acm_token.md` §12) : d'abord l'INIT
     /// obligatoire (TAG 1, fire-and-forget, 8 o `44 52 43 53 0A 28 00 00`), PUIS la commande ContextCreate (TAG 3,
-    /// réponse attendue, 8 o `44 52 43 53 24 00 00 01`). Pas d'écriture userland : le noyau fournit lui-même les octets
-    /// VU. `InitReqReady`/`CtxReqReady` = octets posés dans A0a + porte armée pour CE mot ; `InitSent`/`CtxSent` = mot
-    /// émis ; `Done` = verdict posé. La longueur OOL va dans les bits 16-31 du mot, DATA = 0 (PAS de compteur) ; la
-    /// réponse est un mot EP 0x0a, TAG 3 (écho, pas |0x80), longueur 0x15. Lancé après la chaîne J19-A1 complète.
+    /// réponse attendue, 12 o `44 52 43 53 24 00 00 01` + UID u32 LE, VU §13). Pas d'écriture userland : le noyau
+    /// fournit lui-même les octets VU. `InitReqReady`/`CtxReqReady` = octets posés dans A0a + porte armée pour CE mot ;
+    /// `InitSent`/`CtxSent` = mot émis ; `Done` = verdict posé. La longueur OOL va dans les bits 16-31 du mot, DATA = 0
+    /// (PAS de compteur) ; la réponse est un mot EP 0x0a, TAG 3 (écho) dont `info` (DATA) = code retour (0 = succès →
+    /// handle 16 o en OOL ; ≠ 0 = erreur SEP). Lancé après la chaîne J19-A1 complète.
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
     enum ScrdPhase {
         Off,
@@ -911,12 +921,15 @@ mod drv {
         sks_cls_snap: [u8; sks_ipc::OUT_SNAP],
         sks_cls_rx_after: u32,
         cls_out: [u8; sks_ipc::OUT_SIZE],
-        // --- J20-A (allow_sks=12), scrd INIT + ContextCreate (EP 0x0a, VU acm_token.md §12) ---
+        // --- J20-A (allow_sks=12), scrd INIT + ContextCreate (EP 0x0a, VU acm_token.md §12/§13) ---
+        /// UID de session posé dans le cadre ContextCreate (VU §13 : `CreateCredentialSet` lit `uid = *(u32 LE)`).
+        /// Capturé depuis la requête get_capabilities (notre compte, p.ex. 1000) ; un param module non nul l'écrase.
+        acm_uid: u32,
         scrd_ctx: ScrdPhase,
         /// Porte d'envoi EP 0x0a : n'admet QUE les 2 mots scrd armés (init puis ContextCreate), un à la fois, une fois
         /// chacun, EP 0x0a hard-pinné (défense en profondeur).
         scrd_gate: ScrdCtxGate,
-        /// Mot de réponse appariée à ContextCreate (EP 0x0a, TAG 3 écho, longueur 0x15), s'il y en a une.
+        /// Mot de réponse appariée à ContextCreate (EP 0x0a, TAG 3 écho ; info=DATA, 0=succès/≠0=erreur §13), s'il y en a une.
         scrd_ctx_reply: Option<u64>,
         /// Instantané de B0a (scrd) pris à la réception de la réponse (handle 16 o VU au début, OOL brut sans en-tête IPC).
         scrd_ctx_snap: [u8; sks_ipc::OUT_SNAP],
@@ -1040,6 +1053,7 @@ mod drv {
                 sks_cls_snap: [0; sks_ipc::OUT_SNAP],
                 sks_cls_rx_after: 0,
                 cls_out: [0; sks_ipc::OUT_SIZE],
+                acm_uid: 0,
                 scrd_ctx: ScrdPhase::Off,
                 scrd_gate: ScrdCtxGate::closed(),
                 scrd_ctx_reply: None,
@@ -1532,9 +1546,9 @@ mod drv {
             }
             // J20-A (allow_sks=12) : ContextCreate. On capte la réponse appariée sur EP 0x0a — mot TAG 3 (écho, PAS
             // |0x80) — seulement APRÈS l'envoi de la commande (`CtxSent`, donc pas l'INIT), et on prend un instantané de
-            // B0a. VU J20-A : la réponse est INLINE dans le mot (flags en `param`, DATA32) et B0a reste vide ; on garde
-            // l'instantané OOL par prudence (une suite GetData, §13, pourrait y écrire). L'INIT (TAG 1) n'attend aucune
-            // réponse. Jamais de réponse du pilote, jamais de Halted (comme les voies keystore).
+            // B0a. VU §13 : le champ `info` du mot (DATA) = code retour SEP — info 0 → succès (handle 16 o dans l'OOL
+            // B0a), info ≠ 0 → erreur (B0a vide, ex. J20-A info=94 faute d'UID). On prend l'instantané pour lire le
+            // handle du cas succès. L'INIT (TAG 1) n'attend aucune réponse. Jamais de réponse du pilote, jamais de Halted.
             if w.ep == EP_SCRD && core.scrd_ctx == ScrdPhase::CtxSent {
                 core.scrd_rx_after = core.scrd_rx_after.saturating_add(1);
                 if core.scrd_ctx_reply.is_none() && scrd::is_scrd_reply(&w) {
@@ -1546,8 +1560,8 @@ mod drv {
                     core.scrd_ctx_reply = Some(raw);
                     dev_info!(
                         self.dev,
-                        "scrd ContextCreate < réponse appariée (écho) : TAG {:#04x} flags {:#04x} DATA/info {:#010x} : {:#018x}\n",
-                        w.tag, scrd::scrd_reply_flags(&w), w.data, raw
+                        "scrd ContextCreate < réponse appariée (écho) : TAG {:#04x} info {:#010x} ({}) length16 {:#x} : {:#018x}\n",
+                        w.tag, scrd::scrd_reply_info(&w), scrd::scrd_reply_info(&w), scrd::scrd_len(&w), raw
                     );
                 }
             }
@@ -2529,6 +2543,7 @@ mod drv {
                 }
             };
             core.sks_req.copy_from_slice(req);
+            core.acm_uid = f.uid; // VU §13 : UID de session réutilisé par le cadre scrd ContextCreate (J20-A)
             core.sks_gc = GcPhase::ReqReady;
             dev_info!(self.dev, "sks getcap : requête acceptée (horodatage {} µs, uniqueid {:#x}, uid {})\n", f.ts_us, f.uniqueid, f.uid);
             self.cv.notify_all();
@@ -3521,10 +3536,11 @@ mod drv {
 
         /// J20-A (allow_sks=12) : séquence scrd sur EP 0x0a (VU `acm_token.md` §12). D'ABORD l'INIT obligatoire (8 o VU
         /// `44 52 43 53 0A 28 00 00`, mot TAG 1, longueur 8 en bits 16-31, DATA 0 — fire-and-forget, AUCUNE réponse
-        /// attendue), PUIS ContextCreate (8 o VU `44 52 43 53 24 00 00 01`, mot TAG 3, longueur 8, DATA 0 — réponse
-        /// attendue). Le noyau fournit lui-même les octets (aucune écriture userland), les écrit dans A0a et les RELIT
-        /// avant chaque envoi (A0a relu ≠ cadre → Halted). OOL = cadre SCRD BRUT (pas d'en-tête IPC v2, pas de digest,
-        /// VU §12.3). Succès = réponse mot EP 0x0a TAG 3 (écho) longueur 0x15 + 21 o en B0a → handle 16 o au début.
+        /// attendue), PUIS ContextCreate (12 o VU §13 `44 52 43 53 24 00 00 01` + UID u32 LE, mot TAG 3, longueur 12,
+        /// DATA 0 — réponse attendue). Le noyau fournit lui-même les octets (aucune écriture userland), les écrit dans
+        /// A0a et les RELIT avant chaque envoi (A0a relu ≠ cadre → Halted). OOL = cadre SCRD BRUT (pas d'en-tête IPC v2,
+        /// pas de digest, VU §12.3). Réponse EP 0x0a TAG 3 (écho) : champ `info` (DATA) 0 → succès (21 o en B0a, handle
+        /// 16 o au début) ; info ≠ 0 → erreur SEP (J20-A : 94, cadre sans UID). VU §13.
         fn scrd_context_run(&self, core: &mut MutexGuard<'_, Core>, a0a: &Ool, b0a: &Ool) -> Result {
             if !core.ks_open[KS_SCRD] {
                 dev_info!(self.dev, "scrd : scrd (0x0a) non ouvert : rien envoyé à 0x0a\n");
@@ -3533,7 +3549,10 @@ mod drv {
             }
             // --- (0) INIT scrd obligatoire (une seule fois), fire-and-forget (TAG 1), VU §12.5 ---
             let init = scrd::init_cmd();
-            let ctx = scrd::context_create_cmd();
+            // UID de session (VU §13 : CreateCredentialSet lit uid = *(u32 LE) ; cadre sans UID → erreur SEP 94).
+            // Override param module si non nul, sinon l'UID du get_capabilities (notre compte).
+            let acm_uid = if param_scrd_acm_uid() != 0 { param_scrd_acm_uid() } else { core.acm_uid };
+            let ctx = scrd::context_create_cmd(acm_uid);
             if a0a.len() < init.len() || a0a.len() < ctx.len() {
                 return Err(EINVAL);
             }
@@ -3575,8 +3594,8 @@ mod drv {
             core.scrd_ctx = ScrdPhase::CtxSent;
             dev_info!(
                 self.dev,
-                "scrd ContextCreate > EP 0x0a TAG 3 longueur {:#x} DATA 0 ; A0a = 8 o VU (44 52 43 53 24 00 00 01 ; cat 0x24, ver 1, payload vide) ; réponse attendue : mot EP 0x0a TAG 3 (écho) avec flags+DATA inline (VU J20-A) ; aucun autre mot vers 0x0a\n",
-                ctx.len()
+                "scrd ContextCreate > EP 0x0a TAG 3 longueur {:#x} DATA 0 ; A0a = 12 o VU §13 (44 52 43 53 24 00 00 01 + UID {} u32 LE) ; réponse attendue EP 0x0a TAG 3 (écho), info=0 → succès (21 o OOL, handle 16 o) / info≠0 → erreur SEP ; aucun autre mot vers 0x0a\n",
+                ctx.len(), acm_uid
             );
             let t0 = Instant::<Monotonic>::now();
             let mut seen = core.scrd_rx_after;
@@ -3601,18 +3620,23 @@ mod drv {
         }
 
         /// Écrit un cadre SCRD de 8 octets dans A0a et le RELIT (fail-closed : A0a relu ≠ cadre → Halted). `true` si OK.
-        fn scrd_put_frame(&self, core: &mut Core, a0a: &Ool, frame: &[u8; scrd::SCRD_CMD_LEN]) -> bool {
-            let mut back = [0u8; scrd::SCRD_CMD_LEN];
-            // SAFETY: cf. `sks_change_lock_state_run` ; on écrit puis relit `SCRD_CMD_LEN <= a0a.len()` octets dans A0a ;
+        fn scrd_put_frame(&self, core: &mut Core, a0a: &Ool, frame: &[u8]) -> bool {
+            // Tampon de relecture dimensionné sur le plus grand cadre (ContextCreate 12 o, VU §13) ; INIT en fait 8.
+            let mut back = [0u8; scrd::CTX_CREATE_CMD_LEN];
+            if frame.len() > back.len() || frame.len() > a0a.len() {
+                self.halt(core, "cadre SCRD trop grand pour A0a / le tampon (bug)", None);
+                return false;
+            }
+            // SAFETY: cf. `sks_change_lock_state_run` ; on écrit puis relit `frame.len() <= a0a.len()` octets dans A0a ;
             // les transactions précédentes ont toutes répondu (A0a n'est pas en cours d'usage par le SEP).
             unsafe {
                 let dst = a0a.as_mut_ptr().cast::<u8>();
                 core::ptr::copy_nonoverlapping(frame.as_ptr(), dst, frame.len());
-                for (i, x) in back.iter_mut().enumerate() {
+                for (i, x) in back.iter_mut().take(frame.len()).enumerate() {
                     *x = core::ptr::read_volatile(dst.add(i));
                 }
             }
-            if &back != frame {
+            if back[..frame.len()] != *frame {
                 self.halt(core, "A0a relu ≠ cadre SCRD VU (bug)", None);
                 return false;
             }
@@ -3641,18 +3665,36 @@ mod drv {
                     KS_LISTEN_MS, core.scrd_rx_after
                 ),
                 _ => {
-                    // VU J20-A (2026-12-07) : la réponse ContextCreate est INLINE dans le mot mailbox
-                    // (`0a 03 00 40 5e 00 00 00`), PAS dans l'OOL — B0a est resté à zéro. On rapporte donc les champs
-                    // du mot : l'octet flags (slot `param`, ici 0x40) et DATA32 (ici 0x5e = 94). Le sens est INTERPRÉTÉ
-                    // (reverse acm_token.md §13 : vraisemblablement « contexte prêt, forme externe = DATA octets →
-                    // GetData »). L'ancien modèle « handle 16 o / état à OOL +0x10 / longueur 0x15 » est RÉFUTÉ.
+                    // VU §13 (`handleSEPMessage`) : le champ `info` du mot (bits 32-63 = DATA) est le code retour SEP.
+                    //   info == 0 → SUCCÈS : 21 o en OOL B, handle = 16 premiers octets, statut à +0x10.
+                    //   info != 0 → ERREUR SEP (run J20-A : info=94, car le cadre 8 o sans UID était malformé).
+                    // L'octet `param` (0x40 en J20-A) n'est PAS un flag : c'est l'octet haut de length16 (0x4000), non
+                    // significatif sur erreur.
                     let rw = Word::decode(raw);
-                    let ool_nz = core.scrd_ctx_snap.iter().filter(|&&b| b != 0).count();
-                    dev_info!(
-                        self.dev,
-                        "VERDICT scrd ContextCreate : RÉPONDU TAG 3 flags {:#04x} DATA {:#010x} ({}) ; OOL B0a {} o non nul → suite GetData (acm_token.md §13) : {:#018x}\n",
-                        scrd::scrd_reply_flags(&rw), rw.data, rw.data, ool_nz, raw
-                    );
+                    let info = scrd::scrd_reply_info(&rw);
+                    if info != 0 {
+                        dev_info!(
+                            self.dev,
+                            "VERDICT scrd ContextCreate : ERREUR SEP info={} ({:#x}) (length16 {:#x} = écho non significatif ; OOL B0a vide attendu) : {:#018x}\n",
+                            info, info, scrd::scrd_len(&rw), raw
+                        );
+                    } else {
+                        match scrd::parse_context_create_reply(&core.scrd_ctx_snap) {
+                            Some(h) => {
+                                let status = core.scrd_ctx_snap[scrd::CTX_CREATE_HANDLE_LEN];
+                                dev_info!(
+                                    self.dev,
+                                    "VERDICT scrd ContextCreate : RÉPONDU info 0 → SUCCÈS ; handle={:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x} (statut OOL +0x10 = {:#04x}) : {:#018x}\n",
+                                    h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], h[8], h[9], h[10], h[11], h[12], h[13], h[14], h[15], status, raw
+                                );
+                            }
+                            None => dev_info!(
+                                self.dev,
+                                "VERDICT scrd ContextCreate : RÉPONDU info 0 (succès) mais instantané B0a < 21 o (handle non lu) : {:#018x}\n",
+                                raw
+                            ),
+                        }
+                    }
                 }
             }
             self.cv.notify_all();

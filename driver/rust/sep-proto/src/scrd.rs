@@ -56,9 +56,15 @@ pub const CMD_INIT: u8 = 0x28;
 pub const SUBCMD_INIT: u8 = 0x00;
 pub const VERSION_INIT: u8 = 0x00;
 
-/// Length of each SCRD command frame used here (init and ContextCreate): the 8-byte header, no payload. VU §11.1/§12.5.
+/// Length of the SCRD INIT frame: the 8-byte header, no payload. VU §12.5.
 pub const SCRD_CMD_LEN: usize = 8;
-/// Length of the ContextCreate reply (`ACMCmdResponse_ContextCreate`): 21 bytes (0x15) for category 0x24. VU §11.1/§12.6.
+/// Length of the ContextCreate command frame: 8-byte header + a **4-byte session UID (u32 LE)** payload = 12 bytes.
+/// VU §13: `CreateCredentialSet` (@0x92aea10) requires `inData != 0`, `inSize >= 4`, and reads `uid = *(u32 LE)` of the
+/// payload ("Got session UID"). The 8-byte J20-A frame (no UID) got **SEP error 94** — this is the fix. VU §13.
+pub const CTX_CREATE_CMD_LEN: usize = SCRD_CMD_LEN + 4;
+/// Length of the ContextCreate reply (`ACMCmdResponse_ContextCreate`): 21 bytes (0x15) **on success** (`info == 0`). The
+/// handle is the first 16 bytes of OOL B, status at +0x10. On ERROR the mailbox word carries `info != 0` and no OOL is
+/// written (VU §13, run J20-A: `info = 94`). VU §11.1/§13.
 pub const CTX_CREATE_REPLY_LEN: usize = 0x15;
 /// The reusable context handle is the FIRST 16 bytes of the reply OOL. VU §11.1 (`ldr q0,[resp] ; str q0,[handle]`).
 pub const CTX_CREATE_HANDLE_LEN: usize = 16;
@@ -69,11 +75,14 @@ pub const fn init_cmd() -> [u8; SCRD_CMD_LEN] {
     [m[0], m[1], m[2], m[3], CAT_INIT, CMD_INIT, SUBCMD_INIT, VERSION_INIT]
 }
 
-/// The 8 ContextCreate bytes (`44 52 43 53 24 00 00 01`). No payload, nothing invented. VU §11.1. The kernel provides
-/// these bytes itself (no userland write).
-pub const fn context_create_cmd() -> [u8; SCRD_CMD_LEN] {
+/// The 12 ContextCreate bytes: header `44 52 43 53 24 00 00 01` + the **session UID** as u32 LE. VU §13 (the 8-byte
+/// no-UID frame returned SEP error 94; `CreateCredentialSet` reads `uid = *(u32 LE)` of the payload). The header is VU;
+/// the UID VALUE is a DÉDUIT caller input (our session uid — the account whose keybag we unlocked, e.g. 1000). The
+/// kernel provides these bytes itself (no userland write).
+pub const fn context_create_cmd(uid: u32) -> [u8; CTX_CREATE_CMD_LEN] {
     let m = SCRD_MAGIC.to_le_bytes();
-    [m[0], m[1], m[2], m[3], CAT_CONTEXT_CREATE, CTX_CMD, CTX_SUBCMD, CTX_VERSION]
+    let u = uid.to_le_bytes();
+    [m[0], m[1], m[2], m[3], CAT_CONTEXT_CREATE, CTX_CMD, CTX_SUBCMD, CTX_VERSION, u[0], u[1], u[2], u[3]]
 }
 
 /// The mailbox word that carries a scrd command of `cmd_len` OOL bytes with `tag` (TAG_INIT = fire-and-forget, TAG_CMD
@@ -89,22 +98,19 @@ pub const fn scrd_len(w: &Word) -> u16 {
     (w.ty as u16) | ((w.param as u16) << 8)
 }
 
-/// `true` iff `w` is a scrd **reply** to our ContextCreate: EP 0x0a, TAG echoed as `TAG_CMD` (3 — NOT `| 0x80`).
-///
-/// VU hardware (run J20-A, 2026-12-07, `logs/20261207-064852…` kernel.log:381): the reply word is
-/// `0a 03 00 40 5e 00 00 00` — ep 0x0a, TAG 3, a **flags byte** in the `param` slot (here 0x40) and a **DATA32**
-/// (here 0x5e = 94) — and the reply OOL B0a stayed ENTIRELY ZERO. This REFUTES the earlier §11/§12 model (a 21-byte
-/// `length 0x15` reply with a 16-byte handle at OOL +0): ContextCreate returns NOTHING in OOL; its result is inline in
-/// the word (`param` flags + `data`). So the matcher no longer keys on length — direction (RX) + EP + TAG 3 identify
-/// the reply. Read the flags with [`scrd_reply_flags`] and the value with `w.data`; the meaning is INTERPRÉTÉ (reverse
-/// in `acm_token.md` §13 — likely "context ready, external form is `data` bytes → fetch via GetData").
+/// `true` iff `w` is a scrd **reply** to our ContextCreate: EP 0x0a, TAG echoed as `TAG_CMD` (3 — NOT `| 0x80`). Both
+/// the SUCCESS and the ERROR reply are TAG 3, so direction (RX) + EP + TAG identify it; the success/error split is read
+/// from [`scrd_reply_info`], not from the length. VU §13 (`handleSEPMessage` @0x92f2fc8).
 pub fn is_scrd_reply(w: &Word) -> bool {
     w.ep == EP_SCRD && w.tag == TAG_CMD
 }
 
-/// The flags byte of a scrd reply (the `param` slot; 0x40 in the J20-A ContextCreate reply). VU J20-A; sense INTERPRÉTÉ.
-pub const fn scrd_reply_flags(w: &Word) -> u8 {
-    w.param
+/// The scrd reply `info` field (bits 32-63 of the mailbox word = `w.data`). VU §13: `handleSEPMessage` treats this as
+/// the SEP return code — **0 = success** (the 21-byte handle reply is in OOL B), **≠ 0 = SEP error** ("SEP returned
+/// error, info=%d"; run J20-A returned 94 because our frame lacked the session UID). On error the `length16` bits
+/// (`scrd_len`) are a non-significant echo (0x4000 in J20-A), NOT a flag — do not read `param` as a flag.
+pub const fn scrd_reply_info(w: &Word) -> u32 {
+    w.data
 }
 
 /// Reads the 16-byte context handle from a ContextCreate reply OOL snapshot (B0a), when it is at least the VU 21-byte
@@ -168,8 +174,10 @@ mod tests {
 
     #[test]
     fn command_bytes_are_the_vu_frames() {
-        // ContextCreate frame: VU `acm_token.md` §11.1 — `44 52 43 53 24 00 00 01`.
-        assert_eq!(context_create_cmd(), [0x44, 0x52, 0x43, 0x53, 0x24, 0x00, 0x00, 0x01]);
+        // ContextCreate frame: VU header `44 52 43 53 24 00 00 01` + session UID u32 LE (VU §13). uid 1000 = E8 03 00 00.
+        assert_eq!(context_create_cmd(1000), [0x44, 0x52, 0x43, 0x53, 0x24, 0x00, 0x00, 0x01, 0xe8, 0x03, 0x00, 0x00]);
+        assert_eq!(context_create_cmd(502), [0x44, 0x52, 0x43, 0x53, 0x24, 0x00, 0x00, 0x01, 0xf6, 0x01, 0x00, 0x00]);
+        assert_eq!(CTX_CREATE_CMD_LEN, 12);
         // INIT frame: VU §12.5 — `44 52 43 53 0A 28 00 00` (cat 0x0a, cmd 0x28, sub 0, ver 0).
         assert_eq!(init_cmd(), [0x44, 0x52, 0x43, 0x53, 0x0a, 0x28, 0x00, 0x00]);
         assert_eq!(SCRD_CMD_LEN, 8);
@@ -183,11 +191,11 @@ mod tests {
     fn mailbox_words_are_the_vu_envelope() {
         // VU §12.6: INIT = {ep 0x0a, TAG 1, length 8 (bits 16-31 → type 0x08, param 0), DATA 0}.
         assert_eq!(scrd_word(TAG_INIT, SCRD_CMD_LEN), Word::new(0x0a, 0x01, 0x08, 0x00, 0));
-        // ContextCreate = {ep 0x0a, TAG 3, length 8, DATA 0}.
-        assert_eq!(scrd_word(TAG_CMD, SCRD_CMD_LEN), Word::new(0x0a, 0x03, 0x08, 0x00, 0));
+        // ContextCreate = {ep 0x0a, TAG 3, length 12 (VU §13 : 8-byte header + 4-byte UID), DATA 0}.
+        assert_eq!(scrd_word(TAG_CMD, CTX_CREATE_CMD_LEN), Word::new(0x0a, 0x03, 0x0c, 0x00, 0));
         // The key fix: the length is in bits 16-31 (type/param), NOT in DATA; DATA stays 0 (no transaction counter).
-        let w = scrd_word(TAG_CMD, SCRD_CMD_LEN);
-        assert_eq!(scrd_len(&w), 8);
+        let w = scrd_word(TAG_CMD, CTX_CREATE_CMD_LEN);
+        assert_eq!(scrd_len(&w), 12);
         assert_eq!(w.data, 0);
         // A reply-sized length 0x15 would encode as type 0x15, param 0.
         assert_eq!(scrd_word(TAG_CMD, CTX_CREATE_REPLY_LEN), Word::new(0x0a, 0x03, 0x15, 0x00, 0));
@@ -196,10 +204,11 @@ mod tests {
 
     #[test]
     fn reply_matching_and_handle() {
-        // Reply: EP 0x0a, TAG 3 (echo, NOT |0x80). VU J20-A: the actual reply word is `0a 03 00 40 5e 00 00 00`
-        // (flags 0x40 in param, DATA 0x5e) — length is NOT 0x15, so the matcher keys on EP+TAG only (direction = RX).
-        assert!(is_scrd_reply(&Word::new(0x0a, 0x03, 0x00, 0x40, 0x5e))); // the VU J20-A ContextCreate reply
-        assert_eq!(scrd_reply_flags(&Word::new(0x0a, 0x03, 0x00, 0x40, 0x5e)), 0x40);
+        // Reply: EP 0x0a, TAG 3 (echo, NOT |0x80). VU J20-A: the actual ERROR reply word is `0a 03 00 40 5e 00 00 00`
+        // — info (DATA) = 0x5e = 94 (SEP error), length16 = 0x4000 is a non-significant echo. Matcher keys on EP+TAG.
+        assert!(is_scrd_reply(&Word::new(0x0a, 0x03, 0x00, 0x40, 0x5e))); // the VU J20-A ContextCreate ERROR reply
+        assert_eq!(scrd_reply_info(&Word::new(0x0a, 0x03, 0x00, 0x40, 0x5e)), 94); // info != 0 → error
+        assert_eq!(scrd_reply_info(&Word::new(0x0a, 0x03, 0x15, 0x00, 0)), 0); // info == 0 → success (handle in OOL)
         assert!(is_scrd_reply(&Word::new(0x0a, 0x03, 0x15, 0x00, 0x12))); // length is no longer a discriminator
         assert!(!is_scrd_reply(&Word::new(0x0a, 0x01, 0x15, 0x00, 0))); // wrong TAG (init, fire-and-forget)
         assert!(!is_scrd_reply(&Word::new(0x0a, 0x83, 0x15, 0x00, 0))); // NOT the |0x80 sks convention
@@ -218,7 +227,7 @@ mod tests {
     fn gate_admits_init_then_create_once_each() {
         let mut g = ScrdCtxGate::closed();
         let init = scrd_word(TAG_INIT, SCRD_CMD_LEN);
-        let ctx = scrd_word(TAG_CMD, SCRD_CMD_LEN);
+        let ctx = scrd_word(TAG_CMD, CTX_CREATE_CMD_LEN);
         assert!(!g.admit(&init), "closed");
         // INIT first.
         g.arm(init);
