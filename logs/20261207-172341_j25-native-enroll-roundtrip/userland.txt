@@ -1,0 +1,1 @@
+J25 (allow_sks=16) : chaîne J24 (compte « albert » uid=1000 handle_y=1) + kc_wrap(keyclass 7, bio 32 o constante) PUIS kc_unwrap CHAÎNÉ par le noyau. Round-trip. SANS doigt.
