@@ -689,7 +689,7 @@ mod drv {
 
     /// J24 (allow_sks=15) : avancement du `kc_wrap` (TAG fil 0x08, TYPE 7), posé APRÈS l'unlock A1 (SANS change_secret).
     /// Teste si le SEP accepte de sceller 32 o en keyclass 7 sur NOTRE keybag déverrouillé sans passcode (§10). Mêmes
-    /// états que verify_secret ; corps fixe 0x8c validé par `check_kc_wrap`. PAS de 0x03, PAS de poses, PAS de doigt.
+    /// états que verify_secret ; corps fixe 0x90 validé par `check_kc_wrap`. PAS de 0x03, PAS de poses, PAS de doigt.
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
     enum KcwPhase {
         Off,
@@ -973,9 +973,9 @@ mod drv {
         sks_vs_snap: [u8; sks_ipc::OUT_SNAP],
         sks_vs_rx_after: u32,
         vs_out: [u8; sks_ipc::OUT_SIZE],
-        // --- J24 (allow_sks=15), kc_wrap (TAG fil 0x08, TYPE 7) — fixe 0x8c ---
+        // --- J24 (allow_sks=15), kc_wrap (TAG fil 0x08, TYPE 7) — fixe 0x90 ---
         sks_kcw: KcwPhase,
-        /// Requête kc_wrap validée (`sks_keybag::check_kc_wrap`), longueur fixe 0x8c, copiée dans A12.
+        /// Requête kc_wrap validée (`sks_keybag::check_kc_wrap`), longueur fixe 0x90, copiée dans A12.
         sks_kcw_req: [u8; sks_keybag::KCW_LEN],
         /// Porte d'envoi (le mot exact `kc_wrap_word(KCW_TXN)` : TYPE 7 ; armé au moment de l'envoi).
         sks_kcw_gate: VarWordGate,
@@ -3670,7 +3670,7 @@ mod drv {
         }
 
         /// J24 (allow_sks=15) : `kc_wrap` (TAG fil 0x08, TYPE 7), posé APRÈS l'unlock A1 (SANS change_secret). L'espace
-        /// utilisateur écrit le corps fixe 0x8c (keyclass 7 + 32 o de matière bio constante) sur /dev/sep_sks ;
+        /// utilisateur écrit le corps fixe 0x90 (keyclass 7 + 32 o de matière bio constante + queue u32) sur /dev/sep_sks ;
         /// `check_kc_wrap` le valide (forme, PAS le contenu) ; on l'ENVOIE une fois, on écoute. PARAM 0 = scellement
         /// keyclass 7 accepté sur un keybag sans passcode (voie native ouverte, §10) ; PARAM ≠ 0 = mur ACM. Fail-closed
         /// (A12 relu ≠ requête → Halted). AUCUN 0x03, AUCUNE pose, AUCUN doigt (c'est l'acceptation qu'on teste).
@@ -4873,7 +4873,7 @@ mod drv {
                 self.cv.notify_all();
                 return Ok(());
             }
-            // J24 (allow_sks=15) : kc_wrap (TAG 0x08, fixe 0x8c) — ne devient WaitReq qu'APRÈS l'unlock A1.
+            // J24 (allow_sks=15) : kc_wrap (TAG 0x08, fixe 0x90) — ne devient WaitReq qu'APRÈS l'unlock A1.
             if kcwrap_level() && core.sks_kcw == KcwPhase::WaitReq && n == sks_keybag::KCW_LEN {
                 let f = match sks_keybag::check_kc_wrap(req) {
                     Ok(f) => f,
@@ -5942,6 +5942,8 @@ mod drv {
             // enumerated by length, so for 10/11 EVERY write routes to `sks_submit_identity`, which validates by phase.
             // J20-A (allow_sks=12): the userland writes are EXACTLY the J19-A1 ones (identity chain + change_lock_state);
             // the scrd ContextCreate is sent by the kernel itself (no userland write), so 12 routes like 10/11.
+            // J24 (allow_sks=15): the userland writes are the J22 A1 chain (identity + change_lock_state) plus the fixed
+            // 0x90 kc_wrap body; all routed by phase through `sks_submit_identity`, so 15 routes like 10..=14.
             let identity = match param_allow_sks() {
                 9 => {
                     n == sks_ipc::GETCAP_LEN
@@ -5950,7 +5952,7 @@ mod drv {
                         || n == sks_keybag::COPY_LEN
                         || n == sks_keybag::MSKB_LEN
                 }
-                10 | 11 | 12 | 13 | 14 => true,
+                10 | 11 | 12 | 13 | 14 | 15 => true,
                 _ => false,
             };
             let getcap = n == sks_ipc::GETCAP_LEN && !sks_full_identity();
