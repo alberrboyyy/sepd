@@ -1253,6 +1253,180 @@ pub fn is_kc_wrap_reply(w: &Word, txn: u8) -> bool {
     w.ep == EP_SKS && w.tag & 0x80 != 0 && w.ty == txn
 }
 
+// --- kc_wrap REPLY (TAG 0x88) : lecture du blob enveloppé rendu par le SEP ----------------------------------------
+// VU trace `003705_12_B.bin` (fen.04) : la réponse kc_wrap PARAM 0 porte, dans l'OOL B (après le même en-tête IPC
+// 0x50), la longueur u32 @+0x58 = 0x28 (40 o) puis le blob enveloppé 40 o @+0x5c (32 o de matière + 8 o d'enveloppe
+// AES-key-wrap). C'est EXACTEMENT l'entrée de kc_unwrap (§10.2 : aller-retour octet-près). Le blob va jusqu'à +0x84,
+// donc un instantané de lecture doit couvrir AU MOINS 0x84 octets (au-delà de `OUT_SNAP` = 0x80 — le noyau lit le
+// tampon B directement sur cette longueur pour le chaînage J25).
+/// Longueur u32 du blob enveloppé dans la réponse kc_wrap (OOL B +0x58).
+pub const OFF_KCW_RESP_LEN: usize = 0x58;
+/// Blob enveloppé 40 o dans la réponse kc_wrap (OOL B +0x5c).
+pub const OFF_KCW_RESP_BLOB: usize = 0x5c;
+/// Longueur du blob enveloppé rendu par kc_wrap : 0x28 = 40 o (VU trace 003705_12_B.bin).
+pub const KCW_WRAPPED_LEN: usize = 0x28;
+
+/// Lit le blob enveloppé 40 o d'un instantané de réponse kc_wrap (OOL B). `snap` DOIT couvrir au moins
+/// `OFF_KCW_RESP_BLOB + KCW_WRAPPED_LEN` = 0x84 octets. Erreur si la longueur @+0x58 n'est pas 40 ou si `snap` est
+/// trop court. C'est le blob 40 o à ré-injecter dans `encode_kc_unwrap` (chaînage J25, côté noyau).
+pub fn kc_wrap_reply_blob(snap: &[u8]) -> Result<[u8; KCW_WRAPPED_LEN]> {
+    let len = le32(snap, OFF_KCW_RESP_LEN)? as usize;
+    if len != KCW_WRAPPED_LEN {
+        return Err(Error::OutOfRange("kc_wrap reply wrapped length (+0x58) != 40", len as u64));
+    }
+    let s = snap.get(OFF_KCW_RESP_BLOB..OFF_KCW_RESP_BLOB + KCW_WRAPPED_LEN).ok_or(Error::Short)?;
+    let mut out = [0u8; KCW_WRAPPED_LEN];
+    out.copy_from_slice(s);
+    Ok(out)
+}
+
+// --- kc_unwrap (TAG fil 0x45) — J25 : ROUND-TRIP, désenveloppe le blob 40 o rendu par kc_wrap, rend la clé 32 o claire
+// Grille ENTIÈREMENT VU trace fen.04 (`003710_12_A.bin`, DATA=0x00980000 sur les 20 kc_unwrap de la capture
+// 20261206-012002 ; §10.2). Corps après l'en-tête IPC v2 0x54, little-endian ; MÊME disposition que kc_wrap, seules la
+// longueur du blob#1 (40 au lieu de 32) et son contenu (le blob enveloppé au lieu du clair) changent :
+//   0x54 u32   = état/op = 0            (VU 003710 : @0x54 = 00 00 00 00)
+//   0x58 u64   = session (handle_y)     (VU, = la session de kc_wrap)
+//   0x60 u32   = neg_uid = handle keybag (VU, = 0xfffffe0a dans la capture)
+//   0x64 u32   = keyclass = 0x07        (VU 003710 : @0x64 = 07 00 00 00)
+//   0x68 u32   = blob#1 len = 0x28 (40) (VU)
+//   0x6c       = blob#1 = le blob ENVELOPPÉ 40 o (VU ; = la sortie de kc_wrap, aller-retour octet-près §10.2)
+//   0x94 u32   = queue = 0              (VU 003710 : @0x94 = 00 00 00 00) → total 0x98
+// La réponse (TAG 0xc5) PARAM 0 rend la clé CLAIRE 32 o @OOL B +0x5c (len @+0x58 = 0x20) + un 2e champ 16 o @+0x80
+// (len @+0x7c = 0x10) — VU 003711_12_B.bin ; la clé 32 o @+0x5c est EXACTEMENT l'entrée 32 o du kc_wrap d'origine
+// (§10.2, aller-retour prouvé). `source: kext` §10.6 : `__ipc_kc_unwrap` @0x997415c (submit sélecteur 0x45), wrapper
+// mince (gating SEPOS). TOUTE la grille est VU sur le fil (aucun champ DÉDUIT) : la longueur 0x98 (DATA=0x00980000),
+// l'état @0x54 = 0, la keyclass @0x64 = 7, le blob#1 len 0x28 @0x68 et la queue @0x94 = 0 sont lus octet-près dans
+// `003710_12_A.bin`.
+pub const OP_KC_UNWRAP: u8 = 0x45;
+/// keyclass de la clé bio (VU 003710 : 0x07, identique à kc_wrap).
+pub const KCU_KEYCLASS_BIO: u32 = 0x07;
+/// Champ @0x54 (op/état) = 0 (VU 003710).
+pub const KCU_STATE: u32 = 0;
+/// Longueur du blob enveloppé en entrée (VU 003710 : blob#1 len 0x28 = 40 o).
+pub const KCU_WRAPPED_LEN: usize = 0x28;
+pub const OFF_KCU_STATE: usize = OFF_STATE; // 0x54 (VU = 0)
+pub const OFF_KCU_HANDLE_Y: usize = OFF_ARG; // 0x58 (u64 session, VU)
+pub const OFF_KCU_NEGUID: usize = 0x60; // u32 keybag handle = neg_uid (VU)
+pub const OFF_KCU_KEYCLASS: usize = 0x64; // u32 keyclass = 7 (VU)
+pub const OFF_KCU_B1LEN: usize = 0x68; // u32 = 0x28 (VU)
+pub const OFF_KCU_WRAPPED: usize = 0x6c; // 40 o blob enveloppé (VU longueur ; contenu = sortie de kc_wrap)
+pub const OFF_KCU_TAIL: usize = 0x94; // u32 de queue = 0 (VU 003710, __word qui ferme la trame)
+/// Longueur totale du corps = 0x98 (VU : DATA=0x00980000 sur les 20 requêtes ; blob 40 o @0x6c + u32 queue @0x94).
+pub const KCU_LEN: usize = 0x98;
+pub const KCU_DATA: u32 = (KCU_LEN as u32) << 16;
+pub const KCU_REPLY_TAG: u8 = OP_KC_UNWRAP | 0x80; // 0xc5
+/// Compteur de transaction de kc_unwrap dans la chaîne J25 (A1 + kc_wrap + kc_unwrap) : getcap(1), set_env(2),
+/// create_keybag(3), copy_keybag(4), make_system(5), change_lock_state(6), kc_wrap(7), **kc_unwrap(8)**.
+pub const KCU_TXN: u8 = KCW_TXN + 1; // 8
+// --- réponse kc_unwrap (TAG 0xc5) : la clé CLAIRE récupérée ---
+/// Longueur u32 de la clé claire dans la réponse kc_unwrap (OOL B +0x58).
+pub const OFF_KCU_RESP_LEN: usize = 0x58;
+/// Clé claire 32 o dans la réponse kc_unwrap (OOL B +0x5c). Se termine à 0x7c, DONC tient dans `OUT_SNAP` (0x80).
+pub const OFF_KCU_RESP_KEY: usize = 0x5c;
+/// Longueur de la clé claire rendue = 0x20 = 32 o (VU 003711_12_B.bin) : c'est l'entrée 32 o du kc_wrap d'origine.
+pub const KCU_RESP_KEYLEN: usize = 0x20;
+
+const _: () = assert!(OFF_KCU_HANDLE_Y + 8 == OFF_KCU_NEGUID);
+const _: () = assert!(OFF_KCU_NEGUID + 4 == OFF_KCU_KEYCLASS);
+const _: () = assert!(OFF_KCU_KEYCLASS + 4 == OFF_KCU_B1LEN);
+const _: () = assert!(OFF_KCU_B1LEN + 4 == OFF_KCU_WRAPPED);
+const _: () = assert!(OFF_KCU_WRAPPED + KCU_WRAPPED_LEN == OFF_KCU_TAIL); // la queue suit les 40 o enveloppés
+const _: () = assert!(OFF_KCU_TAIL + 4 == KCU_LEN); // u32 de queue @0x94 ferme la trame à 0x98 (VU DATA=0x00980000)
+const _: () = assert!(KCU_WRAPPED_LEN == KCW_WRAPPED_LEN); // la sortie 40 o de kc_wrap alimente l'entrée de kc_unwrap
+const _: () = assert!(KCU_RESP_KEYLEN == KCW_BIO_LEN); // round-trip : la clé rendue == les 32 o d'entrée du kc_wrap
+const _: () = assert!(OFF_KCU_RESP_KEY + KCU_RESP_KEYLEN <= crate::sks_ipc::OUT_SNAP); // la clé tient dans l'instantané
+const _: () = assert!(KCU_REPLY_TAG == 0xc5);
+const _: () = assert!(KCU_TXN == 8);
+
+/// Le mot de requête kc_unwrap pour un compteur de transaction donné. DATA fixe 0x00980000.
+pub const fn kc_unwrap_word(txn: u8) -> Word {
+    Word::new(EP_SKS, OP_KC_UNWRAP, txn, 0, KCU_DATA)
+}
+
+/// Construit le corps 0x98 de kc_unwrap (VU §10.2). `wrapped` = le blob enveloppé 40 o rendu par kc_wrap (ré-injecté
+/// par le NOYAU, jamais par l'espace utilisateur) ; `handle_y`/`neg_uid` = la session et le handle keybag du kc_wrap.
+/// Les champs d'en-tête (`f`) sont réutilisés tels quels depuis la requête kc_wrap validée (même cdhash/uniqueid).
+/// Condensé v2 calculé en dernier. Erreur si `wrapped` n'est pas 40 o.
+pub fn encode_kc_unwrap(f: &KeybagFields, handle_y: u64, neg_uid: u32, wrapped: &[u8]) -> Result<[u8; KCU_LEN]> {
+    if wrapped.len() != KCU_WRAPPED_LEN {
+        return Err(Error::OutOfRange("kc_unwrap wrapped length (want 40)", wrapped.len() as u64));
+    }
+    let mut b = [0u8; KCU_LEN];
+    write_header(&mut b, f);
+    b[OFF_KCU_STATE..OFF_KCU_STATE + 4].copy_from_slice(&KCU_STATE.to_le_bytes());
+    b[OFF_KCU_HANDLE_Y..OFF_KCU_HANDLE_Y + 8].copy_from_slice(&handle_y.to_le_bytes());
+    b[OFF_KCU_NEGUID..OFF_KCU_NEGUID + 4].copy_from_slice(&neg_uid.to_le_bytes());
+    b[OFF_KCU_KEYCLASS..OFF_KCU_KEYCLASS + 4].copy_from_slice(&KCU_KEYCLASS_BIO.to_le_bytes());
+    b[OFF_KCU_B1LEN..OFF_KCU_B1LEN + 4].copy_from_slice(&(KCU_WRAPPED_LEN as u32).to_le_bytes());
+    b[OFF_KCU_WRAPPED..OFF_KCU_WRAPPED + KCU_WRAPPED_LEN].copy_from_slice(wrapped);
+    // u32 de queue @0x94 = 0 (VU) : déjà à 0 dans le tampon zéro-initialisé, écrit explicitement pour la forme.
+    b[OFF_KCU_TAIL..OFF_KCU_TAIL + 4].copy_from_slice(&0u32.to_le_bytes());
+    let d = frame_digest(&b, HDR_VERSION_V2, OFF_STATE, KCU_LEN).unwrap_or([0; DIGEST_LEN]);
+    b[OFF_DIGEST..OFF_DIGEST + DIGEST_LEN].copy_from_slice(&d);
+    Ok(b)
+}
+
+/// Ce que la porte noyau relit d'une requête kc_unwrap (auto-contrôle avant envoi ; journal).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KcUnwrapReq {
+    pub fields: KeybagFields,
+    pub handle_y: u64,
+    pub neg_uid: u32,
+    pub keyclass: u32,
+    pub wrapped: [u8; KCU_WRAPPED_LEN],
+}
+
+/// Porte noyau sur les 0x98 octets (VU §10.2) : longueur exacte, état 0, keyclass 7, blob#1 len 0x28 (40), queue 0,
+/// condensé v2, forme cdhash. NON contraint : handle_y, neg_uid et les 40 o enveloppés (chaînés depuis kc_wrap).
+pub fn check_kc_unwrap(b: &[u8]) -> Result<KcUnwrapReq> {
+    if b.len() != KCU_LEN {
+        return Err(Error::OutOfRange("kc_unwrap request length", b.len() as u64));
+    }
+    check_header_constants(b)?;
+    if le32(b, OFF_KCU_STATE)? != KCU_STATE {
+        return Err(Error::OutOfRange("kc_unwrap état (0x54) != 0 (VU 003710)", u64::from(le32(b, OFF_KCU_STATE)?)));
+    }
+    if le32(b, OFF_KCU_KEYCLASS)? != KCU_KEYCLASS_BIO {
+        return Err(Error::OutOfRange("kc_unwrap keyclass (0x64) != 7 (VU §10.2)", u64::from(le32(b, OFF_KCU_KEYCLASS)?)));
+    }
+    if le32(b, OFF_KCU_B1LEN)? != KCU_WRAPPED_LEN as u32 {
+        return Err(Error::OutOfRange("kc_unwrap blob#1 len (0x68) != 40", u64::from(le32(b, OFF_KCU_B1LEN)?)));
+    }
+    if le32(b, OFF_KCU_TAIL)? != 0 {
+        return Err(Error::Unexpected("kc_unwrap tail (0x94) != 0 (VU 003710)"));
+    }
+    let d = frame_digest(b, HDR_VERSION_V2, OFF_STATE, KCU_LEN)?;
+    if b[OFF_DIGEST..OFF_DIGEST + DIGEST_LEN] != d {
+        return Err(Error::Unexpected("kc_unwrap digest (0x04) != SHA-256/16 of the v2 base"));
+    }
+    let fields = KeybagFields { ts_us: le64(b, OFF_TS)?, uniqueid: le64(b, OFF_UNIQUEID)?, uid: le32(b, OFF_UID)?, cdhash: read_cdhash(b) };
+    if cdhash_kind(&fields.header()) == CdhashKind::Other {
+        return Err(Error::Unexpected("kc_unwrap cdhash (0x38) neither zeros nor SHA-1 of the unique id"));
+    }
+    let mut wrapped = [0u8; KCU_WRAPPED_LEN];
+    wrapped.copy_from_slice(&b[OFF_KCU_WRAPPED..OFF_KCU_WRAPPED + KCU_WRAPPED_LEN]);
+    Ok(KcUnwrapReq { fields, handle_y: le64(b, OFF_KCU_HANDLE_Y)?, neg_uid: le32(b, OFF_KCU_NEGUID)?, keyclass: le32(b, OFF_KCU_KEYCLASS)?, wrapped })
+}
+
+/// `true` iff `w` est une réponse appariée à kc_unwrap (EP 0x12, TAG bit 7, TYPE = txn).
+pub fn is_kc_unwrap_reply(w: &Word, txn: u8) -> bool {
+    w.ep == EP_SKS && w.tag & 0x80 != 0 && w.ty == txn
+}
+
+/// Lit la clé CLAIRE 32 o d'un instantané de réponse kc_unwrap (OOL B). `snap` DOIT couvrir au moins
+/// `OFF_KCU_RESP_KEY + KCU_RESP_KEYLEN` = 0x7c octets (donc `OUT_SNAP` = 0x80 suffit). Erreur si la longueur @+0x58
+/// n'est pas 32 ou si `snap` est trop court. C'est la clé à comparer octet-près aux 32 o d'entrée du kc_wrap.
+pub fn kc_unwrap_reply_key(snap: &[u8]) -> Result<[u8; KCU_RESP_KEYLEN]> {
+    let len = le32(snap, OFF_KCU_RESP_LEN)? as usize;
+    if len != KCU_RESP_KEYLEN {
+        return Err(Error::OutOfRange("kc_unwrap reply key length (+0x58) != 32", len as u64));
+    }
+    let s = snap.get(OFF_KCU_RESP_KEY..OFF_KCU_RESP_KEY + KCU_RESP_KEYLEN).ok_or(Error::Short)?;
+    let mut out = [0u8; KCU_RESP_KEYLEN];
+    out.copy_from_slice(s);
+    Ok(out)
+}
+
 /// A send gate that admits EXACTLY one word set at arm time (change_lock_state / change_secret bodies are
 /// userland-sized, so the exact DATA = len<<16 is only known once submitted). Same anti-replay as `one_word_gate!`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1955,5 +2129,63 @@ mod tests {
         // bio bytes are free (content not constrained): a different 32-byte block (re-digested) is accepted.
         let other = encode_kc_wrap(&f, EX_HANDLE64, 0xffff_fe0a, &[0xA5u8; 32]).unwrap();
         assert_eq!(&check_kc_wrap(&other).unwrap().bio[..], &[0xA5u8; 32]);
+    }
+
+    #[test]
+    fn kc_unwrap_layout_and_roundtrip() {
+        // VU trace 003710_12_A.bin (fen.04): state 0 @0x54, session u64 @0x58, neg_uid u32 @0x60, keyclass 7 @0x64,
+        // {len 0x28, wrapped 40} @0x68/0x6c, u32 tail 0 @0x94 closing the frame at 0x98. DATA 0x00980000, reply 0xc5.
+        assert_eq!(KCU_LEN, 0x98);
+        assert_eq!(KCU_REPLY_TAG, 0xc5);
+        assert_eq!((KCU_KEYCLASS_BIO, KCU_WRAPPED_LEN), (7, 0x28));
+        assert_eq!(KCU_TXN, KCW_TXN + 1); // kc_unwrap follows kc_wrap in the chain
+        assert_eq!(kc_unwrap_word(KCU_TXN), Word::new(0x12, 0x45, 8, 0x00, 0x0098_0000));
+        assert!(is_kc_unwrap_reply(&Word::new(0x12, 0xc5, 8, 0x00, 0), KCU_TXN));
+        assert!(!is_kc_unwrap_reply(&Word::new(0x12, 0xc5, 7, 0x00, 0), KCU_TXN)); // txn must match
+        let f = fields();
+        // A 40-byte "wrapped" blob (stand-in for a kc_wrap reply blob); its bytes are free (chained by the kernel).
+        let mut wrapped = [0u8; 0x28];
+        for (i, x) in wrapped.iter_mut().enumerate() {
+            *x = i as u8;
+        }
+        let b = encode_kc_unwrap(&f, EX_HANDLE64, 0xffff_fe0a, &wrapped).unwrap();
+        assert_eq!(b.len(), 0x98);
+        assert_eq!(le32(&b, 0x54).unwrap(), 0); // KCU_STATE
+        assert_eq!(le64(&b, 0x58).unwrap(), EX_HANDLE64); // handle_y / session
+        assert_eq!(le32(&b, 0x60).unwrap(), 0xffff_fe0a); // neg_uid (keybag handle)
+        assert_eq!(le32(&b, 0x64).unwrap(), 7); // keyclass
+        assert_eq!(le32(&b, 0x68).unwrap(), 0x28); // blob#1 len = 40
+        assert_eq!(&b[0x6c..0x94], &wrapped); // 40-byte wrapped blob
+        assert_eq!(le32(&b, 0x94).unwrap(), 0); // u32 tail
+        assert_eq!(&b[0x04..0x14], &sha256(&b[0x14..0x98])[..16]); // v2 digest base
+        let r = check_kc_unwrap(&b).unwrap();
+        assert_eq!((r.fields, r.handle_y, r.neg_uid, r.keyclass), (f, EX_HANDLE64, 0xffff_fe0a, 7));
+        assert_eq!(&r.wrapped[..], &wrapped);
+        // Wrong wrapped length refused by the builder.
+        assert!(encode_kc_unwrap(&f, EX_HANDLE64, 0, &[0u8; 32]).is_err());
+        assert!(encode_kc_unwrap(&f, EX_HANDLE64, 0, &[0u8; 40 + 1]).is_err());
+        // Gate: state (0x54), keyclass (0x64), blob len (0x68), tail (0x94), header constants and digest are checked.
+        for &o in &[0x00usize, 0x14, 0x54, 0x64, 0x68, 0x94] {
+            let mut bad = b.to_vec();
+            bad[o] ^= 0x01;
+            assert!(check_kc_unwrap(&bad).is_err(), "kcu offset {o:#x}");
+        }
+        // kc_wrap reply blob reader: a synthetic reply buffer with len 0x28 @+0x58 and 40 bytes @+0x5c.
+        let mut reply = [0u8; 0x90];
+        reply[0x58..0x5c].copy_from_slice(&(0x28u32).to_le_bytes());
+        reply[0x5c..0x5c + 0x28].copy_from_slice(&wrapped);
+        assert_eq!(&kc_wrap_reply_blob(&reply).unwrap()[..], &wrapped);
+        let mut bad = reply;
+        bad[0x58] = 0x20; // wrong length
+        assert!(kc_wrap_reply_blob(&bad).is_err());
+        // kc_unwrap reply key reader: a synthetic reply with len 0x20 @+0x58 and the 32-byte cleartext key @+0x5c.
+        let key = hex32("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
+        let mut ureply = [0u8; crate::sks_ipc::OUT_SNAP];
+        ureply[0x58..0x5c].copy_from_slice(&(0x20u32).to_le_bytes());
+        ureply[0x5c..0x5c + 0x20].copy_from_slice(&key);
+        assert_eq!(&kc_unwrap_reply_key(&ureply).unwrap()[..], &key);
+        let mut bad = ureply;
+        bad[0x58] = 0x28; // wrong length
+        assert!(kc_unwrap_reply_key(&bad).is_err());
     }
 }

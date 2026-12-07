@@ -840,6 +840,71 @@ pub fn describe_kc_wrap_verdict(v: &KcWrapVerdict, raw: u64, snap: &[u8]) -> Str
     s
 }
 
+/// Verdict of the kc_unwrap round-trip (J25, allow_sks=16). Success (`RoundTripOk`) = kc_unwrap replied PARAM 0 AND the
+/// 32-byte cleartext key the SEP returned (OOL B +0x5c) equals EXACTLY the 32 bytes kc_wrap sealed → the native
+/// keyclass-7 seal is readable back byte-exact (§10.2). `KeyMismatch` = PARAM 0 but the key differs; `KeyUnreadable` =
+/// PARAM 0 but the reply key (+0x58 length / +0x5c bytes) is not a 32-byte field in the snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KcUnwrapVerdict {
+    NotSent,
+    Silence,
+    RoundTripOk,
+    KeyMismatch,
+    KeyUnreadable,
+    Refus(String),
+}
+
+/// Decodes a kc_unwrap outcome record and compares the recovered key to `expected_key` (the 32 bytes kc_wrap sealed).
+pub fn kc_unwrap_verdict(rec: &[u8], txn: u8, expected_key: &[u8]) -> Result<(KcUnwrapVerdict, u64, Vec<u8>), String> {
+    let (kind, raw, snap) = sks_ipc::decode_outcome(rec).map_err(|e| format!("enregistrement kc_unwrap illisible : {e}"))?;
+    let snap = snap.to_vec();
+    let v = match kind {
+        sks_ipc::OUT_NOT_SENT => KcUnwrapVerdict::NotSent,
+        sks_ipc::OUT_SILENCE => KcUnwrapVerdict::Silence,
+        _ => {
+            let w = Word::decode(raw);
+            let rw = sks_keybag::reply_word(&w);
+            if !sks_keybag::is_kc_unwrap_reply(&w, txn) {
+                KcUnwrapVerdict::Refus(format!("mot {raw:#018x} non apparié (EP/TAG bit 7/TYPE {txn})"))
+            } else if rw.status != 0 {
+                KcUnwrapVerdict::Refus(format!("PARAM {} = statut signé ≠ 0", rw.status))
+            } else {
+                match sks_keybag::kc_unwrap_reply_key(&snap) {
+                    Ok(key) if key[..] == *expected_key => KcUnwrapVerdict::RoundTripOk,
+                    Ok(_) => KcUnwrapVerdict::KeyMismatch,
+                    Err(_) => KcUnwrapVerdict::KeyUnreadable,
+                }
+            }
+        }
+    };
+    Ok((v, raw, snap))
+}
+
+pub fn describe_kc_unwrap_verdict(v: &KcUnwrapVerdict, raw: u64, snap: &[u8]) -> String {
+    let mut s = String::new();
+    match v {
+        KcUnwrapVerdict::NotSent => s.push_str("VERDICT sks kc_unwrap : NON ENVOYÉ (kc_wrap n'a pas rendu de blob enveloppé)\n"),
+        KcUnwrapVerdict::Silence => s.push_str("VERDICT sks kc_unwrap : SILENCE (aucune réponse appariée TAG bit 7 / TYPE attendu)\n"),
+        KcUnwrapVerdict::RoundTripOk => {
+            let _ = writeln!(s, "VERDICT sks kc_unwrap : ROUND-TRIP OK (PARAM 0 ; clé claire 32 o rendue == les 32 o d'entrée du kc_wrap) → le scellé natif keyclass 7 est RELISABLE octet-près (§10.2) — mot {raw:#018x}");
+        }
+        KcUnwrapVerdict::KeyMismatch => {
+            let _ = writeln!(s, "VERDICT sks kc_unwrap : clé ≠ entrée (PARAM 0 mais la clé claire 32 o rendue DIFFÈRE des 32 o d'entrée du kc_wrap) — mot {raw:#018x}");
+        }
+        KcUnwrapVerdict::KeyUnreadable => {
+            let _ = writeln!(s, "VERDICT sks kc_unwrap : PARAM 0 mais clé claire illisible @B+0x5c (longueur ≠ 32 ou instantané court) — mot {raw:#018x}");
+        }
+        KcUnwrapVerdict::Refus(reason) => {
+            let _ = writeln!(s, "VERDICT sks kc_unwrap : REFUS ({reason}) → le SEP refuse de désenvelopper le scellé keyclass 7 — mot {raw:#018x}");
+        }
+    }
+    if !matches!(v, KcUnwrapVerdict::NotSent) {
+        s.push_str("instantané de B12 (0x80 o) :\n");
+        s.push_str(&dump(snap));
+    }
+    s
+}
+
 /// Verdict of the change_lock_state transaction (J19-A1/A2). Success = the SEP→AP **unlock notification** `< TAG 0x00`
 /// (the kernel stores it as the outcome word when present). A paired 0x84 reply with PARAM != 0 means a secret is
 /// required (A1 → try A2).
