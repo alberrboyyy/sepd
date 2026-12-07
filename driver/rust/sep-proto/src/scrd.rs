@@ -89,11 +89,22 @@ pub const fn scrd_len(w: &Word) -> u16 {
     (w.ty as u16) | ((w.param as u16) << 8)
 }
 
-/// `true` iff `w` is a scrd **reply** to our ContextCreate: EP 0x0a, TAG echoed as `TAG_CMD` (3 — NOT `| 0x80`), and
-/// `length` = 21 (the 0x15-byte `ACMCmdResponse_ContextCreate`). VU §12.2/§12.6/§12.7. The request we send has the same
-/// TAG 3 but `length` = 8, so the length distinguishes request from reply (and on the mailbox the direction does too).
+/// `true` iff `w` is a scrd **reply** to our ContextCreate: EP 0x0a, TAG echoed as `TAG_CMD` (3 — NOT `| 0x80`).
+///
+/// VU hardware (run J20-A, 2026-12-07, `logs/20261207-064852…` kernel.log:381): the reply word is
+/// `0a 03 00 40 5e 00 00 00` — ep 0x0a, TAG 3, a **flags byte** in the `param` slot (here 0x40) and a **DATA32**
+/// (here 0x5e = 94) — and the reply OOL B0a stayed ENTIRELY ZERO. This REFUTES the earlier §11/§12 model (a 21-byte
+/// `length 0x15` reply with a 16-byte handle at OOL +0): ContextCreate returns NOTHING in OOL; its result is inline in
+/// the word (`param` flags + `data`). So the matcher no longer keys on length — direction (RX) + EP + TAG 3 identify
+/// the reply. Read the flags with [`scrd_reply_flags`] and the value with `w.data`; the meaning is INTERPRÉTÉ (reverse
+/// in `acm_token.md` §13 — likely "context ready, external form is `data` bytes → fetch via GetData").
 pub fn is_scrd_reply(w: &Word) -> bool {
-    w.ep == EP_SCRD && w.tag == TAG_CMD && scrd_len(w) as usize == CTX_CREATE_REPLY_LEN
+    w.ep == EP_SCRD && w.tag == TAG_CMD
+}
+
+/// The flags byte of a scrd reply (the `param` slot; 0x40 in the J20-A ContextCreate reply). VU J20-A; sense INTERPRÉTÉ.
+pub const fn scrd_reply_flags(w: &Word) -> u8 {
+    w.param
 }
 
 /// Reads the 16-byte context handle from a ContextCreate reply OOL snapshot (B0a), when it is at least the VU 21-byte
@@ -185,9 +196,11 @@ mod tests {
 
     #[test]
     fn reply_matching_and_handle() {
-        // Reply: EP 0x0a, TAG 3 (echo, NOT |0x80), length 0x15 (= type 0x15). VU §12.2/§12.6.
-        assert!(is_scrd_reply(&Word::new(0x0a, 0x03, 0x15, 0x00, 0x12)));
-        assert!(!is_scrd_reply(&Word::new(0x0a, 0x03, 0x08, 0x00, 0))); // our REQUEST (length 8), not a reply
+        // Reply: EP 0x0a, TAG 3 (echo, NOT |0x80). VU J20-A: the actual reply word is `0a 03 00 40 5e 00 00 00`
+        // (flags 0x40 in param, DATA 0x5e) — length is NOT 0x15, so the matcher keys on EP+TAG only (direction = RX).
+        assert!(is_scrd_reply(&Word::new(0x0a, 0x03, 0x00, 0x40, 0x5e))); // the VU J20-A ContextCreate reply
+        assert_eq!(scrd_reply_flags(&Word::new(0x0a, 0x03, 0x00, 0x40, 0x5e)), 0x40);
+        assert!(is_scrd_reply(&Word::new(0x0a, 0x03, 0x15, 0x00, 0x12))); // length is no longer a discriminator
         assert!(!is_scrd_reply(&Word::new(0x0a, 0x01, 0x15, 0x00, 0))); // wrong TAG (init, fire-and-forget)
         assert!(!is_scrd_reply(&Word::new(0x0a, 0x83, 0x15, 0x00, 0))); // NOT the |0x80 sks convention
         assert!(!is_scrd_reply(&Word::new(0x12, 0x03, 0x15, 0x00, 0))); // wrong EP (sks, not scrd)

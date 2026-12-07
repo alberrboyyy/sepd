@@ -1531,9 +1531,10 @@ mod drv {
                 }
             }
             // J20-A (allow_sks=12) : ContextCreate. On capte la réponse appariée sur EP 0x0a — mot TAG 3 (écho, PAS
-            // |0x80) et longueur 0x15 (VU §12.2/§12.7) — seulement APRÈS l'envoi de la commande (`CtxSent`, donc pas
-            // l'INIT), et on prend un instantané de B0a (OOL brut : handle 16 o au début, VU §11.1/§12.3). L'INIT
-            // (TAG 1) n'attend aucune réponse. Jamais de réponse du pilote, jamais de Halted (comme les voies keystore).
+            // |0x80) — seulement APRÈS l'envoi de la commande (`CtxSent`, donc pas l'INIT), et on prend un instantané de
+            // B0a. VU J20-A : la réponse est INLINE dans le mot (flags en `param`, DATA32) et B0a reste vide ; on garde
+            // l'instantané OOL par prudence (une suite GetData, §13, pourrait y écrire). L'INIT (TAG 1) n'attend aucune
+            // réponse. Jamais de réponse du pilote, jamais de Halted (comme les voies keystore).
             if w.ep == EP_SCRD && core.scrd_ctx == ScrdPhase::CtxSent {
                 core.scrd_rx_after = core.scrd_rx_after.saturating_add(1);
                 if core.scrd_ctx_reply.is_none() && scrd::is_scrd_reply(&w) {
@@ -1545,8 +1546,8 @@ mod drv {
                     core.scrd_ctx_reply = Some(raw);
                     dev_info!(
                         self.dev,
-                        "scrd ContextCreate < réponse appariée (écho) : TAG {:#04x} longueur {:#x} DATA/info {:#010x} : {:#018x}\n",
-                        w.tag, scrd::scrd_len(&w), w.data, raw
+                        "scrd ContextCreate < réponse appariée (écho) : TAG {:#04x} flags {:#04x} DATA/info {:#010x} : {:#018x}\n",
+                        w.tag, scrd::scrd_reply_flags(&w), w.data, raw
                     );
                 }
             }
@@ -3574,7 +3575,7 @@ mod drv {
             core.scrd_ctx = ScrdPhase::CtxSent;
             dev_info!(
                 self.dev,
-                "scrd ContextCreate > EP 0x0a TAG 3 longueur {:#x} DATA 0 ; A0a = 8 o VU (44 52 43 53 24 00 00 01 ; cat 0x24, ver 1, payload vide) ; réponse attendue TAG 3 (écho) longueur 0x15 ; aucun autre mot vers 0x0a\n",
+                "scrd ContextCreate > EP 0x0a TAG 3 longueur {:#x} DATA 0 ; A0a = 8 o VU (44 52 43 53 24 00 00 01 ; cat 0x24, ver 1, payload vide) ; réponse attendue : mot EP 0x0a TAG 3 (écho) avec flags+DATA inline (VU J20-A) ; aucun autre mot vers 0x0a\n",
                 ctx.len()
             );
             let t0 = Instant::<Monotonic>::now();
@@ -3636,27 +3637,22 @@ mod drv {
                 sks_ipc::OUT_NOT_SENT => dev_info!(self.dev, "VERDICT scrd ContextCreate : NON ENVOYÉ (scrd non ouvert, ou chaîne J19-A1 incomplète)\n"),
                 sks_ipc::OUT_SILENCE => dev_info!(
                     self.dev,
-                    "VERDICT scrd ContextCreate : SILENCE (aucune réponse appariée TAG 3 longueur 0x15 en {} ms ; {} mot(s) 0x0a après)\n",
+                    "VERDICT scrd ContextCreate : SILENCE (aucun mot EP 0x0a TAG 3 en {} ms ; {} mot(s) 0x0a après)\n",
                     KS_LISTEN_MS, core.scrd_rx_after
                 ),
                 _ => {
-                    // Statut = octet d'état de l'OOL à +0x10 (VU §11.1 : handle[16] | état u8 | u32). PAS le `param` du
-                    // mot (= l'octet haut de la longueur dans cette enveloppe, §12.2). Le handle = les 16 premiers octets.
-                    match scrd::parse_context_create_reply(&core.scrd_ctx_snap) {
-                        Some(h) => {
-                            let status = core.scrd_ctx_snap[scrd::CTX_CREATE_HANDLE_LEN];
-                            if status == 0 {
-                                dev_info!(
-                                    self.dev,
-                                    "VERDICT scrd ContextCreate : handle={:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x} (RÉPONDU, état 0) : {:#018x}\n",
-                                    h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], h[8], h[9], h[10], h[11], h[12], h[13], h[14], h[15], raw
-                                );
-                            } else {
-                                dev_info!(self.dev, "VERDICT scrd ContextCreate : REFUS (réponse 21 o, état OOL +0x10 = {:#04x} ≠ 0) : {:#018x}\n", status, raw);
-                            }
-                        }
-                        None => dev_info!(self.dev, "VERDICT scrd ContextCreate : RÉPONDU mais instantané B0a trop court (< 21 o) : {:#018x}\n", raw),
-                    }
+                    // VU J20-A (2026-12-07) : la réponse ContextCreate est INLINE dans le mot mailbox
+                    // (`0a 03 00 40 5e 00 00 00`), PAS dans l'OOL — B0a est resté à zéro. On rapporte donc les champs
+                    // du mot : l'octet flags (slot `param`, ici 0x40) et DATA32 (ici 0x5e = 94). Le sens est INTERPRÉTÉ
+                    // (reverse acm_token.md §13 : vraisemblablement « contexte prêt, forme externe = DATA octets →
+                    // GetData »). L'ancien modèle « handle 16 o / état à OOL +0x10 / longueur 0x15 » est RÉFUTÉ.
+                    let rw = Word::decode(raw);
+                    let ool_nz = core.scrd_ctx_snap.iter().filter(|&&b| b != 0).count();
+                    dev_info!(
+                        self.dev,
+                        "VERDICT scrd ContextCreate : RÉPONDU TAG 3 flags {:#04x} DATA {:#010x} ({}) ; OOL B0a {} o non nul → suite GetData (acm_token.md §13) : {:#018x}\n",
+                        scrd::scrd_reply_flags(&rw), rw.data, rw.data, ool_nz, raw
+                    );
                 }
             }
             self.cv.notify_all();
