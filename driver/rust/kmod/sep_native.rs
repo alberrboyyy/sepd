@@ -5735,7 +5735,7 @@ mod drv {
                         || n == sks_keybag::COPY_LEN
                         || n == sks_keybag::MSKB_LEN
                 }
-                10 | 11 | 12 => true,
+                10 | 11 | 12 | 13 => true,
                 _ => false,
             };
             let getcap = n == sks_ipc::GETCAP_LEN && !sks_full_identity();
