@@ -1309,3 +1309,132 @@ non reconstructible hors-ligne (et on ne cherche aucun firmware SEPOS leaké). *
 @0x995b05c, `unload_session_keybags` @0x9959760, `make_system_keybag` ipc @0x996e9e8, `ACMKeybagKernelService` /
 `_currentDeviceStateFromDeviceKeybag` @0x92d9c30 (AppleCredentialManager). Aucun code 94/0x5e trouvé comme erreur dans
 le binaire AP.*
+
+---
+
+## 16. (2026-12-07) coreauthd 13.7.8 : la vraie séquence session↔ACM avant ContextCreate
+
+2026-12-07 — reverseur (Opus 4.8, capstone). **Cible** : `macos/extract/13.7.8/coreauthd.arm64e` (+ `biometrickitd.arm64e`),
+binaires ObjC arm64e **de l'install d'Albert** (montage RO, **pas** de leak). But : trouver la séquence qui établit la
+« session per-uid » que le SEP exige pour accepter `ACM ContextCreate` (scrd cat 0x24, EP 0x0a) — la pièce laissée
+INCONNUE en §15. **Portée FORME/sélecteurs/architecture ; aucun octet de clé/secret extrait.** Convention **VU** /
+**DÉDUIT** / **INCONNU**. `source: userland` = ces deux binaires. Rien n'est `vérifié` (lecture binaire).
+Outillage : imports (`llvm-objdump --chained-fixups --bind`), métadonnées ObjC (parser maison des method-lists à
+fixups chaînés), désassemblage annoté (stubs).
+
+### 16.0 VERDICT (en tête, décisif)
+
+**NI coreauthd NI biometrickitd ne créent le contexte ACM.** C'est le **processus CLIENT** (l'app/UI qui tient un
+`LAContext`, via `LocalAuthentication`/`libACM`) qui émet `ACMContextCreate` — avec **son propre uid Unix** et **dans sa
+session d'audit**. Preuves VU :
+- **coreauthd** n'importe **aucun** `ACMContextCreate` ; il importe seulement `_ACMContextGetDataEx`, `_ACMContextSetDataEx`,
+  `_ACMContextGetDataProperty`, `_ACMGetEnvironmentVariable`, `_ACMSetEnvironmentVariableWithAccessPolicy` (VU) — tous
+  opèrent sur un contexte **déjà existant**. Son entrée est `_connectToExistingContext:…userId:auditSessionId:auditToken:…`
+  (il **se connecte** à un contexte, il ne le crée pas) et il récupère la **forme externalisée depuis le LAContext du
+  client** (chaînes VU « Failed to get externalized context from LAContext », « No externalized context », « Invalid
+  acmContext. »). **VU.**
+- **biometrickitd** n'importe **AUCUN** symbole ACM/keybag/keystore (VU) : il ne fait que **relayer** le blob acmContext
+  (recoupe `biometrickit_protocol.md` §A.3 et §7.2). **VU.**
+
+⇒ **La séquence qui « ouvre la session » n'est pas une commande scrd/keystore isolée que l'on aurait sautée** : c'est
+l'**ouverture de session de login macOS** (loginwindow/securityd) qui pose (a) la **session d'audit** du process client
+et (b) la **session keystore per-uid** (keybag user chargé « as session », §15). Notre run natif (uid 1000 brut, aucun
+process client, aucune session d'audit, un simple `make_system_keybag`) ne reproduit **aucune** des deux → 94. **VU
+(architecture) + DÉDUIT (c'est le login qui pose les 2 sessions).**
+**La construction octet du cadre ContextCreate (origine exacte de l'uid) vit dans `LocalAuthentication`/`libACM` du
+cache dyld — PAS dans coreauthd/biometrickitd. C'est la pièce qui reste INCONNUE hors-ligne sans ce binaire** (cf. §9,
+cache dyld `LocalAuthenticationCredentialServices`, non re-désassemblé ce tour).
+
+### 16.1 (A) Le champ « session UID » du cadre ContextCreate — DÉDUIT (uid Unix du client), origine exacte INCONNUE ici
+
+- **VU** : coreauthd raisonne en **uid Unix** : `UIDFromUserName:`, `uid`, « Invalid uid: (%u) », « cannot get user name
+  for matched uid », résolution via **OpenDirectory** (`kODAttributeTypeGUID`, `UserUUID`/`GroupUUID`, `kODSessionDefault`),
+  et `_connectToExistingContext:…**userId:**auditSessionId:auditToken:`. Donc l'identité manipulée = **l'uid Unix du
+  compte** (ex. 501/502), pas une valeur dérivée exotique.
+- **DÉDUIT** : l'uid posé dans les 4 o du cadre ContextCreate (VU côté SEP, §13.2 `uid=*(u32)inData`) = **l'uid Unix du
+  processus client** (très probablement l'uid du **jeton d'audit** du process, pas un uid arbitraire). **Notre uid 1000
+  n'est pas une mauvaise *grandeur* en soi** (c'est bien un uid), mais c'est un uid **sans session** (voir B/C) → le
+  problème n'est pas « 1000 au lieu de 501 » tout court, c'est « 1000 **sans session reconnue** ».
+- **INCONNU hors-ligne** : l'instruction qui écrit l'uid dans le cadre (getuid/audit-token → payload) est dans
+  `libACM`/`LocalAuthentication` (cache dyld), **pas** dans coreauthd. Non tranché ce tour.
+
+### 16.2 (B) L'ordre réel des appels — VU (rôles) + DÉDUIT (préalables login)
+
+Ce que coreauthd fait (VU), sur un contexte **déjà créé par le client** :
+- `_acmContextForUUID:failureHandler:` → récupère le contexte ACM (par UUID) **externalisé par le client**.
+- `_setVariable:value:contextUUID:` → **`_ACMSetEnvironmentVariableWithAccessPolicy`** (pose des **variables
+  d'environnement ACM** sur le contexte). `_variable:withContextUUID:` → `_ACMGetEnvironmentVariable`.
+- `_setProtectedData:acl:contextUUID:` → `_ACMContextSetDataEx` ; `_protectedDataWithBundleId:contextUUID:` →
+  `_ACMContextGetDataEx` ; `aclForKey:contextUUID:` → `_ACMContextGetDataProperty`. (Tous **VU**, call-sites @0xf26c/
+  0xf6dc/0xf928/0xfbbc/0xfe08.)
+- Keybag : coreauthd **observe** seulement l'état de verrou (`_MKBGetDeviceLockState` MobileKeyBag, `KeyBagLockStatusObserver
+  initWithUserId:`, notif `com.apple.mobile.keybagd.lock_status`). Il **ne déverrouille pas** et **ne charge pas** de
+  keybag. **VU.**
+
+→ **L'ordre « zéro → ContextCreate réussi » n'est donc PAS une liste de selectors scrd émis par coreauthd.** La
+préséquence vit **avant/ailleurs** (DÉDUIT) : (1) **login** (loginwindow) → securityd **charge+déverrouille le keybag
+user « as session »** pour l'uid → le keystore enregistre une **session per-uid** (§15) ; (2) le **process client**
+ouvre un `LAContext` → `libACM` fait **ContextCreate(uid)** dans cette session (réussit → handle) ; (3) le client
+**externalise** le contexte et le passe à coreauthd (`_connectToExistingContext`) et/ou à biometrickitd. **Notre chaîne
+native saute (1) et (2).**
+
+### 16.3 (C) Nature de la session — DEUX sessions, dont une exige un vrai login (VU indices + DÉDUIT)
+
+- **Session d'audit** (securityd/kernel) : `_connectToExistingContext:…auditSessionId:auditToken:` + `_auditToken`/
+  `_auditSessionId` (VU). Le SEP/keystore lie les opérations credential au **jeton d'audit** du process. **Reproductible
+  hors login macOS = NON** (un `audit_token_t` valide vient du noyau pour un vrai process de session). **VU (champ) +
+  DÉDUIT (non falsifiable facilement).**
+- **Session keystore per-uid** : keybag user chargé « as session » (§15), **pas** un `make_system_keybag`. **DÉDUIT**
+  (recoupe §15 + « unexpected session: uid »).
+- **État device-unlocked** : observé (`_MKBGetDeviceLockState`). **VU** (observation ; l'ACM se cale dessus).
+- **Franc** : la **session d'audit** et la **session keystore per-uid** sont posées par **loginwindow/securityd** lors d'un
+  login réel ; **toutes deux ne sont pas reproductibles par de simples commandes scrd/EP 0x12** sans rejouer la couche
+  login/securityd. C'est la limite honnête.
+
+### 16.4 (D) L'erreur 94 côté userland — pas de handler, mais la « session-state » confirmée (VU)
+
+- **VU** : coreauthd ne contient **aucun** chemin qui teste/mappe `94`/`0x5e` (1 seul immédiat `0x5e` dans tout le
+  binaire, non lié à une erreur ACM). Aucun `kLAError`/`ACMError` de valeur 94. (coreauthd utilise `LAErrorDomain` /
+  `kLAError*`, numérotation LA distincte.)
+- **VU, indice fort** : coreauthd manipule une variable **`ignore-session-state`** (cstring @`0x10005015c`, référencée
+  @`0x10003a3d0`) — posée via le monde ACM env-var. → **le SEP/ACM a bien un gate « session-state »** qu'une variable
+  peut demander d'ignorer. Cela **confirme** que l'échec 94 est un **refus de précondition de session** (et non un
+  format). **VU (présence du levier) ; DÉDUIT** = `ignore-session-state` relâche précisément ce gate — **mais** elle est
+  posée **sur un contexte déjà créé** (`SetEnvironmentVariable` après ContextCreate), donc **elle n'aide pas** à franchir
+  le ContextCreate initial. **La valeur/sens exact de 94 reste SEPOS-interne, INCONNU** (cf. §14/§15).
+
+### 16.5 (E) Verdict actionnable — modif minimale la plus prometteuse
+
+- **VU** : ContextCreate n'est émis **ni par coreauthd ni par biometrickitd** → pour le chemin natif, **il faut
+  reproduire ce que fait `libACM` du client**, qui exige (a) un **uid avec session keystore vivante** et (b) une
+  **session d'audit**. 
+- **DÉDUIT (par ordre de vraisemblance)** :
+  1. **Cibler l'uid d'un compte réellement ouvert** (session login existante), **pas** un uid synthétique 1000, **et**
+     poser cet uid dans le cadre ContextCreate — après avoir, côté keystore, la **session per-uid** de ce compte (keybag
+     user « as session », §15) **au lieu** de `make_system_keybag`. 
+  2. Si l'on ne peut pas obtenir de **jeton d'audit** valide pour cet uid (hors login), **ContextCreate restera refusé**
+     (94) : la session d'audit est posée par securityd/loginwindow. **DÉDUIT** (c'est le mur le plus dur).
+- **INCONNU / franc** : la **preuve octet** que « session per-uid + audit ⇒ ContextCreate=0 », et **l'origine exacte de
+  l'uid** dans le cadre, sont dans **`LocalAuthentication`/`libACM` (cache dyld)** — **à désassembler** pour finir (cible
+  du prochain tour : l'image `LocalAuthentication`/`LocalAuthenticationCredentialServices` du cache dyld 13.7.8, §9).
+  **biometrickitd n'apportera rien de plus** (0 import ACM) — **pas besoin d'un §17 biometrickitd**.
+
+### 16.6 Points ouverts honnêtes
+
+- **Origine octet de l'uid du cadre ContextCreate** + **preuve session⇒succès** = dans le **cache dyld libACM/LA**, pas
+  dans coreauthd/biometrickitd → **INCONNU hors-ligne tant que ce binaire n'est pas désassemblé**.
+- **Reproductibilité hors login** : la **session d'audit** (audit_token) et la **session keystore per-uid** proviennent
+  de **loginwindow/securityd** — probablement **non reproductibles** par scrd/EP 0x12 seuls. À confirmer (expérience
+  matériel : tenter ContextCreate avec l'uid d'une session ouverte + keybag user « as session »).
+- **`ignore-session-state`** : levier ACM env-var confirmé, mais posé **après** ContextCreate → ne débloque pas la
+  création initiale. Sens précis = **INCONNU**.
+- Valeur/sens de 94 = **INCONNU** (SEPOS-interne, §14/§15).
+- Rien n'est `vérifié` (lecture binaire). `source: userland` = `macos/extract/13.7.8/{coreauthd,biometrickitd}.arm64e`
+  (binaires d'Albert, pas de leak). VU / DÉDUIT / INCONNU comme marqué.
+
+*Reverseur, 2026-12-07. Architecture/sélecteurs/imports uniquement ; aucun octet de clé/secret/credential/uid extrait.
+Faits VU clés : coreauthd importe `_ACMContextGetDataEx/SetDataEx/GetDataProperty` + `_ACM{Get,Set}EnvironmentVariable*`
+mais **pas** `_ACMContextCreate` ; `_connectToExistingContext:…userId:auditSessionId:auditToken:` @0x10001b6c0 ;
+SecureStorage `_setVariable…`→`_ACMSetEnvironmentVariableWithAccessPolicy` @0xf6dc, `_setProtectedData…`→`_ACMContextSetDataEx`
+@0xfbbc, `_protectedDataWithBundleId…`→`_ACMContextGetDataEx` @0xfe08 ; `_MKBGetDeviceLockState` (observe) ; biometrickitd
+= 0 import ACM/keybag. `source: userland` (install 13.7.8 d'Albert).*
