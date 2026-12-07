@@ -1044,6 +1044,10 @@ const _: () = assert!(OFF_VS_SECRET + 8 == OFF_VS_B2LEN); // 6-byte secret padde
 const _: () = assert!(OFF_VS_CRED + VS_CRED_LEN == OFF_VS_TAIL);
 const _: () = assert!(OFF_VS_TAIL + 8 == VS_LEN);
 
+/// Transaction counter of verify_secret in the J21 native-enroll chain: getcap(1), set_env(2), create_keybag(3),
+/// copy_keybag(4), make_system(5), change_secret(6), change_lock_state(7), **verify_secret(8)**. VU counter model.
+pub const VS_TXN: u8 = 8;
+
 /// The verify_secret request word for a given transaction counter. Fixed DATA 0x008c0000.
 pub const fn verify_secret_word(txn: u8) -> Word {
     Word::new(EP_SKS, OP_VERIFY_SECRET, txn, 0, VS_DATA)

@@ -739,6 +739,56 @@ pub fn describe_change_secret_verdict(v: &ChangeSecretVerdict, raw: u64, snap: &
     s
 }
 
+/// Verdict of the verify_secret transaction (J21 phase 1): ACCEPTÉ (PARAM 0 → our 16-byte token is accepted WITHOUT an
+/// ACM credential-set, acm_token.md §18 → the pose loop is worth building) or REFUS (PARAM != 0 → token gated by ACM).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VerifySecretVerdict {
+    NotSent,
+    Silence,
+    Accepted,
+    Refus(String),
+}
+
+pub fn verify_secret_verdict(rec: &[u8]) -> Result<(VerifySecretVerdict, u64, Vec<u8>), String> {
+    let (kind, raw, snap) = sks_ipc::decode_outcome(rec).map_err(|e| format!("enregistrement verify_secret illisible : {e}"))?;
+    let snap = snap.to_vec();
+    let v = match kind {
+        sks_ipc::OUT_NOT_SENT => VerifySecretVerdict::NotSent,
+        sks_ipc::OUT_SILENCE => VerifySecretVerdict::Silence,
+        _ => {
+            let w = Word::decode(raw);
+            let rw = sks_keybag::reply_word(&w);
+            if !sks_keybag::is_verify_secret_reply(&w, sks_keybag::VS_TXN) {
+                VerifySecretVerdict::Refus(format!("mot {raw:#018x} non apparié (EP/TAG bit 7/TYPE 8)"))
+            } else if rw.status == 0 {
+                VerifySecretVerdict::Accepted
+            } else {
+                VerifySecretVerdict::Refus(format!("PARAM {} = statut signé ≠ 0", rw.status))
+            }
+        }
+    };
+    Ok((v, raw, snap))
+}
+
+pub fn describe_verify_secret_verdict(v: &VerifySecretVerdict, raw: u64, snap: &[u8]) -> String {
+    let mut s = String::new();
+    match v {
+        VerifySecretVerdict::NotSent => s.push_str("VERDICT sks verify_secret : NON ENVOYÉ (keybag non déverrouillé, ou requête manquante)\n"),
+        VerifySecretVerdict::Silence => s.push_str("VERDICT sks verify_secret : SILENCE (aucune réponse appariée TAG bit 7 / TYPE 8)\n"),
+        VerifySecretVerdict::Accepted => {
+            let _ = writeln!(s, "VERDICT sks verify_secret : ACCEPTÉ (PARAM 0) → jeton 16 o accepté SANS ACM ; la boucle de poses (J21 phase 2) vaut le coup — mot {raw:#018x}");
+        }
+        VerifySecretVerdict::Refus(reason) => {
+            let _ = writeln!(s, "VERDICT sks verify_secret : REFUS ({reason}) → jeton probablement gated ACM (mur §16) — mot {raw:#018x}");
+        }
+    }
+    if !matches!(v, VerifySecretVerdict::NotSent) {
+        s.push_str("instantané de B12 (0x80 o) :\n");
+        s.push_str(&dump(snap));
+    }
+    s
+}
+
 /// Verdict of the change_lock_state transaction (J19-A1/A2). Success = the SEP→AP **unlock notification** `< TAG 0x00`
 /// (the kernel stores it as the outcome word when present). A paired 0x84 reply with PARAM != 0 means a secret is
 /// required (A1 → try A2).
