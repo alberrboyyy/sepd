@@ -859,7 +859,8 @@ fn run(o: &Opts) -> Result<i32, String> {
             if o.enroll || o.enroll_nocs {
                 // verify_secret is the last record: @7 for --enroll (after change_secret), @6 for --enroll-nocs.
                 let vs_i = if o.enroll { 7 } else { 6 };
-                let (vsv, vsraw, vssnap) = verify_secret_verdict(&rec[sks_ipc::OUT_SIZE * vs_i..sks_ipc::OUT_SIZE * (vs_i + 1)])?;
+                let vs_txn = if o.enroll { proto_kb::VS_TXN } else { proto_kb::VS_TXN_NO_CS };
+                let (vsv, vsraw, vssnap) = verify_secret_verdict(&rec[sks_ipc::OUT_SIZE * vs_i..sks_ipc::OUT_SIZE * (vs_i + 1)], vs_txn)?;
                 print!("{}", describe_verify_secret_verdict(&vsv, vsraw, &vssnap));
                 return Ok(if matches!(vsv, VerifySecretVerdict::Accepted) { 0 } else { 1 });
             }

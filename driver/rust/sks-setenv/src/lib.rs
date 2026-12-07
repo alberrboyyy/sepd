@@ -749,7 +749,7 @@ pub enum VerifySecretVerdict {
     Refus(String),
 }
 
-pub fn verify_secret_verdict(rec: &[u8]) -> Result<(VerifySecretVerdict, u64, Vec<u8>), String> {
+pub fn verify_secret_verdict(rec: &[u8], txn: u8) -> Result<(VerifySecretVerdict, u64, Vec<u8>), String> {
     let (kind, raw, snap) = sks_ipc::decode_outcome(rec).map_err(|e| format!("enregistrement verify_secret illisible : {e}"))?;
     let snap = snap.to_vec();
     let v = match kind {
@@ -758,8 +758,8 @@ pub fn verify_secret_verdict(rec: &[u8]) -> Result<(VerifySecretVerdict, u64, Ve
         _ => {
             let w = Word::decode(raw);
             let rw = sks_keybag::reply_word(&w);
-            if !sks_keybag::is_verify_secret_reply(&w, sks_keybag::VS_TXN) {
-                VerifySecretVerdict::Refus(format!("mot {raw:#018x} non apparié (EP/TAG bit 7/TYPE 8)"))
+            if !sks_keybag::is_verify_secret_reply(&w, txn) {
+                VerifySecretVerdict::Refus(format!("mot {raw:#018x} non apparié (EP/TAG bit 7/TYPE {txn})"))
             } else if rw.status == 0 {
                 VerifySecretVerdict::Accepted
             } else {
@@ -774,12 +774,12 @@ pub fn describe_verify_secret_verdict(v: &VerifySecretVerdict, raw: u64, snap: &
     let mut s = String::new();
     match v {
         VerifySecretVerdict::NotSent => s.push_str("VERDICT sks verify_secret : NON ENVOYÉ (keybag non déverrouillé, ou requête manquante)\n"),
-        VerifySecretVerdict::Silence => s.push_str("VERDICT sks verify_secret : SILENCE (aucune réponse appariée TAG bit 7 / TYPE 8)\n"),
+        VerifySecretVerdict::Silence => s.push_str("VERDICT sks verify_secret : SILENCE (aucune réponse appariée TAG bit 7 / TYPE attendu)\n"),
         VerifySecretVerdict::Accepted => {
-            let _ = writeln!(s, "VERDICT sks verify_secret : ACCEPTÉ (PARAM 0) → jeton 16 o accepté SANS ACM ; la boucle de poses (J21 phase 2) vaut le coup — mot {raw:#018x}");
+            let _ = writeln!(s, "VERDICT sks verify_secret : ACCEPTÉ (PARAM 0) → credential accepté SANS ACM ; la boucle de poses (enrôlement) vaut le coup — mot {raw:#018x}");
         }
         VerifySecretVerdict::Refus(reason) => {
-            let _ = writeln!(s, "VERDICT sks verify_secret : REFUS ({reason}) → jeton probablement gated ACM (mur §16) — mot {raw:#018x}");
+            let _ = writeln!(s, "VERDICT sks verify_secret : REFUS ({reason}) → NE PAS conclure le mur ACM §16 : un −5 = « pas de secret valide » (le keybag natif n'a aucun secret posable nativement, cf. native_passcode_fv.md + sks_keybag_unlock.md §9) — mot {raw:#018x}");
         }
     }
     if !matches!(v, VerifySecretVerdict::NotSent) {
