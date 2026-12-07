@@ -1191,3 +1191,121 @@ travers l'ACM côté SEP (petit entier positif, cohérent avec un code AKS), mai
 `_ProcessRawCommand` @0x92ad604 (cat 0x0a → `SetACMLoggingLevel` @0x92ad9b8 ; cat 0x24 → `CreateCredentialSet`
 @0x92aea10), `CredSet_FindCredSetEntry` @0x92e9808, `deleteCredentialSetEntry` @0x92bc624, `Permissions_VerifyCaller`
 @0x92bff7c.*
+
+---
+
+## 15. (2026-12-07) Lien keystore↔ACM : quel keybag/état d'UID fait accepter ContextCreate
+
+2026-12-07 — reverseur (Opus 4.8, capstone). **Nouveau fait MATÉRIEL** (J20-A) : juste avant ContextCreate, le keybag
+déverrouillé était un **keybag SYSTEM** (`make_system_keybag`, classe system, handle = `neg_uid 0xfffffc18` = **−1000**,
+unlock confirmé matériel NOTIF < TAG 0x00, n=5). **ContextCreate(uid 1000) renvoie quand même 94.** Donc la déduction
+§14 « il faut le keybag de l'UID déverrouillé » est **insuffisante** : un keybag **SYSTEM** ne suffit pas. **Cible** :
+`AppleSEPKeyStore` (EP 0x12, côté AP, dans `macos/kernel.macho`) et son lien avec l'ACM. **Portée FORME/classes/
+sélecteurs uniquement ; aucun octet de clé/keybag/secret extrait.** Convention **VU** / **DÉDUIT** / **INCONNU**.
+`source: kext` = `macos/kernel.macho`. Rien n'est `vérifié`.
+
+### 15.0 VERDICT (en tête)
+
+- **(A) La classe du keybag compte — un keybag SYSTEM n'est pas une SESSION per-UID.** Le keystore distingue des
+  **classes** de keybag (device, volume, backup, **system**, **session** per-uid, persona — symboles VU) et suit des
+  **sessions keyées par UID** (chaînes VU « Loaded identity … as session %d », « unexpected session: %d uid: %d requested
+  by … », « Handle 0 … redirect »). L'enrôlement macOS tournait sur une **session per-uid** (handle = **−uid**, ex. −502
+  §7.3), établie par le login (chargement de l'identité « as session »). Notre `make_system_keybag` crée un bag
+  **SYSTEM** (device-wide), pas la **session** de l'uid 1000. **VU** (modèle de classes/sessions) ; **DÉDUIT** = l'ACM
+  veut la session per-uid, pas le system bag.
+- **(B) L'UID devient « connu » via une SESSION keystore, pas via `make_system_keybag`.** La résolution
+  `effective_bag_handle_actual(selector,…)` @`0xfffffe0009964288` (VU) mappe (sélecteur, handle fourni) → keybag effectif
+  **en validant la session/uid** (c'est elle qui émet « unexpected session: %d uid: %d »). L'ACM keystore-token y entre
+  avec le **sélecteur 0x26** (§2.1, VU). → le monde credential est indexé par **session↔uid**, posée par le chargement
+  d'identité/keybag de session — **pas** par un system keybag. **VU** (mécanisme) ; l'op précise qui enregistre la
+  session ACM de l'uid = **DÉDUIT/INCONNU** (voir 15.3).
+- **(C) 94 n'est NULLE PART dans le binaire AP** (ni AppleSEPKeyStore ni AppleCredentialManager) comme code keystore/AKS.
+  Scan VU : la seule occurrence de `0x5e` dans le keystore est un **offset de table de saut** (`add x17,#0x5e8`), pas un
+  code d'erreur ; aucun enum/table errno-like ACM/AKS ne contient 94. → **94 reste SEPOS-interne, INCONNU hors-ligne.**
+- **(D) Action la plus prometteuse (DÉDUIT)** : **ne pas** s'appuyer sur `make_system_keybag` pour l'ACM ; **établir une
+  SESSION per-uid** pour l'uid cible (charger l'identité/keybag **user** → « Loaded … as session », puis déverrouiller),
+  **ou** viser un uid qui a déjà une session vivante. Caveat honnête : si la liaison ACM↔session est posée par
+  **coreauthd/userland** (dyld cache, non désassemblé), aucune op keystore seule ne fera passer 94→0 — **INCONNU
+  hors-ligne**.
+
+### 15.1 (A) Classes de keybag et sessions per-UID — VU
+
+Symboles/chaînes VU dans `AppleSEPKeyStore` :
+- **Classes de keybag** (ops dédiées) : `set_device_keybag` @`0x995b05c`, `set_volume_keybag` @`0x995bfb4`,
+  `set_backup_keybag` @`0x995cb54`, `make_system_keybag` (ipc `0x996e9e8`), **`unload_session_keybags(uid)`**
+  @`0x9959760`, `keybag_persona_create_with_flags` @`0x995b148`. → au moins **6 classes** : device, volume, backup,
+  **system**, **session (per-uid)**, persona. **VU.**
+- **Sessions per-uid** (chaînes VU) : « Loading identity %s to handle %d », « **Loaded identity %s as session %d** »,
+  « **unexpected session: %d uid: %d requested by: %s (%d)** », « Handle 0 used by pid=%d (%s) for sel=%d - redirect to »,
+  « invalid handle %d (_device_keybag_access: %d) ». → une **identité** est chargée **comme une session** et le keystore
+  **valide (session, uid)** à chaque résolution de handle. **VU.**
+- **Côté ACM** : `ACMKeybagKernelService` (AP) surveille l'état du **DEVICE keybag** via `AKSKernelServices`
+  (`_currentDeviceStateFromDeviceKeybag` @`0x92d9c30` interroge le service AKS global ; notifications lock/unlock,
+  `_onKeybagStateChanged`/`_onLockStateChanged`). → l'ACM se cale sur l'état de **verrou device**, et (côté crédential)
+  sur des **sessions per-uid** — **ni l'un ni l'autre n'est un keybag SYSTEM arbitraire**. **VU.**
+
+→ **Un `make_system_keybag` (handle −1000) n'est pas la SESSION de l'uid 1000.** Le handle « −uid » est juste une
+convention d'adressage (le system bag et la session peuvent tous deux s'exposer en handle négatif) ; la **classe** et le
+**fait d'être enregistré comme session de l'uid** diffèrent. Empiriquement (J20-A), le system bag déverrouillé **ne lève
+pas** le 94. **VU (classes/sessions) + DÉDUIT (c'est la session per-uid qu'il faut)**.
+
+### 15.2 (C) 94 absent du binaire AP — VU (scan)
+
+- `_ProcessRawCommand` / `CreateCredentialSet` (AppleCredentialManager) : **aucun** `#94`/`#0x5e` (scan §14.1).
+- `AppleSEPKeyStore` : la seule occurrence de `0x5e` (dans `effective_bag_handle_actual`) est `add x17, x17, #0x5e8`
+  = **base d'une table de saut**, **pas** un code d'erreur. Aucun autre `#94`/`#0x5e`. Aucun nom d'erreur `kAKSReturn*`/
+  `AKS_*` présent en chaîne.
+→ **94 n'est pas un code keystore/AKS exposé dans le binaire AP.** C'est un statut **interne au firmware SEP (SEPOS)**,
+non reconstructible hors-ligne (et on ne cherche aucun firmware SEPOS leaké). **VU (absence)** ; valeur/sens = **INCONNU**.
+
+### 15.3 (B/D) Ce qui enregistre l'UID et ce qu'il faut changer — VU + DÉDUIT
+
+- **VU** : le keystore résout un handle effectif **par (sélecteur, session, uid)** (`effective_bag_handle_actual`), et
+  émet « unexpected session: uid » quand (session,uid) ne correspond pas à une session connue. Donc un credential/ACM op
+  pour l'uid X exige une **session keystore reconnue pour X**. **VU.**
+- **VU (recoupe §7.3/§7.5)** : l'enrôlement macOS tournait sur un **handle keybag −502 (= −uid 502)** issu d'une session
+  (login), avec `verify_secret`/`get_device_state`/`copy_keybag_uuid` sur **cette session** — pas sur un system bag.
+- **DÉDUIT (action)** : pour que ContextCreate(uid 1000) passe de 94 à 0, il faut vraisemblablement que **l'uid 1000 ait
+  une SESSION keystore établie et déverrouillée** (identité/keybag **user** chargé « as session »), **au lieu** d'un
+  `make_system_keybag`. Pistes concrètes, par ordre de vraisemblance (toutes **DÉDUIT**) :
+  1. **Charger un keybag user comme session** pour l'uid cible (op keystore `load_keybag` / établissement de session),
+     puis déverrouiller — de sorte que le keystore enregistre « session N / uid 1000 ». **DÉDUIT.**
+  2. **Cibler un uid qui a déjà une session vivante** sur la machine (plutôt qu'un uid synthétique 1000). **DÉDUIT.**
+  3. **Ne pas** utiliser `make_system_keybag` pour ce chemin (classe inadaptée). **DÉDUIT** (le system bag n'a pas levé 94).
+- **INCONNU / caveat honnête** : la liaison **ACM↔session** (le fait que coreauthd « attache » une session d'auth à
+  l'uid côté SEP avant ContextCreate) est très probablement posée par **coreauthd / LocalAuthentication (userland, dyld
+  cache)** — **non désassemblé ici**. Si c'est le cas, **aucune op keystore EP 0x12 seule** ne suffira à lever le 94 sans
+  reproduire ce handshake userland. **INCONNU hors-ligne** ; à confirmer en désassemblant `coreauthd`/
+  `LocalAuthenticationCredentialServices` (cache dyld, cible hors-ligne possible) ou par capture OOL scrd/EP 0x12 d'une
+  session réussie.
+
+### 15.4 Réponses directes A-D
+
+- **A.** Classes distinctes VU (device/volume/backup/**system**/**session per-uid**/persona). L'ACM credential se rattache
+  à une **session per-uid** (et l'état lock du **device keybag**), **pas** à un keybag **SYSTEM**. Un system bag ne
+  suffit pas. **VU (classes) + DÉDUIT (session requise).** L'endroit où la classe/session est testée : `effective_bag_handle_actual`
+  (validation (session,uid) ; « unexpected session: uid »). **VU.**
+- **B.** L'uid devient « connu » par une **session keystore** (identité chargée « as session », indexée uid) — pas par
+  `make_system_keybag`. L'op qui l'enregistre côté pur-keystore = `load_keybag`/établissement de session (**DÉDUIT**) ;
+  la couche qui lie cette session à l'ACM pour l'enrôlement = probablement **coreauthd userland** (**INCONNU** hors-ligne).
+- **C.** **Non** : aucun code 94/0x5e keystore/AKS dans le binaire AP (seule occurrence = offset de table de saut). 94 =
+  **SEPOS-interne, INCONNU hors-ligne**. **VU (absence).**
+- **D.** Le plus susceptible de faire passer 94→0 (DÉDUIT) : **remplacer `make_system_keybag` par l'établissement d'une
+  SESSION per-uid** (keybag user chargé « as session » + unlock) pour l'uid visé, ou viser un uid déjà en session.
+  **Caveat VU/INCONNU** : si la liaison ACM↔session est faite en userland (coreauthd), le pur keystore ne suffira pas —
+  cible hors-ligne suivante = `coreauthd`/`LocalAuthentication` dans le cache dyld.
+
+### 15.5 Points ouverts honnêtes
+
+- **Preuve octet « session per-uid ⇒ ContextCreate=0 »** = non faite (DÉDUIT par élimination + recoupement §7.3). À
+  trancher matériel (session user réelle vs system bag) ou en désassemblant coreauthd.
+- **Valeur/sens de 94** = INCONNU (SEPOS-interne, hors binaire AP).
+- **Op exacte qui enregistre la session ACM de l'uid** = INCONNU hors-ligne (probablement userland coreauthd).
+- Rien n'est `vérifié` (binaire hors-ligne). Tout fait = `source: kext` (`macos/kernel.macho`, 13.7.8 /
+  xnu-8796.141.3), VU / DÉDUIT / INCONNU comme marqué.
+
+*Reverseur, 2026-12-07. Classes/sessions/sélecteurs uniquement. Aucun octet de clé/keybag/secret/credential extrait.
+`source: kext` = `macos/kernel.macho`. Symboles VU : `effective_bag_handle_actual` @0x9964288, `set_device_keybag`
+@0x995b05c, `unload_session_keybags` @0x9959760, `make_system_keybag` ipc @0x996e9e8, `ACMKeybagKernelService` /
+`_currentDeviceStateFromDeviceKeybag` @0x92d9c30 (AppleCredentialManager). Aucun code 94/0x5e trouvé comme erreur dans
+le binaire AP.*
