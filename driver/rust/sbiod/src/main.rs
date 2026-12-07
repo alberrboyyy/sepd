@@ -80,9 +80,10 @@ fn main() {
     let cmd = args.next().unwrap_or_default();
     let (mut dev, mut logf) = (PathBuf::from("/dev/sep_sbio"), None::<PathBuf>);
     let (mut upto, mut calibf, mut from, mut out) = (Upto::Patch, None::<PathBuf>, None::<PathBuf>, None::<PathBuf>);
+    let mut enroll_uid: Option<u32> = None;
     let usage = || -> ! {
         eprintln!(
-            "usage: sbiod preflight|run|power-off [--dev /dev/sep_sbio] [--log FILE] [--upto patch|params|calib|pass2|enroll-start] [--calib FILE]\n       sbiod calib-prepare --from DIR --out FILE"
+            "usage: sbiod preflight|run|power-off [--dev /dev/sep_sbio] [--log FILE] [--upto patch|params|calib|pass2|enroll-start|enroll-probe] [--uid N] [--calib FILE]\n       sbiod calib-prepare --from DIR --out FILE"
         );
         exit(64)
     };
@@ -93,6 +94,7 @@ fn main() {
             ("--calib", Some(v)) => calibf = Some(v.into()),
             ("--from", Some(v)) => from = Some(v.into()),
             ("--out", Some(v)) => out = Some(v.into()),
+            ("--uid", Some(v)) => enroll_uid = Some(v.parse().unwrap_or_else(|_| usage())),
             ("--upto", Some(v)) => {
                 upto = match v.as_str() {
                     "patch" => Upto::Patch,
@@ -100,10 +102,18 @@ fn main() {
                     "calib" => Upto::Calib,
                     "pass2" => Upto::Pass2,
                     "enroll-start" => Upto::EnrollStart,
+                    // uid filled in after the loop (--uid may come in any order; required for enroll-probe).
+                    "enroll-probe" => Upto::EnrollProbe(0),
                     _ => usage(),
                 }
             }
             _ => usage(),
+        }
+    }
+    if let Upto::EnrollProbe(_) = upto {
+        match enroll_uid {
+            Some(u) => upto = Upto::EnrollProbe(u),
+            None => usage(),
         }
     }
     let log = Logger(RefCell::new(logf.and_then(|p| OpenOptions::new().create(true).append(true).open(p).ok())));
@@ -126,7 +136,7 @@ fn main() {
         "run" => {
             // Calibration file checked before anything is opened (nothing sent on error).
             let calib = match (upto, &calibf) {
-                (Upto::Calib | Upto::Pass2 | Upto::EnrollStart, None) => die(2, "--upto calib|pass2|enroll-start exige --calib FILE"),
+                (Upto::Calib | Upto::Pass2 | Upto::EnrollStart | Upto::EnrollProbe(_), None) => die(2, "--upto calib|pass2|enroll-start|enroll-probe exige --calib FILE"),
                 (_, Some(f)) => {
                     let b = std::fs::read(f).unwrap_or_else(|e| die(2, &format!("{} : {e}", f.display())));
                     check_calib(&b).unwrap_or_else(|e| die(2, &e));

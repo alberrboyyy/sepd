@@ -198,6 +198,98 @@ pub fn check_enroll_indata(b: &[u8], want_uid: u32, want_token: &[u8]) -> Result
     }
     Ok(())
 }
+
+// --- J26 native enroll AUTHORISATION probe (bio level 2) ---------------------------------------------------------
+// Goal (`docs/native_enroll_sensor.md` §5 item (a), §4.3): emit ONE 0x03 commandStartEnroll natively, with a FAITHFUL
+// `enroll_indata_v2_t` (structure VU in the 2026-12-06 capture `003329_08_A.bin`: usingAuthToken 0, tokenLength 0x10,
+// 16-byte CredentialSet @+0x10), and READ the SEP's immediate reply (ack 0xfc = enters enroll / error 0xff + code),
+// WITHOUT a finger. We do NOT have a real ACM CredentialSet, so the 16 bytes @+0x10 are a clearly-marked PROBE value
+// (NOT a secret): we WANT to SEE the refusal, not to succeed. The uid @+0x04 is the caller's own account uid (FREE).
+//
+// Every field of this frame is byte-exact VU in 003329_08_A.bin — NOTHING is DÉDUIT. Per `docs/native_credentialset.md`
+// (verdict B) the 16-byte CredentialSet is 100% AP-fabricable: on the 0x03 wire it is 16 RAW opaque bytes (NOT a TLV /
+// handle / MAC / DER), no SEP key signs it on an AP-readable path and the keystore imposes no format — so our probe value
+// is legitimate IN FORM. Consequence (important for reading the verdict): a 0xff refusal is a POLICY refusal (the SEP
+// wants an ACM/verify_secret state), NOT a FORM refusal — there is no DÉDUIT length/field that could masquerade as one
+// (contrast the J24 0x8c/0x90 length lesson).
+/// 16-byte PROBE CredentialSet (NOT a real credential, NOT a secret — an authorisation probe). ASCII "J26-PROBE-NOTACM"
+/// so it is unmistakable in any trace. A real enrol would carry the ACM/LocalAuthentication CredentialSet instead.
+pub const ENROLL_PROBE_CRED: [u8; ENROLL_TOKEN_LEN] = *b"J26-PROBE-NOTACM";
+
+/// Builds the J26 faithful `enroll_indata_v2_t` probe (0x44 bytes): the caller's `uid` @+0x04 and the marked PROBE
+/// credential @+0x10; every other field matches the VU capture (usingAuthToken 0, tokenLength 0x10, tail zero).
+pub fn build_enroll_probe(uid: u32) -> [u8; ENROLL_INDATA_LEN] {
+    // ENROLL_PROBE_CRED has the right length by construction, so build_enroll_indata cannot fail here.
+    build_enroll_indata(uid, &ENROLL_PROBE_CRED).unwrap_or([0u8; ENROLL_INDATA_LEN])
+}
+
+/// Kernel gate on a J26 enroll_indata (bio level 2): exact 0x44 length, usingAuthToken (+0x00) = 0, word (+0x08) = 0,
+/// tokenLength (+0x0c) = 0x10, the 16-byte credential (+0x10) = the marked `ENROLL_PROBE_CRED`, tail (+0x20..) = 0. The
+/// uid (+0x04) is FREE (the caller's account). Guarantees the frame carries ONLY our probe value, never a real secret.
+pub fn check_enroll_probe(b: &[u8]) -> Result<()> {
+    if b.len() != ENROLL_INDATA_LEN {
+        return Err(Error::Unexpected("enroll probe: length != 0x44"));
+    }
+    let le = |o: usize| u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
+    if le(0x00) != 0 {
+        return Err(Error::Unexpected("enroll probe: usingAuthToken (+0x00) != 0"));
+    }
+    if le(0x08) != 0 {
+        return Err(Error::Unexpected("enroll probe: +0x08 != 0"));
+    }
+    if le(ENROLL_TOKLEN_OFF) != ENROLL_TOKEN_LEN as u32 {
+        return Err(Error::Unexpected("enroll probe: tokenLength (+0x0c) != 0x10"));
+    }
+    if b[ENROLL_TOKEN_OFF..ENROLL_TOKEN_OFF + ENROLL_TOKEN_LEN] != ENROLL_PROBE_CRED {
+        return Err(Error::Unexpected("enroll probe: credential (+0x10) != the marked PROBE value"));
+    }
+    if b[ENROLL_TOKEN_OFF + ENROLL_TOKEN_LEN..].iter().any(|&x| x != 0) {
+        return Err(Error::Unexpected("enroll probe: tail (+0x20..) != 0"));
+    }
+    Ok(())
+}
+
+/// The J26 bio step (bio level 2): the faithful 0x03, admitted once right after the 2nd pass. `cmd_fixed = None`
+/// because the uid @+0x04 is free; `check_enroll_probe` pins everything else (structure + the marked probe credential).
+pub static ENROLL_PROBE: Step = Step {
+    op: OP_ENROLL_START,
+    name: "startEnrollProbe",
+    cmd_len: ENROLL_INDATA_LEN,
+    cmd_fixed: None,
+    frag_in: false,
+    reply_min: 0,
+    reply_max: 0,
+};
+
+/// Classification of the SEP's immediate reply to the 0x03, by the GT type byte of the mailbox word
+/// (`docs/biometrickit_protocol.md` §c): 0xfc = the SEP accepts entering enroll mode; 0xff = GT error, the u32 code is
+/// at OOL +0x10 (`gt::GT_ERR_CODE_OFF`); anything else is non-conforming.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EnrollReply {
+    /// TAG 0xfc: the SEP enters enroll mode (0x03 ACCEPTED).
+    Ack,
+    /// TAG 0xff: GT error (0x03 REFUSED), with the u32 code read at OOL +0x10.
+    Error(u32),
+    /// Neither 0xfc nor 0xff.
+    NonConforming(u8),
+}
+
+/// Decodes the 0x03 reply: `tag` = the GT type byte of the mailbox word, `b8` = the B8 snapshot (gt header included).
+pub fn decode_enroll_reply(tag: u8, b8: &[u8]) -> EnrollReply {
+    match tag {
+        crate::gt::TAG_FC => EnrollReply::Ack,
+        crate::gt::TAG_FF => {
+            let o = crate::gt::GT_ERR_CODE_OFF;
+            let code = b8
+                .get(o..o + 4)
+                .map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+                .unwrap_or(0);
+            EnrollReply::Error(code)
+        }
+        other => EnrollReply::NonConforming(other),
+    }
+}
+
 /// The one bio step: admitted once, right after the last step of the 2nd pass (`LIMIT_PASS2`), only at bio level 1.
 /// Reply bounds (0, 0) = what the kext expects (out 0); the kernel never checks them for this step: whatever the SEP
 /// answers is captured raw (B8 snapshot), nothing is ever asked or answered after it.
@@ -210,8 +302,8 @@ pub static ENROLL_START: Step = Step {
     reply_min: 0,
     reply_max: 0,
 };
-/// Highest value of `allow_sbio_bio` (0 = nothing, 1 = E-ENROLL-START).
-pub const BIO_LEVEL_MAX: u32 = 1;
+/// Highest value of `allow_sbio_bio` (0 = nothing, 1 = E-ENROLL-START all-zero probe, 2 = J26 faithful enroll probe).
+pub const BIO_LEVEL_MAX: u32 = 2;
 
 /// Gate of one relay command with the bio level: at `next == LIMIT_PASS2` (2nd pass finished, kernel level 3) and
 /// `bio == 1`, ONLY the 0x03 with `ENROLL_INDATA_MIN`; everywhere else `check_cmd`. After the 0x03 (`next >
@@ -228,6 +320,16 @@ pub fn check_next(next: usize, limit: usize, bio: u32, op: u8, payload: &[u8]) -
         if payload.len() != s.cmd_len || s.cmd_fixed.is_some_and(|f| f != payload) {
             return Err(Error::Unexpected("sbio relay: 0x03 payload is not the fixed enroll_indata_v2_t"));
         }
+        return Ok(s);
+    }
+    // J26 (bio level 2): the FAITHFUL 0x03, admitted once right after the 2nd pass. uid free, everything else pinned
+    // by `check_enroll_probe` (structure VU + the marked probe credential). After it, nothing else is admitted.
+    if bio == 2 && limit == LIMIT_PASS2 && next == LIMIT_PASS2 {
+        let s = &ENROLL_PROBE;
+        if op != s.op {
+            return Err(Error::Unexpected("sbio relay: after the 2nd pass only 0x03 (J26 enroll probe) is admitted"));
+        }
+        check_enroll_probe(payload)?;
         return Ok(s);
     }
     check_cmd(next, limit, op, payload)
@@ -481,6 +583,35 @@ mod tests {
         dirty[0x40] = 1;
         assert!(check_enroll_indata(&dirty, 0x1f6, &token).is_err());
         assert!(build_enroll_indata(0, &[0u8; 15]).is_err());
+    }
+
+    #[test]
+    fn j26_enroll_probe_frame_and_reply() {
+        // The faithful probe frame: usingAuthToken 0, uid free, tokenLength 0x10, the MARKED probe credential, tail 0.
+        let f = build_enroll_probe(0x3e8); // uid 1000
+        assert_eq!(f.len(), ENROLL_INDATA_LEN);
+        assert_eq!(u32::from_le_bytes([f[0], f[1], f[2], f[3]]), 0); // usingAuthToken
+        assert_eq!(u32::from_le_bytes([f[4], f[5], f[6], f[7]]), 0x3e8); // uid
+        assert_eq!(u32::from_le_bytes([f[0x0c], f[0x0d], f[0x0e], f[0x0f]]), 0x10); // tokenLength
+        assert_eq!(&f[0x10..0x20], &ENROLL_PROBE_CRED); // marked probe credential
+        assert!(f[0x20..].iter().all(|&x| x == 0)); // clean tail
+        assert!(check_enroll_probe(&f).is_ok());
+        // Gate: bio level 2 admits exactly this frame once, right after the 2nd pass; a real-looking credential or a
+        // dirty tail or wrong op is refused.
+        assert!(check_next(LIMIT_PASS2, LIMIT_PASS2, 2, 0x03, &f).is_ok());
+        let mut other = f;
+        other[0x10] = b'X';
+        assert!(check_next(LIMIT_PASS2, LIMIT_PASS2, 2, 0x03, &other).is_err());
+        assert!(check_next(LIMIT_PASS2, LIMIT_PASS2, 2, 0x09, &f).is_err()); // only 0x03
+        assert!(check_next(LIMIT_PASS2 - 1, LIMIT_PASS2, 2, 0x03, &f).is_err()); // only after the 2nd pass
+        assert!(check_next(LIMIT_PASS2, LIMIT_PASS2, 2, 0x03, &f[..0x40]).is_err()); // exact length
+        // Reply decode: 0xfc = ack, 0xff = error with the u32 code at OOL +0x10, else non-conforming.
+        let ack = OolHeader { valid: 1, total: 0, offset: 0, ty: 3, len: 0 }.to_bytes();
+        assert_eq!(decode_enroll_reply(crate::gt::TAG_FC, &ack), EnrollReply::Ack);
+        let mut err = ack;
+        err[crate::gt::GT_ERR_CODE_OFF..crate::gt::GT_ERR_CODE_OFF + 4].copy_from_slice(&0xe00002c2u32.to_le_bytes());
+        assert_eq!(decode_enroll_reply(crate::gt::TAG_FF, &err), EnrollReply::Error(0xe00002c2));
+        assert_eq!(decode_enroll_reply(0xfd, &ack), EnrollReply::NonConforming(0xfd));
     }
 
     #[test]

@@ -189,6 +189,10 @@ pub enum Upto {
     Pass2,
     /// Then ONE 0x03 (E-ENROLL-START, kernel `allow_sbio_bio=1`) and the listening, sensor kept powered.
     EnrollStart,
+    /// J26 (kernel `allow_sks=17` + `allow_sbio_bio=2`): then ONE FAITHFUL 0x03 commandStartEnroll (uid + a marked
+    /// probe CredentialSet), read its reply (ack 0xfc vs error 0xff + code), and STOP — NO finger, NO pose loop. The
+    /// u32 is the account uid put at `enroll_indata_v2_t +0x04`.
+    EnrollProbe(u32),
 }
 
 /// Final result of a run.
@@ -211,6 +215,10 @@ pub enum Verdict {
     /// listening (notifications included), `irqs` / `reads` = rises of the ready pin and status reads, `halted` = why
     /// the listening ended early (kernel Halted / device error).
     EnrollStart { answer: String, spont: Vec<String>, irqs: usize, reads: usize, halted: Option<String> },
+    /// `Upto::EnrollProbe` (J26): the faithful 0x03 was sent; `answer` = its classification (ack 0xfc / error 0xff +
+    /// code / silence / non-conforming), `decided` = a definite ack-or-error was read (not silence/halted). The run
+    /// STOPS right after: no listening, no finger.
+    EnrollProbe { answer: String, decided: bool },
     /// Stopped (fail-closed) before or during the push, with the reason.
     Stopped(String),
 }
@@ -240,6 +248,10 @@ impl Verdict {
                 spont.len(),
                 if spont.is_empty() { String::new() } else { format!(" [{}]", spont.join(" | ")) },
                 halted.as_ref().map_or(String::new(), |h| format!(" ; ÉCOUTE INTERROMPUE : {h}"))
+            ),
+            Verdict::EnrollProbe { answer, decided } => format!(
+                "VERDICT : J26 sonde d'enrôlement : réponse au 0x03 FIDÈLE = {answer} ; {} (AUCUN doigt, arrêt immédiat après lecture)",
+                if *decided { "verdict LU (ack 0xfc ou erreur 0xff + code)" } else { "AUCUN verdict ferme (silence / non conforme)" }
             ),
             Verdict::Stopped(why) => format!("VERDICT : arrêt (fail-closed) : {why}"),
         }
@@ -859,14 +871,64 @@ pub fn enroll_start<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>) -> Verdic
     Verdict::EnrollStart { answer, spont, irqs, reads, halted }
 }
 
+/// Classification of the J26 faithful-0x03 reply: ack 0xfc (SEP enters enroll under the native keybag) vs GT error
+/// 0xff + the u32 code at OOL +0x10 (`docs/biometrickit_protocol.md` §c) vs non-conforming vs silence. `decided` =
+/// a definite ack-or-error was read.
+pub fn classify_probe(r: &StartReply) -> (String, bool) {
+    match r {
+        StartReply::Silence => ("SILENCE (aucun mot sbio en 6 s)".into(), false),
+        StartReply::Answer(w) => match sbio_gate::decode_enroll_reply(w.tag, &w.b8) {
+            sbio_gate::EnrollReply::Ack => (
+                format!("ACCEPTÉ (ack 0xfc) — le SEP entre en mode enrôlement sous le keybag natif ({})", word_line(w)),
+                true,
+            ),
+            sbio_gate::EnrollReply::Error(code) => (
+                format!(
+                    "REFUSÉ (erreur GT 0xff) code={code:#010x} (lu à OOL +0x10) — la trame 0x03 est byte-exact VU (003329_08_A.bin, AUCUN champ DÉDUIT) donc un refus = refus de POLITIQUE (le SEP exige l'état ACM/verify_secret), PAS un refus de FORME ; comparer le code à la table d'erreurs du kext ({})",
+                    word_line(w)
+                ),
+                true,
+            ),
+            sbio_gate::EnrollReply::NonConforming(t) => (
+                format!("NON CONFORME (TAG {t:#04x}, ni ack 0xfc ni erreur 0xff) ({})", word_line(w)),
+                false,
+            ),
+        },
+    }
+}
+
+/// J26 AUTHORISATION PROBE (kernel `allow_sks=17` + `allow_sbio_bio=2`), after a 2nd pass with the macOS 0x63 twice.
+/// Sends ONE FAITHFUL 0x03 commandStartEnroll (uid + the marked probe CredentialSet), reads its immediate reply, and
+/// STOPS — NO listening, NO finger, so the SEP is never left waiting for a capture. The enroll_indata_v2_t structure is
+/// VU (capture `003329_08_A.bin`); only the 16-byte CredentialSet is a deliberately marked probe value (no real secret).
+pub fn enroll_probe<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>, uid: u32) -> Verdict {
+    let indata = sbio_gate::build_enroll_probe(uid);
+    (m.log)(&format!(
+        "J26 : SEP> 0x03 commandStartEnroll, enroll_indata_v2_t {} o FIDÈLE = {} (usingAuthToken 0, uid {uid}, tokenLength 0x10, CredentialSet 16 o = SONDE marquée 'J26-PROBE-NOTACM', PAS un secret)",
+        indata.len(),
+        hex(&indata)
+    ));
+    let reply = match sep.bio_start(&indata) {
+        Ok(r) => r,
+        Err(e) => return Verdict::Stopped(format!("0x03 : {e}")),
+    };
+    let (answer, decided) = classify_probe(&reply);
+    (m.log)(&format!("SEP< 0x03 : {answer}"));
+    if let StartReply::Answer(w) = &reply {
+        dump(m.log, "B8 réponse 0x03", &w.b8);
+    }
+    (m.log)("J26 : ARRÊT immédiat après lecture du 0x03 — AUCUN doigt, AUCUNE boucle de poses (le SEP n'est pas laissé en attente de capture).");
+    Verdict::EnrollProbe { answer, decided }
+}
+
 /// Whole J5 run (the caller powers the sensor on before and off after, in every path). `calib` is required (and
 /// checked first) for `Upto::Calib`; the later steps run only after a loaded patch.
 pub fn run<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>, upto: Upto, calib: Option<&[u8]>) -> Verdict {
-    if matches!(upto, Upto::Calib | Upto::Pass2 | Upto::EnrollStart) {
+    if matches!(upto, Upto::Calib | Upto::Pass2 | Upto::EnrollStart | Upto::EnrollProbe(_)) {
         match calib.map(check_calib) {
             Some(Ok(())) => {}
             Some(Err(e)) => return Verdict::Stopped(e),
-            None => return Verdict::Stopped("--upto calib|pass2|enroll-start sans fichier de calibration".into()),
+            None => return Verdict::Stopped("--upto calib|pass2|enroll-start|enroll-probe sans fichier de calibration".into()),
         }
     }
     let calib = if upto == Upto::Patch { None } else { calib };
@@ -900,6 +962,9 @@ pub fn run<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>, upto: Upto, calib:
         return v;
     }
     (m.log)(&v.line());
+    if let Upto::EnrollProbe(uid) = upto {
+        return enroll_probe(sep, m, uid);
+    }
     enroll_start(sep, m)
 }
 
@@ -912,6 +977,8 @@ pub fn success(upto: Upto, v: &Verdict) -> bool {
         Upto::Pass2 => *v == Verdict::Pass2Done { info_ref: true },
         // The experiment went through: 0x03 sent, its answer recorded (whatever it is), listening complete.
         Upto::EnrollStart => matches!(v, Verdict::EnrollStart { halted: None, .. }),
+        // J26 success = a definite verdict was read (ack 0xfc OR error 0xff + code). We WANT to see the refusal too.
+        Upto::EnrollProbe(_) => matches!(v, Verdict::EnrollProbe { decided: true, .. }),
     }
 }
 

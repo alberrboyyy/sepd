@@ -45,6 +45,9 @@
 //!       + kc_wrap keyclass 7 of 32 constant bytes), then the KERNEL chains ONE kc_unwrap(0x45) of the 40-byte blob kc_wrap
 //!       returned, and the tool checks the 32-byte cleartext key the SEP renders equals the 32 bytes we wrapped. Proves the
 //!       native seal is readable back byte-exact. exit 0 iff ROUND-TRIP OK (kc_wrap ACCEPTÉ AND kc_unwrap key == input); 8 records.
+//!   sks_setenv run … --enroll-probe (J26, allow_sks=17) = EXACTLY the --unlock A1 chain (identity + change_lock_state unlock,
+//!       NO change_secret) = the keystore HALF only (6 records, exit 0 iff keybag UNLOCKED). The faithful 0x03 commandStartEnroll
+//!       and its ack-0xfc / error-0xff read happen on EP 0x08, driven by `sbiod run --upto enroll-probe --uid N` in the same boot.
 //! LKB (the J12 load_keybag userland values): REQUIRED --uuid HEX32 and --uid N. NOTE: the real load_keybag blob is a
 //!     serialized keybag (~0x678 bytes, reverse 2026-12-06), not a 16-byte uuid — this J12 frame is the old skeleton.
 //! CHAMPS: --clock monotonic|boottime|realtime (default monotonic) | --ts-us N ; --uniqueid N (default 0) ;
@@ -173,6 +176,11 @@ struct Opts {
     /// verifies the 32-byte cleartext key the SEP renders equals the 32 bytes we wrapped. ROUND-TRIP OK proves the native
     /// seal is readable back byte-exact. No finger, no real template. exit 0 iff ROUND-TRIP OK; 8 outcome records.
     enroll_roundtrip: bool,
+    /// J26 (allow_sks=17): the keystore HALF of the native enroll-authorisation probe = EXACTLY the --unlock A1 chain
+    /// (identity + change_lock_state unlock, NO change_secret). It only unlocks OUR keybag on EP 0x12; the faithful 0x03
+    /// commandStartEnroll and its ack/error read happen on EP 0x08, driven by `sbiod run --upto enroll-probe` in the same
+    /// boot (kernel allow_sks=17 + allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=2). 6 outcome records like --unlock.
+    enroll_probe: bool,
     /// J21: the 16-byte credential/token presented in verify_secret (and, in phase 2, in 0x03/0x27). USERLAND, AP-chosen.
     /// Default = `DEFAULT_TOKEN` (fixed non-zero example, flagged). `--token HEX` (32 hex) overrides.
     token: Option<[u8; proto_kb::VS_CRED_LEN]>,
@@ -263,6 +271,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         enroll_nocs: false,
         enroll_kcwrap: false,
         enroll_roundtrip: false,
+        enroll_probe: false,
         token: None,
         bio: None,
         secret: None,
@@ -312,6 +321,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--enroll-nocs" => o.enroll_nocs = true,
             "--enroll-kcwrap" => o.enroll_kcwrap = true,
             "--enroll-roundtrip" => o.enroll_roundtrip = true,
+            "--enroll-probe" => o.enroll_probe = true,
             "--token" => {
                 let v = parse_hex(&val()?)?;
                 let t: [u8; proto_kb::VS_CRED_LEN] = v.as_slice().try_into().map_err(|_| format!("--token : {} octets, veut {}", v.len(), proto_kb::VS_CRED_LEN))?;
@@ -599,8 +609,8 @@ fn write_request(
 
 /// `run`: returns the exit code.
 fn run(o: &Opts) -> Result<i32, String> {
-    if [o.keybag, o.nulldkey, o.mskb, o.loadkeybag, o.sweep, o.identity, o.unlock, o.unlock_secret, o.acm_context, o.enroll, o.enroll_nocs, o.enroll_kcwrap, o.enroll_roundtrip].iter().filter(|x| **x).count() > 1 {
-        return Err("--keybag, --nulldkey, --mskb, --loadkeybag, --sweep, --identity, --unlock, --unlock-secret, --acm-context, --enroll, --enroll-nocs, --enroll-kcwrap et --enroll-roundtrip sont exclusifs".into());
+    if [o.keybag, o.nulldkey, o.mskb, o.loadkeybag, o.sweep, o.identity, o.unlock, o.unlock_secret, o.acm_context, o.enroll, o.enroll_nocs, o.enroll_kcwrap, o.enroll_roundtrip, o.enroll_probe].iter().filter(|x| **x).count() > 1 {
+        return Err("--keybag, --nulldkey, --mskb, --loadkeybag, --sweep, --identity, --unlock, --unlock-secret, --acm-context, --enroll, --enroll-nocs, --enroll-kcwrap, --enroll-roundtrip et --enroll-probe sont exclusifs".into());
     }
     // J21 (--enroll) / J22 (--enroll-nocs) present a FIXED 6-byte secret in verify_secret, so a supplied --secret must be exactly 6 bytes.
     if o.enroll || o.enroll_nocs {
@@ -613,7 +623,7 @@ fn run(o: &Opts) -> Result<i32, String> {
     // J19 (--unlock A1, --unlock-secret A2), J20-A (--acm-context), J21 (--enroll) and J22 (--enroll-nocs) all run the
     // SAME identity chain as --identity first; then add change_lock_state (A1) / change_secret+A1 (A2) / A2+scrd (J20-A) /
     // A2+verify_secret (J21) / A1+verify_secret (J22, NO change_secret).
-    let do_identity = o.identity || o.unlock || o.unlock_secret || o.acm_context || o.enroll || o.enroll_nocs || o.enroll_kcwrap || o.enroll_roundtrip;
+    let do_identity = o.identity || o.unlock || o.unlock_secret || o.acm_context || o.enroll || o.enroll_nocs || o.enroll_kcwrap || o.enroll_roundtrip || o.enroll_probe;
     // Fail fast: the required userland values must all be present BEFORE touching the device.
     if o.keybag {
         keybag_userland(o)?;
@@ -796,12 +806,12 @@ fn run(o: &Opts) -> Result<i32, String> {
     // 3sexies) J19 native unlock (--unlock A1, --unlock-secret A2): after the identity chain (only if make_system was
     //       marqué system, which the kernel enforces). A2 first posts a secret S (change_secret), then both A1/A2 emit a
     //       change_lock_state(target 0 = UNLOCK). Variable-length bodies written on the same /dev/sep_sks, lockstep.
-    if (o.unlock || o.unlock_secret || o.acm_context || o.enroll || o.enroll_nocs || o.enroll_kcwrap || o.enroll_roundtrip) && se_accepted {
+    if (o.unlock || o.unlock_secret || o.acm_context || o.enroll || o.enroll_nocs || o.enroll_kcwrap || o.enroll_roundtrip || o.enroll_probe) && se_accepted {
         log(&format!(
             "déverrouillage natif : keybag neg_uid {:#010x}, handle_y {:#018x}{}",
             proto_kb::neg_uid(identity_uid(o)),
             o.unlock_handle.unwrap_or_else(|| identity_handle_y(o)),
-            if o.enroll { format!(" ; J21 phase 1 : change_secret S {} o PUIS unlock PUIS verify_secret(token 16 o)", unlock_secret_bytes(o).len()) } else if o.enroll_nocs { " ; J22 : A1 unlock (SANS change_secret) PUIS verify_secret(token 16 o)".into() } else if o.enroll_kcwrap { " ; J24 : A1 unlock (SANS change_secret) PUIS kc_wrap(keyclass 7, bio 32 o constante)".into() } else if o.enroll_roundtrip { " ; J25 : A1 unlock (SANS change_secret) PUIS kc_wrap(keyclass 7, bio 32 o) PUIS kc_unwrap chaîné par le noyau".into() } else if o.unlock_secret { format!(" ; A2 : change_secret S {} o (blob#2) AVANT l'unlock", unlock_secret_bytes(o).len()) } else if o.acm_context { " ; J20-A : A1 (short name, sans secret) PUIS scrd ContextCreate".into() } else { " ; A1 : short name seul, sans secret (replay VU 001769)".into() }
+            if o.enroll { format!(" ; J21 phase 1 : change_secret S {} o PUIS unlock PUIS verify_secret(token 16 o)", unlock_secret_bytes(o).len()) } else if o.enroll_nocs { " ; J22 : A1 unlock (SANS change_secret) PUIS verify_secret(token 16 o)".into() } else if o.enroll_kcwrap { " ; J24 : A1 unlock (SANS change_secret) PUIS kc_wrap(keyclass 7, bio 32 o constante)".into() } else if o.enroll_roundtrip { " ; J25 : A1 unlock (SANS change_secret) PUIS kc_wrap(keyclass 7, bio 32 o) PUIS kc_unwrap chaîné par le noyau".into() } else if o.unlock_secret { format!(" ; A2 : change_secret S {} o (blob#2) AVANT l'unlock", unlock_secret_bytes(o).len()) } else if o.acm_context { " ; J20-A : A1 (short name, sans secret) PUIS scrd ContextCreate".into() } else if o.enroll_probe { " ; J26 : A1 unlock (short name, SANS secret) — le 0x03 FIDÈLE est émis par sbiod sur EP 0x08 (moitié capteur)".into() } else { " ; A1 : short name seul, sans secret (replay VU 001769)".into() }
         ));
         // A2 and J21 post a secret S first (change_secret), so verify_secret can later present it. J22 (--enroll-nocs)
         // DELIBERATELY does NOT — it is level 13 minus change_secret, so the kernel never expects one.
@@ -850,7 +860,7 @@ fn run(o: &Opts) -> Result<i32, String> {
         8
     } else if o.unlock_secret || o.acm_context || o.enroll_nocs || o.enroll_kcwrap {
         7
-    } else if o.unlock {
+    } else if o.unlock || o.enroll_probe {
         6
     } else if o.identity {
         5
@@ -872,7 +882,7 @@ fn run(o: &Opts) -> Result<i32, String> {
         "sks_kc_wrap_outcome.bin"
     } else if o.acm_context {
         "sks_acm_context_outcome.bin"
-    } else if o.unlock || o.unlock_secret {
+    } else if o.unlock || o.unlock_secret || o.enroll_probe {
         "sks_unlock_outcome.bin"
     } else if o.identity {
         "sks_identity_outcome.bin"
@@ -889,7 +899,7 @@ fn run(o: &Opts) -> Result<i32, String> {
     };
     save(&o.out_dir, outname, &rec[..n]);
     if n < need {
-        let mode = if o.enroll { 13 } else if o.enroll_nocs { 14 } else if o.enroll_kcwrap { 15 } else if o.enroll_roundtrip { 16 } else if o.acm_context { 12 } else if o.unlock_secret { 11 } else if o.unlock { 10 } else if o.identity { 9 } else if o.keybag { 5 } else if o.loadkeybag { 7 } else if o.nulldkey { 4 } else if o.mskb { 6 } else { 3 };
+        let mode = if o.enroll { 13 } else if o.enroll_nocs { 14 } else if o.enroll_kcwrap { 15 } else if o.enroll_roundtrip { 16 } else if o.enroll_probe { 17 } else if o.acm_context { 12 } else if o.unlock_secret { 11 } else if o.unlock { 10 } else if o.identity { 9 } else if o.keybag { 5 } else if o.loadkeybag { 7 } else if o.nulldkey { 4 } else if o.mskb { 6 } else { 3 };
         return Err(format!("enregistrement trop court ({n} o < {need} o) : /dev/sep_sks n'est pas dans le bon mode (allow_sks={mode})"));
     }
     let (gcv, gcraw) = getcap_verdict(&rec[..sks_ipc::OUT_SIZE])?;
@@ -912,7 +922,7 @@ fn run(o: &Opts) -> Result<i32, String> {
         //   --enroll       (8 rec): change_secret @5, change_lock_state @6, verify_secret @7. exit 0 iff token ACCEPTÉ.
         //   --enroll-nocs  (7 rec): change_lock_state @5, verify_secret @6 (NO change_secret). exit 0 iff token ACCEPTÉ.
         //   --enroll-kcwrap(7 rec): change_lock_state @5, kc_wrap @6 (NO change_secret).      exit 0 iff kc_wrap ACCEPTÉ.
-        if o.unlock || o.unlock_secret || o.acm_context || o.enroll || o.enroll_nocs || o.enroll_kcwrap || o.enroll_roundtrip {
+        if o.unlock || o.unlock_secret || o.acm_context || o.enroll || o.enroll_nocs || o.enroll_kcwrap || o.enroll_roundtrip || o.enroll_probe {
             // change_secret record exists only when a secret is posted (A2 and J21 --enroll), NOT for J22 --enroll-nocs.
             if o.unlock_secret || o.enroll {
                 let (csv, csraw, cssnap) = change_secret_verdict(&rec[sks_ipc::OUT_SIZE * 5..sks_ipc::OUT_SIZE * 6])?;

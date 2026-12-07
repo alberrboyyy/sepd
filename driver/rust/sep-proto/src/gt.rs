@@ -18,6 +18,12 @@ use alloc::{collections::BTreeMap, vec::Vec};
 pub const TAG_FC: u8 = 0xFC;
 pub const TAG_FD: u8 = 0xFD;
 pub const TAG_FE: u8 = 0xFE;
+/// GenericTransfer ERROR frame (SEP -> AP). VU kext `_gt_handle_generic_transaction` switch (bits 8-15 = 0xff ->
+/// `_gt_read_error`, `docs/biometrickit_protocol.md` §c): the transaction was rejected; the u32 error code is the
+/// word at OOL offset +0x10 of the reply `gt_packet_t` (`_gt_read_error` returns `*(u32*)(oolBuffer + 0x10)`).
+pub const TAG_FF: u8 = 0xFF;
+/// Offset of the GT error code inside the reply OOL buffer (VU kext `_gt_read_error`). Reserved on a normal 0xfc/0xfd.
+pub const GT_ERR_CODE_OFF: usize = 0x10;
 pub const OOL_HDR: usize = 0x1C;
 pub const OOL_PAGE: usize = 0x4000;
 /// Payload bytes per chunk (0x3fe4).
