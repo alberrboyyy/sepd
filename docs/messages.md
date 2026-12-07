@@ -1027,8 +1027,8 @@ Fichier `001759_12_A.bin`. Corps (après en-tête, petit-boutien) — **source: 
 |---|---|---|---|
 | 0x54 | 4 | `01 00 00 00` | **discriminant/variante = 1** (PAS 4) |
 | 0x58 | 8 | `50 e7 a8 4f bb b3 b5 2d` | handle_y u64 = **RÉSIDU** (non dans `changed` ; ignoré par le create) |
-| 0x60 | 4 | `ff ff ff ff` | **classe = 0xffffffff (-1)** — INTERPRÉTÉ : « aucune classe/parent » (keybag utilisateur par défaut) |
-| 0x64 | 4 | `00 00 00 00` | field2 = 0 |
+| 0x60 | 4 | `00 00 00 00` | field1 = **0** (CORRIGÉ 2026-12-07 : la table avait 0x60/0x64 PERMUTÉS ; relu dans `001759_12_A.bin` offset 0x60 = `00 00 00 00`. Le kmod `sks_keybag.rs` CKB_0X60=0 était, lui, correct.) |
+| 0x64 | 4 | `ff ff ff ff` | **0xffffffff (-1)** — INTERPRÉTÉ : « aucune classe/parent » (keybag utilisateur par défaut). (CORRIGÉ 2026-12-07 : était à tort noté 0 ici / 0xffffffff en 0x60.) |
 | 0x68 | 4 | `06 00 00 00` | **blob1 : longueur = 6** |
 | 0x6c | 6 | `61 6e 6a 61 6c 69` = "anjali" | **blob1 données = short name du compte** (uid 502), bourrage jusqu'à 0x74 |
 | 0x74 | 4 | `00 00 00 00` | blob2 : longueur = 0 (vide) → fin |

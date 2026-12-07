@@ -29,6 +29,13 @@
 //!       `44 52 43 53 0A 28 00 00`, word TAG 1) then ONE ContextCreate (`44 52 43 53 24 00 00 01`, word TAG 3; length in
 //!       bits 16-31, DATA 0 — VU acm_token.md §12), and the tool reads the extra ContextCreate verdict (handle / REFUS /
 //!       SILENCE). Reply = EP 0x0a TAG 3 echo length 0x15 → 16-byte handle + status byte at OOL +0x10.
+//!   sks_setenv run … --enroll (J21 phase 1, allow_sks=13) = the A2 chain (identity + change_secret(S) + change_lock_state
+//!       unlock), then ONE verify_secret(0x21) carrying OUR 16-byte token (--token HEX32; default = a flagged example) and
+//!       a FIXED 6-byte secret (--secret, exactly 6 bytes). exit 0 iff the token is ACCEPTÉ (PARAM 0) without an ACM credential-set.
+//!   sks_setenv run … --enroll-nocs (J22, allow_sks=14) = EXACTLY --enroll but WITHOUT change_secret: the A1 chain
+//!       (identity + change_lock_state unlock, NO posted secret) then ONE verify_secret(0x21) credential 16 o. It is
+//!       level 13 MINUS change_secret, isolating the single unknown (raw-credential acceptance without ACM) from the
+//!       change_secret −13 noise (an op macOS never plays). Same --token / 6-byte --secret as --enroll; 7 outcome records.
 //! LKB (the J12 load_keybag userland values): REQUIRED --uuid HEX32 and --uid N. NOTE: the real load_keybag blob is a
 //!     serialized keybag (~0x678 bytes, reverse 2026-12-06), not a 16-byte uuid — this J12 frame is the old skeleton.
 //! CHAMPS: --clock monotonic|boottime|realtime (default monotonic) | --ts-us N ; --uniqueid N (default 0) ;
@@ -142,6 +149,10 @@ struct Opts {
     /// J21 phase 1 (allow_sks=13): the A2 chain (identity + change_secret(S) + change_lock_state unlock), then ONE
     /// verify_secret(0x21) carrying OUR 16-byte token — tests whether the SEP accepts it without an ACM credential-set.
     enroll: bool,
+    /// J22 (allow_sks=14): EXACTLY --enroll but WITHOUT change_secret (= level 13 minus change_secret): the A1 chain
+    /// (identity + change_lock_state unlock, NO posted secret) then ONE verify_secret(0x21) carrying OUR 16-byte token.
+    /// Isolates the single unknown (raw-credential acceptance without ACM) from the change_secret −13 noise.
+    enroll_nocs: bool,
     /// J21: the 16-byte credential/token presented in verify_secret (and, in phase 2, in 0x03/0x27). USERLAND, AP-chosen.
     /// Default = `DEFAULT_TOKEN` (fixed non-zero example, flagged). `--token HEX` (32 hex) overrides.
     token: Option<[u8; proto_kb::VS_CRED_LEN]>,
@@ -226,6 +237,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         unlock_secret: false,
         acm_context: false,
         enroll: false,
+        enroll_nocs: false,
         token: None,
         secret: None,
         unlock_handle: None,
@@ -271,6 +283,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--unlock-secret" => o.unlock_secret = true,
             "--acm-context" => o.acm_context = true,
             "--enroll" => o.enroll = true,
+            "--enroll-nocs" => o.enroll_nocs = true,
             "--token" => {
                 let v = parse_hex(&val()?)?;
                 let t: [u8; proto_kb::VS_CRED_LEN] = v.as_slice().try_into().map_err(|_| format!("--token : {} octets, veut {}", v.len(), proto_kb::VS_CRED_LEN))?;
@@ -434,7 +447,7 @@ fn unlock_handle(o: &Opts) -> u64 {
 /// New secret S (change_secret blob#2). `--secret HEX` overrides the flagged default example. For J21 (--enroll) the
 /// secret MUST be 6 bytes (verify_secret presents a fixed 6-byte secret), so the default is the 6-byte `DEFAULT_SECRET6`.
 fn unlock_secret_bytes(o: &Opts) -> Vec<u8> {
-    o.secret.clone().unwrap_or_else(|| if o.enroll { DEFAULT_SECRET6.to_vec() } else { DEFAULT_SECRET.to_vec() })
+    o.secret.clone().unwrap_or_else(|| if o.enroll || o.enroll_nocs { DEFAULT_SECRET6.to_vec() } else { DEFAULT_SECRET.to_vec() })
 }
 /// J21: the 16-byte credential/token (AP-chosen) presented in verify_secret. `--token HEX` overrides the flagged default.
 fn enroll_token(o: &Opts) -> [u8; proto_kb::VS_CRED_LEN] {
@@ -533,20 +546,21 @@ fn write_request(
 
 /// `run`: returns the exit code.
 fn run(o: &Opts) -> Result<i32, String> {
-    if [o.keybag, o.nulldkey, o.mskb, o.loadkeybag, o.sweep, o.identity, o.unlock, o.unlock_secret, o.acm_context, o.enroll].iter().filter(|x| **x).count() > 1 {
-        return Err("--keybag, --nulldkey, --mskb, --loadkeybag, --sweep, --identity, --unlock, --unlock-secret, --acm-context et --enroll sont exclusifs".into());
+    if [o.keybag, o.nulldkey, o.mskb, o.loadkeybag, o.sweep, o.identity, o.unlock, o.unlock_secret, o.acm_context, o.enroll, o.enroll_nocs].iter().filter(|x| **x).count() > 1 {
+        return Err("--keybag, --nulldkey, --mskb, --loadkeybag, --sweep, --identity, --unlock, --unlock-secret, --acm-context, --enroll et --enroll-nocs sont exclusifs".into());
     }
-    // J21 (--enroll) presents a FIXED 6-byte secret in verify_secret, so a supplied --secret must be exactly 6 bytes.
-    if o.enroll {
+    // J21 (--enroll) / J22 (--enroll-nocs) present a FIXED 6-byte secret in verify_secret, so a supplied --secret must be exactly 6 bytes.
+    if o.enroll || o.enroll_nocs {
         if let Some(s) = &o.secret {
             if s.len() != proto_kb::VS_SECRET_LEN {
-                return Err(format!("--enroll : --secret doit faire {} octets (verify_secret), pas {}", proto_kb::VS_SECRET_LEN, s.len()));
+                return Err(format!("--enroll/--enroll-nocs : --secret doit faire {} octets (verify_secret), pas {}", proto_kb::VS_SECRET_LEN, s.len()));
             }
         }
     }
-    // J19 (--unlock A1, --unlock-secret A2), J20-A (--acm-context) and J21 (--enroll) all run the SAME identity chain as
-    // --identity first; then add change_lock_state (A1) / change_secret+A1 (A2) / A2+scrd (J20-A) / A2+verify_secret (J21).
-    let do_identity = o.identity || o.unlock || o.unlock_secret || o.acm_context || o.enroll;
+    // J19 (--unlock A1, --unlock-secret A2), J20-A (--acm-context), J21 (--enroll) and J22 (--enroll-nocs) all run the
+    // SAME identity chain as --identity first; then add change_lock_state (A1) / change_secret+A1 (A2) / A2+scrd (J20-A) /
+    // A2+verify_secret (J21) / A1+verify_secret (J22, NO change_secret).
+    let do_identity = o.identity || o.unlock || o.unlock_secret || o.acm_context || o.enroll || o.enroll_nocs;
     // Fail fast: the required userland values must all be present BEFORE touching the device.
     if o.keybag {
         keybag_userland(o)?;
@@ -729,14 +743,15 @@ fn run(o: &Opts) -> Result<i32, String> {
     // 3sexies) J19 native unlock (--unlock A1, --unlock-secret A2): after the identity chain (only if make_system was
     //       marqué system, which the kernel enforces). A2 first posts a secret S (change_secret), then both A1/A2 emit a
     //       change_lock_state(target 0 = UNLOCK). Variable-length bodies written on the same /dev/sep_sks, lockstep.
-    if (o.unlock || o.unlock_secret || o.acm_context || o.enroll) && se_accepted {
+    if (o.unlock || o.unlock_secret || o.acm_context || o.enroll || o.enroll_nocs) && se_accepted {
         log(&format!(
             "déverrouillage natif : keybag neg_uid {:#010x}, handle_y {:#018x}{}",
             proto_kb::neg_uid(identity_uid(o)),
             o.unlock_handle.unwrap_or_else(|| identity_handle_y(o)),
-            if o.enroll { format!(" ; J21 phase 1 : change_secret S {} o PUIS unlock PUIS verify_secret(token 16 o)", unlock_secret_bytes(o).len()) } else if o.unlock_secret { format!(" ; A2 : change_secret S {} o (blob#2) AVANT l'unlock", unlock_secret_bytes(o).len()) } else if o.acm_context { " ; J20-A : A1 (short name, sans secret) PUIS scrd ContextCreate".into() } else { " ; A1 : short name seul, sans secret (replay VU 001769)".into() }
+            if o.enroll { format!(" ; J21 phase 1 : change_secret S {} o PUIS unlock PUIS verify_secret(token 16 o)", unlock_secret_bytes(o).len()) } else if o.enroll_nocs { " ; J22 : A1 unlock (SANS change_secret) PUIS verify_secret(token 16 o)".into() } else if o.unlock_secret { format!(" ; A2 : change_secret S {} o (blob#2) AVANT l'unlock", unlock_secret_bytes(o).len()) } else if o.acm_context { " ; J20-A : A1 (short name, sans secret) PUIS scrd ContextCreate".into() } else { " ; A1 : short name seul, sans secret (replay VU 001769)".into() }
         ));
-        // A2 and J21 post a secret S first (change_secret), so verify_secret can later present it.
+        // A2 and J21 post a secret S first (change_secret), so verify_secret can later present it. J22 (--enroll-nocs)
+        // DELIBERATELY does NOT — it is level 13 minus change_secret, so the kernel never expects one.
         if o.unlock_secret || o.enroll {
             let cs_accepted = write_request(&mut f, &mut || build_change_secret(o), deadline, "change_secret")?;
             if cs_accepted {
@@ -751,8 +766,8 @@ fn run(o: &Opts) -> Result<i32, String> {
             log(&describe_change_lock_state(&cls)?);
             save(&o.out_dir, "sks_change_lock_state_request.bin", &cls);
         }
-        // J21 phase 1: after the unlock, ONE verify_secret carrying OUR 16-byte token (the §18 probe).
-        if o.enroll {
+        // J21 phase 1 / J22: after the unlock, ONE verify_secret carrying OUR 16-byte token (the §18 probe).
+        if o.enroll || o.enroll_nocs {
             let vs_accepted = write_request(&mut f, &mut || build_verify_secret(o), deadline, "verify_secret")?;
             if vs_accepted {
                 let vs = build_verify_secret(o)?;
@@ -768,7 +783,7 @@ fn run(o: &Opts) -> Result<i32, String> {
     // J20-A: --acm-context → 7 records (identity 5 + change_lock_state A1 + scrd ContextCreate).
     let records = if o.enroll {
         8
-    } else if o.unlock_secret || o.acm_context {
+    } else if o.unlock_secret || o.acm_context || o.enroll_nocs {
         7
     } else if o.unlock {
         6
@@ -784,7 +799,7 @@ fn run(o: &Opts) -> Result<i32, String> {
     let need = sks_ipc::OUT_SIZE * records;
     let mut rec = vec![0u8; need];
     let n = f.read(&mut rec).map_err(|e| format!("lecture du verdict : {e}"))?;
-    let outname = if o.enroll {
+    let outname = if o.enroll || o.enroll_nocs {
         "sks_verify_secret_outcome.bin"
     } else if o.acm_context {
         "sks_acm_context_outcome.bin"
@@ -805,7 +820,7 @@ fn run(o: &Opts) -> Result<i32, String> {
     };
     save(&o.out_dir, outname, &rec[..n]);
     if n < need {
-        let mode = if o.enroll { 13 } else if o.acm_context { 12 } else if o.unlock_secret { 11 } else if o.unlock { 10 } else if o.identity { 9 } else if o.keybag { 5 } else if o.loadkeybag { 7 } else if o.nulldkey { 4 } else if o.mskb { 6 } else { 3 };
+        let mode = if o.enroll { 13 } else if o.enroll_nocs { 14 } else if o.acm_context { 12 } else if o.unlock_secret { 11 } else if o.unlock { 10 } else if o.identity { 9 } else if o.keybag { 5 } else if o.loadkeybag { 7 } else if o.nulldkey { 4 } else if o.mskb { 6 } else { 3 };
         return Err(format!("enregistrement trop court ({n} o < {need} o) : /dev/sep_sks n'est pas dans le bon mode (allow_sks={mode})"));
     }
     let (gcv, gcraw) = getcap_verdict(&rec[..sks_ipc::OUT_SIZE])?;
@@ -826,7 +841,9 @@ fn run(o: &Opts) -> Result<i32, String> {
         //   --unlock-secret(7 rec): change_secret @5, change_lock_state @6.      exit 0 iff keybag UNLOCKED.
         //   --acm-context  (7 rec): change_lock_state @5, scrd ContextCreate @6. exit 0 iff ContextCreate RÉPONDU.
         //   --enroll       (8 rec): change_secret @5, change_lock_state @6, verify_secret @7. exit 0 iff token ACCEPTÉ.
-        if o.unlock || o.unlock_secret || o.acm_context || o.enroll {
+        //   --enroll-nocs  (7 rec): change_lock_state @5, verify_secret @6 (NO change_secret). exit 0 iff token ACCEPTÉ.
+        if o.unlock || o.unlock_secret || o.acm_context || o.enroll || o.enroll_nocs {
+            // change_secret record exists only when a secret is posted (A2 and J21 --enroll), NOT for J22 --enroll-nocs.
             if o.unlock_secret || o.enroll {
                 let (csv, csraw, cssnap) = change_secret_verdict(&rec[sks_ipc::OUT_SIZE * 5..sks_ipc::OUT_SIZE * 6])?;
                 print!("{}", describe_change_secret_verdict(&csv, csraw, &cssnap));
@@ -839,8 +856,10 @@ fn run(o: &Opts) -> Result<i32, String> {
                 print!("{}", describe_scrd_context_verdict(&scv, scraw, &scsnap));
                 return Ok(if matches!(scv, ScrdContextVerdict::Handle(_)) { 0 } else { 1 });
             }
-            if o.enroll {
-                let (vsv, vsraw, vssnap) = verify_secret_verdict(&rec[sks_ipc::OUT_SIZE * 7..sks_ipc::OUT_SIZE * 8])?;
+            if o.enroll || o.enroll_nocs {
+                // verify_secret is the last record: @7 for --enroll (after change_secret), @6 for --enroll-nocs.
+                let vs_i = if o.enroll { 7 } else { 6 };
+                let (vsv, vsraw, vssnap) = verify_secret_verdict(&rec[sks_ipc::OUT_SIZE * vs_i..sks_ipc::OUT_SIZE * (vs_i + 1)])?;
                 print!("{}", describe_verify_secret_verdict(&vsv, vsraw, &vssnap));
                 return Ok(if matches!(vsv, VerifySecretVerdict::Accepted) { 0 } else { 1 });
             }

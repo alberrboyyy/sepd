@@ -437,3 +437,114 @@ sur NOTRE keybag natif (créé variante 1 « sans secret », J15/J16), après la
   `fv_unwrap_vek` était le chemin *macOS* (keybag lié à un volume FileVault), pas un prérequis du SEP pour notre cas.
 - → **§6.7 point « unlock sans FileVault INCONNU » = LEVÉ (OUI)**. `change_secret`(0x07)/§7/A2 = **inutile** pour l'unlock.
 - Reste pour l'enrôlement natif : contexte ACM (scrd) + verify_secret + sbio enroll avec doigt (`sks_native_plan.md §J19.5`).
+
+---
+
+## 9. (2026-12-07) change_secret -13 / verify_secret -5 : ce qui manque (reverse)
+
+2026-12-07 — reverseur (Opus 4.8, capstone). **Fait MATÉRIEL J21-phase1** (`allow_sks=13`) : la chaîne
+getcap→create→copy→`make_system_keybag`→`change_lock_state(unlock)` **passe** (NOTIF TAG 0x00, n=6), mais
+**`change_secret` renvoie PARAM −13** (mot `0x00000000f3068712` : octets LE `12 87 06 f3 …` → ep 0x12, TAG **0x87**,
+TYPE **0x06**, **PARAM octet[3]=0xf3 = −13**) et **`verify_secret` renvoie −5** (mot `0x00000001fb08a112`, TAG 0xa1,
+TYPE 0x08). Notre keybag = **SYSTEM** (`make_system_keybag`), **créé SANS passcode** ; la capture macOS 13.7.8 avait un
+keybag **USER −502 avec passcode** (créé à la création du compte). **Cible** : `AppleSEPKeyStore`
+(`change_password`/`__ipc_change_secret_v1`). **Portée FORME/flux ; aucun octet de secret extrait.** Convention
+**VU** / **DÉDUIT** / **INCONNU**. `source: kext` = `macos/kernel.macho`. Rien n'est `vérifié`.
+
+### 9.0 VERDICT (en tête)
+
+- **−13 et −5 sont renvoyés par le SEP (SEPOS), pas par le kext AP.** `change_password` @`0x9958ee4` et
+  `__ipc_change_secret_v1` @`0x996e098` sont des **wrappers minces** : ils remplissent la struct (codec
+  `_code_ipc_change_secret`, §7.2), posent l'en-tête (`_gen_ipc_header`) et **soumettent au SEP** (sélecteur fil 0x07).
+  **Aucune branche AP ne renvoie −13/−5** (scan VU : pas d'immédiat `#-0xd`/`#-0x5` ; le seul pré-test local porte sur
+  `generation_option`, 9.2). → **la raison exacte de −13/−5 est SEPOS-interne, non lisible dans `kernel.macho`.** **VU
+  (l'AP ne produit pas ces codes) / INCONNU (sémantique SEPOS).**
+- **Cause DÉDUITE la plus probable : état/classe du keybag — notre SYSTEM keybag sans passcode n'a pas d'« ancien
+  secret » ni le rôle « passcode utilisateur » qu'attend `change_secret`.** Recoupe §15 (le monde passcode/credential =
+  USER keybag per-uid, pas SYSTEM). **DÉDUIT.**
+- **−5 de `verify_secret` est un ARTEFACT du −13** (aucun secret posé ⇒ « pas de secret valide »), **PAS** le mur ACM
+  §16. **On ne conclut rien sur l'ACM depuis ce −5.** **DÉDUIT (fort).**
+
+### 9.1 (A) Sens de −13 — SEP-renvoyé ; l'AP ne le produit pas (VU)
+
+- `change_password` (VU) : après le pré-test `generation_option` (9.2), appelle `__ipc_change_secret_v1` @`0x996e098`,
+  récupère `w0` et le renvoie. `__ipc_change_secret_v1` (VU) n'appelle que `_gen_ipc_header` @`0x9982cb0` + le codec +
+  l'allocation ; **rien d'ACM, aucun calcul de secret** (`secretFromInput`/builder recopient ptr/len verbatim, §7.2). →
+  **−13 = statut renvoyé par le SEP** dans le mot de réponse (PARAM octet[3]=0xf3). **VU.**
+- **Nom de −13** : **pas** un littéral de `kernel.macho` ; aucun enum `kAKS*`/`kKB*` de valeur 13/0xd n'est exposé en
+  chaîne ici. **INCONNU** (code SEPOS). **DÉDUIT** (par recoupement §15 + état keybag) : une **précondition** non
+  remplie — keybag de **mauvaise classe** (system, pas user-passcode) et/ou **sans secret existant** à « changer », et/ou
+  `generation_option`/blobs inadéquats (9.2/9.3).
+
+### 9.2 (B/`generation_option`) Pré-test local VU + rôle des blobs #3/#4
+
+- **Pré-test VU** (`change_password` tête) sur `generation_option` (`w20`, arg pile `[x29+0x28]`) et `arg1` (`w2`) :
+  `w25 = gen_opt & ~4` ; si `arg1 != 0` **ou** `w25 == 0` → chemin direct (secret **fourni**) ; sinon si
+  `gen_opt == 3` → **recharge un gen_opt par défaut** depuis `this+0x81e4` ; sinon → chemin **`generation`**
+  (`0x9959050`, AppleKeyStore::generation) qui **génère** le secret. **VU.** → `generation_option` **pilote si le
+  secret est fourni (blob#2) ou généré** ; une valeur incohérente avec « nouveau secret fourni » peut faire diverger le
+  traitement. **Valeurs exactes (0/1/3/4…) = INTERPRÉTÉ.**
+- **Blobs (grille §7.2, VU)** : `blob#1` = **ancien secret** (vide chez nous = 0 o), `blob#2` = **nouveau secret** (nos
+  6 o), `blob#3`/`blob#4` = **auxiliaires (rôle INCONNU)** — probablement short-name / credential secondaire / contexte
+  device. **VU (emplacements) / INCONNU (si requis)**. **DÉDUIT** : pour un **premier** secret (keybag sans secret),
+  `blob#1` vide est cohérent ; que `blob#3`/`blob#4` soient **requis** pour poser un secret sur un keybag system = **non
+  tranchable ici** (SEPOS). Il est **possible** que le SEP exige un credential (blob auxiliaire) pour autoriser la pose.
+
+### 9.3 (C) Classe de keybag — SYSTEM vs USER (DÉDUIT, recoupe §15)
+
+- **VU (modèle, §15)** : le keystore a des classes distinctes (device/volume/backup/**system**/**session per-uid**/persona)
+  et un monde **passcode/credential** rattaché aux **sessions per-uid** (chaînes « as session », « unexpected session:
+  uid »). `change_secret`/`verify_secret` = le mécanisme **passcode utilisateur**.
+- **DÉDUIT (fort)** : `make_system_keybag` crée un bag **SYSTEM device-wide sans passcode** → `change_secret` (poser un
+  passcode utilisateur) y est **hors-classe** ⇒ **−13** (précondition/classe). C'est exactement le point §15 (« le system
+  bag n'est pas la session per-uid »).
+- **Alternative native (DÉDUIT)** : créer un keybag **qui peut porter un passcode**. `create_keybag` @`0x99595c0`
+  (`create_keybag(u64 handle, uint type, u8* b1, uint l1, u8* b2, uint l2, int* out, int)`) = **wrapper mince** vers
+  `__ipc_create_keybag_v1` @`0x996d764` (SEP). Le **`type` (w2)** sélectionne la **classe** et `b1`/`b2` portent le
+  **matériel** (keybag et/ou secret). **VU (signature/forme)** ; **les valeurs de `type` (user vs system) et le rôle
+  exact de b1/b2 = SEPOS-défini, INCONNU ici**. → piste : `create_keybag(type = user)` **avec le passcode en blob**,
+  plutôt que `make_system_keybag` + `change_secret`. **DÉDUIT.**
+
+### 9.4 (D) Forme du handle — VU (u64 verbatim, grandeur OK)
+
+- **VU (§7.2)** : le handle est un `u64 __lword` à `+0x58`, **recopié verbatim** depuis l'argument. `change_lock_state`
+  (qui a **réussi** l'unlock, n=6) a reçu le **même** handle `neg_uid` et l'a accepté. → **notre
+  `0xfffffffffffffc18` (= −1000 en u64) est la bonne grandeur** (le SEP l'a déjà accepté pour l'unlock). **Le handle
+  n'est donc PAS la cause du −13.** **VU/DÉDUIT.**
+
+### 9.5 (E) verify_secret −5 — « secret absent/incorrect », pas ACM (DÉDUIT fort)
+
+- **VU** : `verify_secret` (§18.1) est un wrapper qui envoie `{handle, secret[6], credential[16]}` au SEP ; l'AP ne
+  valide rien. Le SEP **compare le secret fourni au secret stocké du keybag**.
+- **DÉDUIT (fort)** : comme `change_secret` a **échoué**, **aucun secret n'a été stocké** sur notre keybag ⇒
+  `verify_secret` **ne peut pas** trouver/valider un secret ⇒ **−5 = « pas de secret valide / incorrect »**, en aval du
+  −13. **Ce −5 n'est PAS « jeton 16 o gated ACM »** (§16) ; il ne dit **rien** sur l'ACM. → **ne pas conclure le mur
+  §16 depuis ce run.** La question « le SEP valide-t-il le jeton 16 o contre l'ACM ? » (§18.4) **reste à trancher
+  séparément**, une fois un secret réellement posé.
+
+### 9.6 (F) Verdict actionnable — poser puis vérifier un secret nativement, sans ACM
+
+- **Le blocage J21 est un problème de KEYBAG (classe/état), pas le mur ACM.** VU : l'AP relaie des valeurs de notre
+  choix ; le −13 vient du SEP sur une **précondition**. DÉDUIT : notre **SYSTEM keybag sans passcode** n'accepte pas
+  `change_secret`.
+- **Pistes (DÉDUIT, par vraisemblance) :**
+  1. **Créer un keybag USER porteur de passcode** : `create_keybag` avec `type = user` (valeur à déterminer **au
+     matériel** — balayer les `type`) **et le passcode en b1/b2**, au lieu de `make_system_keybag`. Puis `verify_secret`
+     avec ce passcode. **DÉDUIT.**
+  2. Si l'on reste sur `change_secret` : fournir le **bon `generation_option`** (cohérent « nouveau secret fourni » :
+     `arg1 != 0` **ou** `gen_opt & ~4 == 0`, 9.2) **et** tester les **blobs auxiliaires** #3/#4 (short-name / credential)
+     — le SEP peut exiger un credential pour autoriser la 1re pose sur ce keybag. **DÉDUIT.**
+  3. Vérifier que la **classe** du handle visé est « user/passcode » (pas system). **DÉDUIT (§9.3).**
+- **Ce qui reste SEPOS-interne (INCONNU, trancheable seulement au matériel)** : le **sens exact de −13** ; **quelle
+  classe** `change_secret`/`verify_secret` acceptent ; les **valeurs de `type`** de `create_keybag` pour un user keybag ;
+  si **blob#3/#4** sont requis. **Expérience** : (a) `create_keybag(type=user, passcode)` → `verify_secret(passcode)` ;
+  (b) sinon `change_secret` avec `generation_option`/blobs variés. Chaque **1er run = cadre neuf → go d'Albert**.
+- **Une fois un secret posé et vérifié**, la voie enrôlement keystore-directe (§18 : verify_secret → 0x03 avec notre
+  jeton 16 o) redevient testable — **et c'est là seulement** que la question « jeton validé par l'ACM ? » (§18.4) se
+  tranche. Le −5 de J21 **ne la tranche pas**.
+
+*Reverseur, 2026-12-07. Flux/forme uniquement ; aucun octet de secret/clé extrait. Faits VU : `change_password`
+@0x9958ee4 + `__ipc_change_secret_v1` @0x996e098 = wrappers minces vers le SEP (sél. 0x07), **aucun −13 local** ;
+pré-test `generation_option` (gen_opt==3 → défaut `this+0x81e4`, sinon `generation` @0x9959050) ; grille 4 blobs =
+§7.2 ; handle = u64 verbatim @+0x58 (accepté par l'unlock) ; `create_keybag` @0x99595c0 = wrapper → `__ipc_create_keybag_v1`
+@0x996d764 (type w2 = classe). −13/−5/classe user = **SEPOS-interne, INCONNU hors-ligne**.*

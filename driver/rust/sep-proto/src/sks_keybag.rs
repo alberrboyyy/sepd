@@ -1044,9 +1044,19 @@ const _: () = assert!(OFF_VS_SECRET + 8 == OFF_VS_B2LEN); // 6-byte secret padde
 const _: () = assert!(OFF_VS_CRED + VS_CRED_LEN == OFF_VS_TAIL);
 const _: () = assert!(OFF_VS_TAIL + 8 == VS_LEN);
 
-/// Transaction counter of verify_secret in the J21 native-enroll chain: getcap(1), set_env(2), create_keybag(3),
-/// copy_keybag(4), make_system(5), change_secret(6), change_lock_state(7), **verify_secret(8)**. VU counter model.
+/// Transaction counter of verify_secret in the J21 native-enroll chain WITH a posted secret (change_secret present):
+/// getcap(1), set_env(2), create_keybag(3), copy_keybag(4), make_system(5), change_secret(6), change_lock_state(7),
+/// **verify_secret(8)**. VU counter model. This is the counter for the A2 chain (allow_sks=13, `cs_level`).
 pub const VS_TXN: u8 = 8;
+
+/// J22 (allow_sks=14): verify_secret transaction counter when NO change_secret precedes it (the chain is identity +
+/// change_lock_state A1 only, then verify_secret). Without change_secret the counter shifts down by one: getcap(1),
+/// set_env(2), create_keybag(3), copy_keybag(4), make_system(5), change_lock_state A1(6), **verify_secret(7)**. The
+/// OOL body is byte-identical to the VS_TXN one (`encode_verify_secret`/`check_verify_secret`); only the ring-word
+/// TYPE differs (the counter is NOT in the digested OOL bytes). The caller selects VS_TXN vs VS_TXN_NO_CS by level.
+pub const VS_TXN_NO_CS: u8 = 7;
+
+const _: () = assert!(VS_TXN_NO_CS + 1 == VS_TXN);
 
 /// The verify_secret request word for a given transaction counter. Fixed DATA 0x008c0000.
 pub const fn verify_secret_word(txn: u8) -> Word {
@@ -1750,6 +1760,13 @@ mod tests {
         assert_eq!(VS_LEN, 0x8c);
         assert_eq!(verify_secret_word(6), Word::new(0x12, 0x21, 0x06, 0x00, 0x008c_0000));
         assert_eq!(VS_REPLY_TAG, 0xa1);
+        // Two transaction counters: 8 with a preceding change_secret (A2 chain, level 13), 7 without (J22, level 14).
+        assert_eq!((VS_TXN, VS_TXN_NO_CS), (8, 7));
+        assert_eq!(verify_secret_word(VS_TXN), Word::new(0x12, 0x21, 8, 0x00, 0x008c_0000));
+        assert_eq!(verify_secret_word(VS_TXN_NO_CS), Word::new(0x12, 0x21, 7, 0x00, 0x008c_0000));
+        assert!(is_verify_secret_reply(&Word::new(0x12, 0xa1, 7, 0x00, 0), VS_TXN_NO_CS));
+        assert!(!is_verify_secret_reply(&Word::new(0x12, 0xa1, 7, 0x00, 0), VS_TXN)); // txn must match
+        assert!(is_verify_secret_reply(&Word::new(0x12, 0xa1, 8, 0x00, 0), VS_TXN));
         let f = fields();
         let secret = *b"s3cr3t"; // 6 bytes, OUR secret
         let cred = [0xABu8; 16]; // 16-byte AP nonce
