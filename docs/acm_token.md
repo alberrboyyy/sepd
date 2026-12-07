@@ -1072,3 +1072,122 @@ J20-A a vu l'OOL B à zéro **uniquement parce que info=94 (erreur)** : aucune r
 xnu-8796.141.3). Symboles clés VU : `handleSEPMessage` @0x92f2fc8, `sendSEPCommand` @0x92f1364,
 `LibCall_ACMContextCreate` @0x92fabc8, `ACMKernelTransport` @0x92fa444, `_ProcessRawCommand` @0x92ad604,
 `CreateCredentialSet` @0x92aea10, `Permissions_VerifyCaller` @0x92bff7c.*
+
+---
+
+## 14. (2026-12-07) Erreur ACM 94 sur ContextCreate(UID valide) : précondition manquante (reverse)
+
+2026-12-07 — reverseur (Opus 4.8, capstone). **Nouveau fait MATÉRIEL** (run J20-A, 07:35) : ContextCreate réémis
+**avec** le payload UID corrigé — OOL 12 o = `44 52 43 53 24 00 00 01` + **UID 1000 (u32 LE `E8 03 00 00`)**, mot
+`{ep 0x0a, TAG 3, length16=0x0C, DATA 0}`, précédé de l'« INIT » cat 0x0a/cmd 0x28 (ACK `0x…010a`, TAG 1) — rend
+**EXACTEMENT la même erreur** : mot `0x0000005e4000030a` → **`info = 94` (0x5e)**, OOL B0a vide. Donc l'UID 1000 **passe
+le test syntaxique** (`inData≠0`, `inSize≥4` ⇒ pas de −3) mais ContextCreate renvoie quand même 94 : **94 n'est PAS
+« UID manquant », c'est une précondition** qui tient avec un UID valide. **Cible de ce reverse** : trancher l'origine de
+94 et la précondition, 100 % hors-ligne sur `macos/kernel.macho` (bundle `com.apple.driver.AppleCredentialManager`,
+13.7.8). **Portée FORME/sélecteurs/codes uniquement ; aucun octet de secret/credential/UID extrait.** Convention
+**VU** / **DÉDUIT** / **INCONNU**. `source: kext` = `macos/kernel.macho`. Rien n'est `vérifié`.
+
+### 14.0 VERDICT (en tête)
+
+- **(A) 94 n'est produit NULLE PART dans le code ACM de l'AP.** Scan exhaustif VU : `_ProcessRawCommand` ne contient
+  **aucun** immédiat `#0x5e`/`#94` ; le handler cat 0x24 `CreateCredentialSet` ne renvoie que **−3 / −4 / −5** (ou propage
+  −3 de ses callees de collection) ; le portillon de permissions renvoie **−1**. → **94 est un code INTERNE au firmware
+  SEP (SEPOS)**, non reconstructible depuis le binaire AP. **VU** (absence) ; nom/sens = **INCONNU**.
+- **(B) La précondition qui échoue n'est PAS dans la couche commande ACM visible côté AP.** `CreateCredentialSet` **crée
+  un credential-set À LA DEMANDE** keyé par l'UID : il **ne vérifie l'UID contre rien**, **n'exige aucune session
+  préalable**, et ne consulte **ni keybag ni keystore** sur le chemin lisible. → la précondition vit **en aval, dans le
+  SEP** (couche SEPOS de `CreateCredentialSet` et/ou RMIO/keystore). **DÉDUIT** (forte, voir 14.3) : un **état keystore/
+  keybag du SEP pour cet UID** — le verrou dur déjà connu du projet (déverrouillage keybag, exp. A / J19), **pas** une
+  commande scrd manquante.
+- **(C) Notre « INIT » (cat 0x0a / cmd 0x28) N'EST PAS une ouverture de session : c'est `SetACMLoggingLevel(0x28)`.**
+  **VU, décisif** (14.2). Il pose seulement le niveau de log ACM et renvoie vide. Il n'enregistre **ni session ni UID**.
+  Il n'existe **aucune** commande scrd « connect/open session » dans le dispatch ACM : **ContextCreate (cat 0x24) EST le
+  créateur de contexte**. Donc la « vraie séquence » n'est pas « enregistrer une session puis ContextCreate » ; la marche
+  manquante est **l'état SEP keystore/keybag de l'UID** (cross-endpoint EP 0x12), pas un selector scrd oublié.
+
+### 14.1 (A) 94 est absent du code ACM de l'AP — VU (scan exhaustif)
+
+- `_ProcessRawCommand` @`0xfffffe00092ad604` : **0 occurrence** de `#0x5e`/`#94` (grep sur tout le corps, VU). La valeur
+  d'erreur renvoyée (`w21`) provient du handler de catégorie ; les seuls codes propres au cadre sont les kACMError
+  négatifs et le −1 du portillon.
+- `CreateCredentialSet` @`0xfffffe00092aea10` (cat 0x24) — **tous** les chemins de retour VU :
+  | retour | condition VU |
+  |---|---|
+  | **−3** (`mov w20,#-3`) | `inData==0` **ou** `inSize<4` (assert `inData && inSize >= sizeof(uid_t)`) |
+  | **−5** (`mov w20,#-5`) | credential-set déjà présent pour l'id généré (assert `!credSet`) |
+  | **−4** (`mov w20,#-4`) | allocation `CredSetEntry` nulle (assert `credSet`) |
+  | **propagé** (`mov x20,x0`) | depuis `CredSet_FindCredSetEntry` @`0x92e9808` (renvoie **−3** si params nuls), `Util_GenerateRandom` @`0x92bfea0`, `deleteCredentialSetEntry` @`0x92bc624`, ou l'init de l'entrée |
+  | **0** (succès) | credential-set créé + réponse 21 o écrite |
+  Aucun de ces chemins ne vaut **+94**. Les callees de collection (`CredSet_FindCredSetEntry`, etc.) renvoient 0 /
+  −3, pas 94. **VU.**
+- Chemin retour SEP→AP (VU §13.1) : `handleSEPMessage` lit `info` **verbatim** (pas de remappage) ; côté SEP le
+  composeur met l'`err` du handler dans `info`. Un `err=−3` donnerait `info=0xFFFFFFFD`, **pas** 94. → **94 ne peut pas
+  être un −3/−4/−5 remappé** ; c'est un **code positif distinct**, émis **avant/au-dessus** de ce `CreateCredentialSet`
+  côté SEP. **VU** (raisonnement sur le chemin).
+
+### 14.2 (C) L'« INIT » cat 0x0a = `SetACMLoggingLevel` — VU (décisif)
+
+Table de dispatch (@`0x92ae954`) : **cat 0x0a → `0x92ad9b8`**. Corps VU :
+```
+0xad9bc: ldrb w20, [x24, #5]     ; w20 = buf[5] = le "cmd" du cadre (= 0x28 dans notre INIT)
+0xad9f0: strb w20, [x26]         ; x26 = 0xb887c18 (niveau de verbosité ACM global) ← buf[5]
+0xad9f4: str wzr, [x19]          ; *outSize = 0   (aucune réponse OOL)
+0xad9f8: mov w20, #0x0a ; ...    ; err=0, TAG réponse
+```
+Journal de la fonction : **`'SetACMLoggingLevel'`** (`0xfffffe00073032ed`, VU). → **cat 0x0a = `SetACMLoggingLevel`** ;
+notre « INIT » `44 52 43 53 0A 28 00 00` **règle le niveau de log ACM = 0x28** et renvoie vide (TAG 1). **Il ne touche
+NI à une table de sessions, NI à l'UID, NI au keystore.** **VU.** (macOS envoie le même message en tête — §12.5 — donc
+macOS non plus n'« ouvre » pas de session par là : la logging-level est l'« init » cosmétique du driver.)
+
+→ **Réponse C** : notre INIT **n'enregistre aucune session**. Ce n'est pas lui qui conditionne l'UID. Et il n'y a pas de
+selector scrd « connecter/enregistrer session » à ajouter : **ContextCreate crée le contexte lui-même**. La précondition
+manquante est **ailleurs** (14.3).
+
+### 14.3 (B/D) La précondition manquante — DÉDUIT (cross-endpoint keystore/keybag), INCONNU exact
+
+Faits **VU** qui **cadrent** la précondition (par élimination) :
+- `CreateCredentialSet` ne valide pas l'UID, n'exige pas de session, ne lit ni keybag ni keystore sur le chemin lisible.
+- `SetACMLoggingLevel` (notre INIT) n'a aucun effet d'état.
+- Aucun selector scrd AP n'est une « ouverture de session ».
+→ Donc **94 vient d'une couche SEP (SEPOS) non présente dans le binaire AP** : soit la version SEPOS de
+`CreateCredentialSet` porte des contrôles supplémentaires (liaison au keystore/keybag de l'UID), soit la couche RMIO/
+endpoint du SEP gate la commande selon un **état sécurisé**.
+
+**DÉDUIT (plausible, cohérent avec le projet, NON prouvé par le binaire)** : le SEP refuse de créer un credential-set
+pour l'UID tant que **le keystore/keybag de cet UID n'est pas présent/déverrouillé dans le SEP** (EP 0x12 sks). C'est
+**exactement le verrou dur déjà identifié** (keybag déverrouillé = prérequis, §5/§7.3, exp. A / J19) : un ContextCreate
+sans ce socle renverrait un refus — ici matérialisé par le code **94**. L'UID 1000 que nous avons envoyé **n'a
+vraisemblablement aucun keybag/session keystore ouvert** côté SEP pour notre lot natif. **INCONNU** : la preuve octet
+(code 94 ↔ keystore) n'est pas dans `kernel.macho` ; 94 pourrait aussi être une erreur AKS/keystore **remontée** à
+travers l'ACM côté SEP (petit entier positif, cohérent avec un code AKS), mais **non vérifiable hors-ligne**.
+
+**Ordre complet DÉDUIT (depuis un transport neuf jusqu'à ContextCreate info=0)** — chaque octet VU/ DÉDUIT marqué :
+1. **(PRÉREQUIS, EP 0x12 sks)** keybag de l'UID **chargé + déverrouillé** dans le SEP (verify_secret 0x21, etc., §7.3). —
+   **DÉDUIT** = c'est ce qui lève le 94 ; **VU** côté sks que ce socle existe (autre reverse).
+2. (scrd, optionnel) `SetACMLoggingLevel` cat 0x0a — cosmétique. **VU**.
+3. (scrd) **ContextCreate cat 0x24** + payload **UID (4 o)** → attendu `info=0`, OOL 21 o (handle 16 o). En-tête **VU** ;
+   UID **VU** (exigé) ; que `info` passe à 0 **une fois (1) satisfait = DÉDUIT**.
+4. (AP local) `ACMCredentialCreate` + `SetProperty(0x64, 16 o)` → credential. **VU** (§8.1).
+5. (scrd) **AddCredentialWithScope cat 5** (handle + credential + scope). **VU** (§11.3).
+6. (scrd) **SetData cat 0x28 / GetData cat 0x29** selon besoin (seed/forme). **VU** (§11.2/§10).
+
+### 14.4 Ce que J20-A a tranché / ce qui reste — honnêteté
+
+- **Tranché (VU)** : (a) notre INIT = `SetACMLoggingLevel`, sans effet de session ; (b) 94 n'est émis par **aucun** chemin
+  ACM de l'AP (ni `_ProcessRawCommand`, ni `CreateCredentialSet`, ni le portillon) ; (c) l'UID valide passe le contrôle
+  syntaxique → l'échec n'est **pas** le format du cadre.
+- **Non tranché (INCONNU)** : le **nom/valeur exacte** de 94 (SEP-interne, hors binaire AP) et la **preuve** que la
+  précondition = keystore/keybag de l'UID. **DÉDUIT** seulement (fortement étayé par l'élimination + le prérequis keybag
+  connu).
+- **Expérience qui tranche (matériel, pas lecture seule)** : réémettre ContextCreate(UID) **après** avoir déverrouillé
+  le keybag de cet UID côté SEP (EP 0x12) — ou, à l'inverse, tester un UID dont le keybag est déjà ouvert. Si `info`
+  passe à 0 (+ 21 o d'OOL), la précondition keybag est **confirmée**. **Écriture SEP (scrd ContextCreate = cadre neuf) =
+  go d'Albert** ; le déverrouillage keybag natif (EP 0x12 en écriture) reste le préalable dur (jamais fait).
+- Rien n'est `vérifié` (lecture binaire hors-ligne). Tout fait = `source: kext` (`macos/kernel.macho`, 13.7.8 /
+  xnu-8796.141.3), VU / DÉDUIT / INCONNU comme marqué.
+
+*Reverseur, 2026-12-07. Forme/sélecteurs/codes uniquement. Aucun octet de secret/credential/clé/seed/UID extrait.
+`source: kext` = `macos/kernel.macho` (bundle `com.apple.driver.AppleCredentialManager`). Symboles VU :
+`_ProcessRawCommand` @0x92ad604 (cat 0x0a → `SetACMLoggingLevel` @0x92ad9b8 ; cat 0x24 → `CreateCredentialSet`
+@0x92aea10), `CredSet_FindCredSetEntry` @0x92e9808, `deleteCredentialSetEntry` @0x92bc624, `Permissions_VerifyCaller`
+@0x92bff7c.*
