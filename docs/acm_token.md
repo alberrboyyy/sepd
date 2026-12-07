@@ -17,6 +17,12 @@ Réf. croisées : `docs/biometrickit_protocol.md` (§a/§A : la struct 0x03 et �
 
 ## 0. Résultat central (VU, décisif)
 
+> ⚠️ **CORRIGÉ (2026-12-07) — ne pas s'appuyer sur la thèse ci-dessous pour le chemin d'enrôlement réel.** Voir §7 de ce
+> fichier et `docs/sks_keybag_unlock.md` §10 : dans l'enrôlement RÉELLEMENT capturé (trace 20261206-012002), `authentication_token_create`
+> (TAG fil 0x1c) est **absent de toute la trace** (0 occurrence). L'enrôlement côté keystore = `kc_wrap`/`kc_unwrap` scellant la
+> clé bio (32 o → 40 o) dans le keybag utilisateur **déjà déverrouillé** (keyclass 7), **pas** une forge de jeton SEP. La §0 ci-dessous
+> reste valable, au mieux, comme mécanisme *existant* dans le keystore, mais il n'est **pas** sur le chemin de cet enrôlement.
+
 **Le jeton n'est PAS calculé par l'AP : il est FORGÉ PAR LE SEP.** Le keystore du noyau expose une opération IPC
 dédiée `authentication_token_create` : l'AP fournit des entrées (handle de keybag + un secret), le **SEP** renvoie le
 jeton (un blob opaque). Le même keystore expose `authentication_token_verify` (le SEP sait aussi **vérifier** un jeton).

@@ -36,6 +36,11 @@
 //!       (identity + change_lock_state unlock, NO posted secret) then ONE verify_secret(0x21) credential 16 o. It is
 //!       level 13 MINUS change_secret, isolating the single unknown (raw-credential acceptance without ACM) from the
 //!       change_secret −13 noise (an op macOS never plays). Same --token / 6-byte --secret as --enroll; 7 outcome records.
+//!   sks_setenv run … --enroll-kcwrap (J24, allow_sks=15) = EXACTLY the --enroll-nocs A1 chain (identity + change_lock_state
+//!       unlock, NO change_secret), then ONE kc_wrap(0x08) sealing 32 CONSTANT bytes of bio material in keyclass 7 on OUR
+//!       keybag (--bio HEX64; default = a flagged constant). It models --enroll-nocs but swaps verify_secret for kc_wrap,
+//!       isolating the ONE remaining unknown (sks_keybag_unlock.md §10.8): is a keyclass-7 kc_wrap accepted on a
+//!       passcode-less keybag. NO finger, NO real template. exit 0 iff kc_wrap is ACCEPTÉ (PARAM 0); 7 outcome records.
 //! LKB (the J12 load_keybag userland values): REQUIRED --uuid HEX32 and --uid N. NOTE: the real load_keybag blob is a
 //!     serialized keybag (~0x678 bytes, reverse 2026-12-06), not a 16-byte uuid — this J12 frame is the old skeleton.
 //! CHAMPS: --clock monotonic|boottime|realtime (default monotonic) | --ts-us N ; --uniqueid N (default 0) ;
@@ -62,10 +67,11 @@ use sks_setenv::{
     describe_copykeybag, describe_copykeybag_verdict, describe_createkeybag, describe_createkeybag_verdict, describe_getcap,
     describe_getcap_verdict, describe_loadkeybag, describe_loadkeybag_verdict, describe_mskb, describe_mskb_standalone,
     describe_mskb_std_verdict, describe_mskb_verdict, describe_nulldkey, describe_nulldkey_verdict, describe_scrd_context_verdict,
-    describe_setenv, describe_setenv_verdict, describe_verify_secret_verdict, getcap_fields, getcap_verdict, keybag_fields,
+    describe_kc_wrap_verdict, describe_setenv, describe_setenv_verdict, describe_verify_secret_verdict, getcap_fields,
+    getcap_verdict, kc_wrap_verdict, keybag_fields,
     loadkeybag_verdict, mskb_after_copy_verdict, mskb_std_verdict, mskb_verdict, nulldkey_fields, nulldkey_verdict,
     scrd_context_verdict, setenv_fields, setenv_verdict, verify_secret_verdict, CdhashMode, ChangeLockStateVerdict,
-    KeybagUserland, MskbVerdict, NulldkeyVerdict, ScrdContextVerdict, SetenvVerdict, VerifySecretVerdict,
+    KcWrapVerdict, KeybagUserland, MskbVerdict, NulldkeyVerdict, ScrdContextVerdict, SetenvVerdict, VerifySecretVerdict,
 };
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
@@ -153,9 +159,17 @@ struct Opts {
     /// (identity + change_lock_state unlock, NO posted secret) then ONE verify_secret(0x21) carrying OUR 16-byte token.
     /// Isolates the single unknown (raw-credential acceptance without ACM) from the change_secret −13 noise.
     enroll_nocs: bool,
+    /// J24 (allow_sks=15): EXACTLY the --enroll-nocs A1 chain (identity + change_lock_state unlock, NO change_secret),
+    /// then ONE kc_wrap(0x08) sealing 32 CONSTANT bytes of bio material in keyclass 7 on OUR keybag. Tests whether the SEP
+    /// accepts a keyclass-7 wrap on a passcode-less keybag (PARAM 0 = native path open) or refuses it (PARAM != 0 = ACM
+    /// wall). No finger, no real template: the 32 bytes are an arbitrary constant — we probe ACCEPTANCE (§10.8).
+    enroll_kcwrap: bool,
     /// J21: the 16-byte credential/token presented in verify_secret (and, in phase 2, in 0x03/0x27). USERLAND, AP-chosen.
     /// Default = `DEFAULT_TOKEN` (fixed non-zero example, flagged). `--token HEX` (32 hex) overrides.
     token: Option<[u8; proto_kb::VS_CRED_LEN]>,
+    /// J24: the 32-byte bio material presented in kc_wrap. USERLAND, AP-chosen CONSTANT (NOT a real template, NO finger).
+    /// Default = `DEFAULT_BIO` (a flagged example). `--bio HEX` (64 hex) overrides.
+    bio: Option<[u8; proto_kb::KCW_BIO_LEN]>,
     /// J19-A2: the new secret S (change_secret blob#2), USERLAND bytes. Default = `DEFAULT_SECRET` (an example, flagged).
     secret: Option<Vec<u8>>,
     /// J19: override for the u64 handle_y (wire 0x58) of change_lock_state / change_secret. Default = the identity
@@ -238,7 +252,9 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         acm_context: false,
         enroll: false,
         enroll_nocs: false,
+        enroll_kcwrap: false,
         token: None,
+        bio: None,
         secret: None,
         unlock_handle: None,
         uuid: None,
@@ -284,10 +300,16 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--acm-context" => o.acm_context = true,
             "--enroll" => o.enroll = true,
             "--enroll-nocs" => o.enroll_nocs = true,
+            "--enroll-kcwrap" => o.enroll_kcwrap = true,
             "--token" => {
                 let v = parse_hex(&val()?)?;
                 let t: [u8; proto_kb::VS_CRED_LEN] = v.as_slice().try_into().map_err(|_| format!("--token : {} octets, veut {}", v.len(), proto_kb::VS_CRED_LEN))?;
                 o.token = Some(t);
+            }
+            "--bio" => {
+                let v = parse_hex(&val()?)?;
+                let b: [u8; proto_kb::KCW_BIO_LEN] = v.as_slice().try_into().map_err(|_| format!("--bio : {} octets, veut {}", v.len(), proto_kb::KCW_BIO_LEN))?;
+                o.bio = Some(b);
             }
             "--secret" => o.secret = Some(parse_hex(&val()?)?),
             "--unlock-handle" => o.unlock_handle = Some(num(&val()?)?),
@@ -468,6 +490,26 @@ fn build_verify_secret(o: &Opts) -> Result<Vec<u8>, String> {
     .map_err(|e| format!("verify_secret : {e}"))?;
     Ok(b.to_vec())
 }
+/// J24: the 32-byte bio material sealed by kc_wrap. ARBITRARY CONSTANT (flagged example, NOT a real template, NO finger):
+/// J24 probes whether a keyclass-7 wrap is ACCEPTED on a passcode-less keybag, not whether a template is valid.
+const DEFAULT_BIO: [u8; proto_kb::KCW_BIO_LEN] = [0x5A; proto_kb::KCW_BIO_LEN];
+/// J24: the 32-byte bio material presented in kc_wrap. `--bio HEX` (64 hex) overrides the flagged constant default.
+fn enroll_bio(o: &Opts) -> [u8; proto_kb::KCW_BIO_LEN] {
+    o.bio.unwrap_or(DEFAULT_BIO)
+}
+/// J24: kc_wrap(0x08) keyclass 7 on OUR keybag — 32 o bio = constant (acceptance probe). handle_y = unlock handle
+/// (neg_uid), neg_uid = keybag handle. `source: kext` §10.2/§10.6 (wire layout VU for +0x58..0x6c; 0x54/len DÉDUIT).
+fn build_kc_wrap(o: &Opts) -> Result<Vec<u8>, String> {
+    let bio = enroll_bio(o);
+    let b = proto_kb::encode_kc_wrap(
+        &keybag_fields(ts_us(o)?, o.uniqueid, identity_uid(o), o.cdhash),
+        unlock_handle(o),
+        proto_kb::neg_uid(identity_uid(o)),
+        &bio,
+    )
+    .map_err(|e| format!("kc_wrap : {e}"))?;
+    Ok(b.to_vec())
+}
 /// J19-A2: change_secret(S). blob#1 old secret EMPTY, blob#2 = S, blob#3/#4 EMPTY (role INCONNU). Variable length.
 /// NB: 0x07 is NEVER captured on the wire (macOS used FileVault 0x41), so its exact layout is INTERPRÉTÉ (A2 = secondary,
 /// only if A1 shows a secret is required).
@@ -546,8 +588,8 @@ fn write_request(
 
 /// `run`: returns the exit code.
 fn run(o: &Opts) -> Result<i32, String> {
-    if [o.keybag, o.nulldkey, o.mskb, o.loadkeybag, o.sweep, o.identity, o.unlock, o.unlock_secret, o.acm_context, o.enroll, o.enroll_nocs].iter().filter(|x| **x).count() > 1 {
-        return Err("--keybag, --nulldkey, --mskb, --loadkeybag, --sweep, --identity, --unlock, --unlock-secret, --acm-context, --enroll et --enroll-nocs sont exclusifs".into());
+    if [o.keybag, o.nulldkey, o.mskb, o.loadkeybag, o.sweep, o.identity, o.unlock, o.unlock_secret, o.acm_context, o.enroll, o.enroll_nocs, o.enroll_kcwrap].iter().filter(|x| **x).count() > 1 {
+        return Err("--keybag, --nulldkey, --mskb, --loadkeybag, --sweep, --identity, --unlock, --unlock-secret, --acm-context, --enroll, --enroll-nocs et --enroll-kcwrap sont exclusifs".into());
     }
     // J21 (--enroll) / J22 (--enroll-nocs) present a FIXED 6-byte secret in verify_secret, so a supplied --secret must be exactly 6 bytes.
     if o.enroll || o.enroll_nocs {
@@ -560,7 +602,7 @@ fn run(o: &Opts) -> Result<i32, String> {
     // J19 (--unlock A1, --unlock-secret A2), J20-A (--acm-context), J21 (--enroll) and J22 (--enroll-nocs) all run the
     // SAME identity chain as --identity first; then add change_lock_state (A1) / change_secret+A1 (A2) / A2+scrd (J20-A) /
     // A2+verify_secret (J21) / A1+verify_secret (J22, NO change_secret).
-    let do_identity = o.identity || o.unlock || o.unlock_secret || o.acm_context || o.enroll || o.enroll_nocs;
+    let do_identity = o.identity || o.unlock || o.unlock_secret || o.acm_context || o.enroll || o.enroll_nocs || o.enroll_kcwrap;
     // Fail fast: the required userland values must all be present BEFORE touching the device.
     if o.keybag {
         keybag_userland(o)?;
@@ -743,12 +785,12 @@ fn run(o: &Opts) -> Result<i32, String> {
     // 3sexies) J19 native unlock (--unlock A1, --unlock-secret A2): after the identity chain (only if make_system was
     //       marqué system, which the kernel enforces). A2 first posts a secret S (change_secret), then both A1/A2 emit a
     //       change_lock_state(target 0 = UNLOCK). Variable-length bodies written on the same /dev/sep_sks, lockstep.
-    if (o.unlock || o.unlock_secret || o.acm_context || o.enroll || o.enroll_nocs) && se_accepted {
+    if (o.unlock || o.unlock_secret || o.acm_context || o.enroll || o.enroll_nocs || o.enroll_kcwrap) && se_accepted {
         log(&format!(
             "déverrouillage natif : keybag neg_uid {:#010x}, handle_y {:#018x}{}",
             proto_kb::neg_uid(identity_uid(o)),
             o.unlock_handle.unwrap_or_else(|| identity_handle_y(o)),
-            if o.enroll { format!(" ; J21 phase 1 : change_secret S {} o PUIS unlock PUIS verify_secret(token 16 o)", unlock_secret_bytes(o).len()) } else if o.enroll_nocs { " ; J22 : A1 unlock (SANS change_secret) PUIS verify_secret(token 16 o)".into() } else if o.unlock_secret { format!(" ; A2 : change_secret S {} o (blob#2) AVANT l'unlock", unlock_secret_bytes(o).len()) } else if o.acm_context { " ; J20-A : A1 (short name, sans secret) PUIS scrd ContextCreate".into() } else { " ; A1 : short name seul, sans secret (replay VU 001769)".into() }
+            if o.enroll { format!(" ; J21 phase 1 : change_secret S {} o PUIS unlock PUIS verify_secret(token 16 o)", unlock_secret_bytes(o).len()) } else if o.enroll_nocs { " ; J22 : A1 unlock (SANS change_secret) PUIS verify_secret(token 16 o)".into() } else if o.enroll_kcwrap { " ; J24 : A1 unlock (SANS change_secret) PUIS kc_wrap(keyclass 7, bio 32 o constante)".into() } else if o.unlock_secret { format!(" ; A2 : change_secret S {} o (blob#2) AVANT l'unlock", unlock_secret_bytes(o).len()) } else if o.acm_context { " ; J20-A : A1 (short name, sans secret) PUIS scrd ContextCreate".into() } else { " ; A1 : short name seul, sans secret (replay VU 001769)".into() }
         ));
         // A2 and J21 post a secret S first (change_secret), so verify_secret can later present it. J22 (--enroll-nocs)
         // DELIBERATELY does NOT — it is level 13 minus change_secret, so the kernel never expects one.
@@ -775,6 +817,16 @@ fn run(o: &Opts) -> Result<i32, String> {
                 save(&o.out_dir, "sks_verify_secret_request.bin", &vs);
             }
         }
+        // J24: after the A1 unlock (NO change_secret), ONE kc_wrap sealing 32 constant bytes in keyclass 7 (the §10.8 probe).
+        if o.enroll_kcwrap {
+            let kcw_accepted = write_request(&mut f, &mut || build_kc_wrap(o), deadline, "kc_wrap")?;
+            if kcw_accepted {
+                let kcw = build_kc_wrap(o)?;
+                let bio = enroll_bio(o);
+                log(&format!("kc_wrap : keyclass 7, matière bio 32 o constante {:02x}{:02x}..{:02x}{:02x} (0x8c o)", bio[0], bio[1], bio[30], bio[31]));
+                save(&o.out_dir, "sks_kc_wrap_request.bin", &kcw);
+            }
+        }
     }
 
     // 4) Read the combined outcome record. allow_sks=9 → 5 records (getcap, set_env, create_keybag, copy_keybag,
@@ -783,7 +835,7 @@ fn run(o: &Opts) -> Result<i32, String> {
     // J20-A: --acm-context → 7 records (identity 5 + change_lock_state A1 + scrd ContextCreate).
     let records = if o.enroll {
         8
-    } else if o.unlock_secret || o.acm_context || o.enroll_nocs {
+    } else if o.unlock_secret || o.acm_context || o.enroll_nocs || o.enroll_kcwrap {
         7
     } else if o.unlock {
         6
@@ -801,6 +853,8 @@ fn run(o: &Opts) -> Result<i32, String> {
     let n = f.read(&mut rec).map_err(|e| format!("lecture du verdict : {e}"))?;
     let outname = if o.enroll || o.enroll_nocs {
         "sks_verify_secret_outcome.bin"
+    } else if o.enroll_kcwrap {
+        "sks_kc_wrap_outcome.bin"
     } else if o.acm_context {
         "sks_acm_context_outcome.bin"
     } else if o.unlock || o.unlock_secret {
@@ -820,7 +874,7 @@ fn run(o: &Opts) -> Result<i32, String> {
     };
     save(&o.out_dir, outname, &rec[..n]);
     if n < need {
-        let mode = if o.enroll { 13 } else if o.enroll_nocs { 14 } else if o.acm_context { 12 } else if o.unlock_secret { 11 } else if o.unlock { 10 } else if o.identity { 9 } else if o.keybag { 5 } else if o.loadkeybag { 7 } else if o.nulldkey { 4 } else if o.mskb { 6 } else { 3 };
+        let mode = if o.enroll { 13 } else if o.enroll_nocs { 14 } else if o.enroll_kcwrap { 15 } else if o.acm_context { 12 } else if o.unlock_secret { 11 } else if o.unlock { 10 } else if o.identity { 9 } else if o.keybag { 5 } else if o.loadkeybag { 7 } else if o.nulldkey { 4 } else if o.mskb { 6 } else { 3 };
         return Err(format!("enregistrement trop court ({n} o < {need} o) : /dev/sep_sks n'est pas dans le bon mode (allow_sks={mode})"));
     }
     let (gcv, gcraw) = getcap_verdict(&rec[..sks_ipc::OUT_SIZE])?;
@@ -842,7 +896,8 @@ fn run(o: &Opts) -> Result<i32, String> {
         //   --acm-context  (7 rec): change_lock_state @5, scrd ContextCreate @6. exit 0 iff ContextCreate RÉPONDU.
         //   --enroll       (8 rec): change_secret @5, change_lock_state @6, verify_secret @7. exit 0 iff token ACCEPTÉ.
         //   --enroll-nocs  (7 rec): change_lock_state @5, verify_secret @6 (NO change_secret). exit 0 iff token ACCEPTÉ.
-        if o.unlock || o.unlock_secret || o.acm_context || o.enroll || o.enroll_nocs {
+        //   --enroll-kcwrap(7 rec): change_lock_state @5, kc_wrap @6 (NO change_secret).      exit 0 iff kc_wrap ACCEPTÉ.
+        if o.unlock || o.unlock_secret || o.acm_context || o.enroll || o.enroll_nocs || o.enroll_kcwrap {
             // change_secret record exists only when a secret is posted (A2 and J21 --enroll), NOT for J22 --enroll-nocs.
             if o.unlock_secret || o.enroll {
                 let (csv, csraw, cssnap) = change_secret_verdict(&rec[sks_ipc::OUT_SIZE * 5..sks_ipc::OUT_SIZE * 6])?;
@@ -863,6 +918,12 @@ fn run(o: &Opts) -> Result<i32, String> {
                 let (vsv, vsraw, vssnap) = verify_secret_verdict(&rec[sks_ipc::OUT_SIZE * vs_i..sks_ipc::OUT_SIZE * (vs_i + 1)], vs_txn)?;
                 print!("{}", describe_verify_secret_verdict(&vsv, vsraw, &vssnap));
                 return Ok(if matches!(vsv, VerifySecretVerdict::Accepted) { 0 } else { 1 });
+            }
+            if o.enroll_kcwrap {
+                // kc_wrap is the last record @6 (NO change_secret, so change_lock_state is @5), transaction KCW_TXN.
+                let (kcv, kcraw, kcsnap) = kc_wrap_verdict(&rec[sks_ipc::OUT_SIZE * 6..sks_ipc::OUT_SIZE * 7], proto_kb::KCW_TXN)?;
+                print!("{}", describe_kc_wrap_verdict(&kcv, kcraw, &kcsnap));
+                return Ok(if matches!(kcv, KcWrapVerdict::Accepted) { 0 } else { 1 });
             }
             return Ok(if matches!(clsv, ChangeLockStateVerdict::Unlocked { .. }) { 0 } else { 1 });
         }

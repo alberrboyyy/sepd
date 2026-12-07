@@ -1135,6 +1135,124 @@ pub fn is_verify_secret_reply(w: &Word, txn: u8) -> bool {
     w.ep == EP_SKS && w.tag & 0x80 != 0 && w.ty == txn
 }
 
+// --- kc_wrap (TAG fil 0x08) — J24 : scelle 32 o de matière bio en keyclass 7 sur NOTRE keybag natif déverrouillé ------
+// Grille VU trace enroll fen.04 (`sks_keybag_unlock.md` §10.2/§10.9, corps après l'en-tête IPC v2 0x54) : état/op u32
+// @0x54 = 0, session u64 @0x58, handle(keybag) u32 @0x60 = neg_uid, keyclass u32 @0x64 = 0x07 (constante sur les 27
+// appels), blob#1 {len 0x20, matière 32 o clair} @0x68/0x6c, u32 de queue @0x8c = 0 (__word, PAS un blob) qui ferme la
+// trame à 0x90. La réponse (TAG 0x88) rend 40 o (32 + 8 o d'enveloppe) ; son PARAM = code retour (0 = accepté).
+// `source: kext` §10.9 : codec `_code_ipc_kc_wrap` @0x9976c58, builder `__ipc_kc_wrap` @0x996e248, `kc_wrap_data`
+// @0x995a2bc, sélecteur fil 0x08, wrapper mince (aucun test de verrou/classe côté AP ; le gating est SEPOS). Les 27
+// requêtes `> EP=0x12 TAG=0x08` de la capture 20261206-012002 portent TOUTES DATA=0x00900000 (trame 003704_12_A.bin).
+// J24 teste UNIQUEMENT l'acceptation : les 32 o de matière bio sont une CONSTANTE arbitraire (PAS un vrai gabarit, PAS de
+// doigt). Rien `vérifié` matériel.
+/// IPC op code = wire TAG (VU §10.6, submit sélecteur 0x08). Réponse 0x88.
+pub const OP_KC_WRAP: u8 = 0x08;
+/// keyclass de la clé bio (VU §10.2 : 0x07 constant). C'est la classe que J24 vérifie sur un keybag SANS passcode.
+pub const KCW_KEYCLASS_BIO: u32 = 0x07;
+/// Champ @0x54 (op/état) = 0 (VU §10.9, confirmé au binaire+trace ; comme tout op hors verify_secret).
+pub const KCW_STATE: u32 = 0;
+/// Longueur de la matière bio en clair (VU §10.2 : blob#1 len 0x20 = 32 o).
+pub const KCW_BIO_LEN: usize = 0x20;
+pub const OFF_KCW_STATE: usize = OFF_STATE; // 0x54 (VU §10.9 = 0)
+pub const OFF_KCW_HANDLE_Y: usize = OFF_ARG; // 0x58 (u64 session, VU)
+pub const OFF_KCW_NEGUID: usize = 0x60; // u32 keybag handle = neg_uid (VU)
+pub const OFF_KCW_KEYCLASS: usize = 0x64; // u32 keyclass = 7 (VU)
+pub const OFF_KCW_B1LEN: usize = 0x68; // u32 = 0x20 (VU)
+pub const OFF_KCW_BIO: usize = 0x6c; // 32 o matière bio en clair (VU longueur ; contenu = notre constante)
+pub const OFF_KCW_TAIL: usize = 0x8c; // u32 de queue = 0 (VU §10.9, __word qui ferme la trame)
+/// Longueur totale du corps = 0x90 (VU §10.9 : DATA=0x00900000 sur les 27 requêtes ; bio 32 o @0x6c + u32 queue @0x8c).
+pub const KCW_LEN: usize = 0x90;
+pub const KCW_DATA: u32 = (KCW_LEN as u32) << 16;
+pub const KCW_REPLY_TAG: u8 = OP_KC_WRAP | 0x80; // 0x88
+
+/// Transaction counter de kc_wrap dans la chaîne J24 (A1, SANS change_secret) : getcap(1), set_env(2), create_keybag(3),
+/// copy_keybag(4), make_system(5), change_lock_state A1(6), **kc_wrap(7)**. MÊME position que verify_secret en J22 (le
+/// compteur n'est PAS dans le corps condensé). À utiliser pour le mot émis ET le matcher de réponse.
+pub const KCW_TXN: u8 = 7;
+
+const _: () = assert!(OFF_KCW_HANDLE_Y + 8 == OFF_KCW_NEGUID);
+const _: () = assert!(OFF_KCW_NEGUID + 4 == OFF_KCW_KEYCLASS);
+const _: () = assert!(OFF_KCW_KEYCLASS + 4 == OFF_KCW_B1LEN);
+const _: () = assert!(OFF_KCW_B1LEN + 4 == OFF_KCW_BIO);
+const _: () = assert!(OFF_KCW_BIO + KCW_BIO_LEN == OFF_KCW_TAIL); // la bio n'est PLUS le dernier champ (queue +4 o)
+const _: () = assert!(OFF_KCW_TAIL + 4 == KCW_LEN); // u32 de queue @0x8c ferme la trame à 0x90
+const _: () = assert!(KCW_TXN == VS_TXN_NO_CS); // même place dans la chaîne (A1, sans change_secret)
+const _: () = assert!(KCW_REPLY_TAG == 0x88);
+
+/// Le mot de requête kc_wrap pour un compteur de transaction donné. DATA fixe 0x008c0000.
+pub const fn kc_wrap_word(txn: u8) -> Word {
+    Word::new(EP_SKS, OP_KC_WRAP, txn, 0, KCW_DATA)
+}
+
+/// Construit le corps 0x8c de kc_wrap (VU §10.2). `bio` = la matière 32 o à sceller (constante arbitraire côté J24 :
+/// on teste l'ACCEPTATION keyclass 7, PAS un gabarit réel). handle_y = session, neg_uid = handle du keybag. Condensé en
+/// dernier sur la base v2.
+pub fn encode_kc_wrap(f: &KeybagFields, handle_y: u64, neg_uid: u32, bio: &[u8]) -> Result<[u8; KCW_LEN]> {
+    if bio.len() != KCW_BIO_LEN {
+        return Err(Error::OutOfRange("kc_wrap bio length (want 32)", bio.len() as u64));
+    }
+    let mut b = [0u8; KCW_LEN];
+    write_header(&mut b, f);
+    b[OFF_KCW_STATE..OFF_KCW_STATE + 4].copy_from_slice(&KCW_STATE.to_le_bytes());
+    b[OFF_KCW_HANDLE_Y..OFF_KCW_HANDLE_Y + 8].copy_from_slice(&handle_y.to_le_bytes());
+    b[OFF_KCW_NEGUID..OFF_KCW_NEGUID + 4].copy_from_slice(&neg_uid.to_le_bytes());
+    b[OFF_KCW_KEYCLASS..OFF_KCW_KEYCLASS + 4].copy_from_slice(&KCW_KEYCLASS_BIO.to_le_bytes());
+    b[OFF_KCW_B1LEN..OFF_KCW_B1LEN + 4].copy_from_slice(&(KCW_BIO_LEN as u32).to_le_bytes());
+    b[OFF_KCW_BIO..OFF_KCW_BIO + KCW_BIO_LEN].copy_from_slice(bio);
+    // u32 de queue @0x8c = 0 (VU §10.9) : déjà à 0 dans le tampon zéro-initialisé, écrit explicitement pour la forme.
+    b[OFF_KCW_TAIL..OFF_KCW_TAIL + 4].copy_from_slice(&0u32.to_le_bytes());
+    let d = frame_digest(&b, HDR_VERSION_V2, OFF_STATE, KCW_LEN).unwrap_or([0; DIGEST_LEN]);
+    b[OFF_DIGEST..OFF_DIGEST + DIGEST_LEN].copy_from_slice(&d);
+    Ok(b)
+}
+
+/// Ce que la porte noyau relit d'une requête kc_wrap (journal uniquement).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KcWrapReq {
+    pub fields: KeybagFields,
+    pub handle_y: u64,
+    pub neg_uid: u32,
+    pub keyclass: u32,
+    pub bio: [u8; KCW_BIO_LEN],
+}
+
+/// Porte noyau sur les 0x8c octets (VU §10.2) : longueur exacte, état 0 (DÉDUIT), keyclass 7, blob#1 len 32, condensé v2,
+/// forme cdhash. NON contraint : handle_y, neg_uid et les 32 o de matière (libres userland).
+pub fn check_kc_wrap(b: &[u8]) -> Result<KcWrapReq> {
+    if b.len() != KCW_LEN {
+        return Err(Error::OutOfRange("kc_wrap request length", b.len() as u64));
+    }
+    check_header_constants(b)?;
+    if le32(b, OFF_KCW_STATE)? != KCW_STATE {
+        return Err(Error::OutOfRange("kc_wrap état (0x54) != 0 (DÉDUIT)", u64::from(le32(b, OFF_KCW_STATE)?)));
+    }
+    if le32(b, OFF_KCW_KEYCLASS)? != KCW_KEYCLASS_BIO {
+        return Err(Error::OutOfRange("kc_wrap keyclass (0x64) != 7 (VU §10.2)", u64::from(le32(b, OFF_KCW_KEYCLASS)?)));
+    }
+    if le32(b, OFF_KCW_B1LEN)? != KCW_BIO_LEN as u32 {
+        return Err(Error::OutOfRange("kc_wrap blob#1 len (0x68) != 32", u64::from(le32(b, OFF_KCW_B1LEN)?)));
+    }
+    if le32(b, OFF_KCW_TAIL)? != 0 {
+        return Err(Error::Unexpected("kc_wrap tail (0x8c) != 0 (VU §10.9)"));
+    }
+    let d = frame_digest(b, HDR_VERSION_V2, OFF_STATE, KCW_LEN)?;
+    if b[OFF_DIGEST..OFF_DIGEST + DIGEST_LEN] != d {
+        return Err(Error::Unexpected("kc_wrap digest (0x04) != SHA-256/16 of the v2 base"));
+    }
+    let fields = KeybagFields { ts_us: le64(b, OFF_TS)?, uniqueid: le64(b, OFF_UNIQUEID)?, uid: le32(b, OFF_UID)?, cdhash: read_cdhash(b) };
+    if cdhash_kind(&fields.header()) == CdhashKind::Other {
+        return Err(Error::Unexpected("kc_wrap cdhash (0x38) neither zeros nor SHA-1 of the unique id"));
+    }
+    let mut bio = [0u8; KCW_BIO_LEN];
+    bio.copy_from_slice(&b[OFF_KCW_BIO..OFF_KCW_BIO + KCW_BIO_LEN]);
+    Ok(KcWrapReq { fields, handle_y: le64(b, OFF_KCW_HANDLE_Y)?, neg_uid: le32(b, OFF_KCW_NEGUID)?, keyclass: le32(b, OFF_KCW_KEYCLASS)?, bio })
+}
+
+/// `true` iff `w` est une réponse appariée à kc_wrap (EP 0x12, TAG bit 7, TYPE = txn).
+pub fn is_kc_wrap_reply(w: &Word, txn: u8) -> bool {
+    w.ep == EP_SKS && w.tag & 0x80 != 0 && w.ty == txn
+}
+
 /// A send gate that admits EXACTLY one word set at arm time (change_lock_state / change_secret bodies are
 /// userland-sized, so the exact DATA = len<<16 is only known once submitted). Same anti-replay as `one_word_gate!`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1797,5 +1915,45 @@ mod tests {
         // secret/credential bytes are free: a different pair (re-digested) is accepted.
         let other = encode_verify_secret(&f, EX_HANDLE64, 0xffff_fc18, b"abcdef", &[0u8; 16]).unwrap();
         assert_eq!(&check_verify_secret(&other).unwrap().secret[..], b"abcdef");
+    }
+
+    #[test]
+    fn kc_wrap_layout_and_gate() {
+        // VU §10.2/§10.9 (fen.04): state 0 @0x54, session u64 @0x58, handle(neg_uid) u32 @0x60, keyclass 7 @0x64,
+        // {len 0x20, bio 32} @0x68/0x6c, u32 tail = 0 @0x8c closing the frame at 0x90. DATA 0x00900000, reply TAG 0x88.
+        assert_eq!(KCW_LEN, 0x90);
+        assert_eq!(KCW_REPLY_TAG, 0x88);
+        assert_eq!((KCW_KEYCLASS_BIO, KCW_BIO_LEN), (7, 0x20));
+        assert_eq!(KCW_TXN, VS_TXN_NO_CS); // same chain position (A1, no change_secret)
+        assert_eq!(kc_wrap_word(KCW_TXN), Word::new(0x12, 0x08, 7, 0x00, 0x0090_0000));
+        assert!(is_kc_wrap_reply(&Word::new(0x12, 0x88, 7, 0x00, 0), KCW_TXN));
+        assert!(!is_kc_wrap_reply(&Word::new(0x12, 0x88, 6, 0x00, 0), KCW_TXN)); // txn must match
+        let f = fields();
+        let bio = hex32("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
+        let b = encode_kc_wrap(&f, EX_HANDLE64, 0xffff_fe0a, &bio).unwrap();
+        assert_eq!(b.len(), 0x90);
+        assert_eq!(le32(&b, 0x54).unwrap(), 0); // KCW_STATE (VU §10.9 = 0)
+        assert_eq!(le64(&b, 0x58).unwrap(), EX_HANDLE64); // handle_y / session
+        assert_eq!(le32(&b, 0x60).unwrap(), 0xffff_fe0a); // neg_uid (keybag handle)
+        assert_eq!(le32(&b, 0x64).unwrap(), 7); // keyclass
+        assert_eq!(le32(&b, 0x68).unwrap(), 0x20); // blob#1 len
+        assert_eq!(&b[0x6c..0x8c], &bio); // 32-byte bio material
+        assert_eq!(le32(&b, 0x8c).unwrap(), 0); // u32 tail (VU §10.9)
+        assert_eq!(&b[0x04..0x14], &sha256(&b[0x14..0x90])[..16]); // v2 digest base
+        let r = check_kc_wrap(&b).unwrap();
+        assert_eq!((r.fields, r.handle_y, r.neg_uid, r.keyclass), (f, EX_HANDLE64, 0xffff_fe0a, 7));
+        assert_eq!(&r.bio[..], &bio);
+        // Wrong bio length refused by the builder.
+        assert!(encode_kc_wrap(&f, EX_HANDLE64, 0, &[0u8; 31]).is_err());
+        assert!(encode_kc_wrap(&f, EX_HANDLE64, 0, &[0u8; 40]).is_err());
+        // Gate: state (0x54), keyclass (0x64), blob len (0x68), tail (0x8c), header constants and digest are checked.
+        for &o in &[0x00usize, 0x14, 0x54, 0x64, 0x68, 0x8c] {
+            let mut bad = b.to_vec();
+            bad[o] ^= 0x01;
+            assert!(check_kc_wrap(&bad).is_err(), "kcw offset {o:#x}");
+        }
+        // bio bytes are free (content not constrained): a different 32-byte block (re-digested) is accepted.
+        let other = encode_kc_wrap(&f, EX_HANDLE64, 0xffff_fe0a, &[0xA5u8; 32]).unwrap();
+        assert_eq!(&check_kc_wrap(&other).unwrap().bio[..], &[0xA5u8; 32]);
     }
 }

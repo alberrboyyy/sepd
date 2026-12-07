@@ -789,6 +789,57 @@ pub fn describe_verify_secret_verdict(v: &VerifySecretVerdict, raw: u64, snap: &
     s
 }
 
+/// Verdict of the kc_wrap transaction (J24): ACCEPTÉ (PARAM 0 → the SEP sealed 32 bytes in keyclass 7 on OUR
+/// passcode-less keybag → the native keystore-direct path is OPEN, sks_keybag_unlock.md §10) or REFUS (PARAM != 0 → the
+/// SEP refuses keyclass-7 sealing without a passcode/ACM credential → ACM wall confirmed, §10.7).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KcWrapVerdict {
+    NotSent,
+    Silence,
+    Accepted,
+    Refus(String),
+}
+
+pub fn kc_wrap_verdict(rec: &[u8], txn: u8) -> Result<(KcWrapVerdict, u64, Vec<u8>), String> {
+    let (kind, raw, snap) = sks_ipc::decode_outcome(rec).map_err(|e| format!("enregistrement kc_wrap illisible : {e}"))?;
+    let snap = snap.to_vec();
+    let v = match kind {
+        sks_ipc::OUT_NOT_SENT => KcWrapVerdict::NotSent,
+        sks_ipc::OUT_SILENCE => KcWrapVerdict::Silence,
+        _ => {
+            let w = Word::decode(raw);
+            let rw = sks_keybag::reply_word(&w);
+            if !sks_keybag::is_kc_wrap_reply(&w, txn) {
+                KcWrapVerdict::Refus(format!("mot {raw:#018x} non apparié (EP/TAG bit 7/TYPE {txn})"))
+            } else if rw.status == 0 {
+                KcWrapVerdict::Accepted
+            } else {
+                KcWrapVerdict::Refus(format!("PARAM {} = statut signé ≠ 0", rw.status))
+            }
+        }
+    };
+    Ok((v, raw, snap))
+}
+
+pub fn describe_kc_wrap_verdict(v: &KcWrapVerdict, raw: u64, snap: &[u8]) -> String {
+    let mut s = String::new();
+    match v {
+        KcWrapVerdict::NotSent => s.push_str("VERDICT sks kc_wrap : NON ENVOYÉ (keybag non déverrouillé, ou requête manquante)\n"),
+        KcWrapVerdict::Silence => s.push_str("VERDICT sks kc_wrap : SILENCE (aucune réponse appariée TAG bit 7 / TYPE attendu)\n"),
+        KcWrapVerdict::Accepted => {
+            let _ = writeln!(s, "VERDICT sks kc_wrap : ACCEPTÉ (PARAM 0) → scellement keyclass 7 accepté sur un keybag SANS passcode → voie keystore-directe native OUVERTE (§10) — mot {raw:#018x}");
+        }
+        KcWrapVerdict::Refus(reason) => {
+            let _ = writeln!(s, "VERDICT sks kc_wrap : REFUS ({reason}) → le SEP refuse de sceller keyclass 7 sans passcode/credential ACM → mur ACM confirmé (attaquer verify_secret/PasscodeValidated, §10.7) — mot {raw:#018x}");
+        }
+    }
+    if !matches!(v, KcWrapVerdict::NotSent) {
+        s.push_str("instantané de B12 (0x80 o) :\n");
+        s.push_str(&dump(snap));
+    }
+    s
+}
+
 /// Verdict of the change_lock_state transaction (J19-A1/A2). Success = the SEP→AP **unlock notification** `< TAG 0x00`
 /// (the kernel stores it as the outcome word when present). A paired 0x84 reply with PARAM != 0 means a secret is
 /// required (A1 → try A2).

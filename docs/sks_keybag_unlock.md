@@ -548,3 +548,167 @@ keybag **USER −502 avec passcode** (créé à la création du compte). **Cible
 pré-test `generation_option` (gen_opt==3 → défaut `this+0x81e4`, sinon `generation` @0x9959050) ; grille 4 blobs =
 §7.2 ; handle = u64 verbatim @+0x58 (accepté par l'unlock) ; `create_keybag` @0x99595c0 = wrapper → `__ipc_create_keybag_v1`
 @0x996d764 (type w2 = classe). −13/−5/classe user = **SEPOS-interne, INCONNU hors-ligne**.*
+
+---
+
+## 10. 2026-12-07 — ★ fen.04 (enrôlement RÉUSSI) décodé octet-près : d'où vient le « jeton » d'enrôlement
+
+Agent reverseur (ALARM, Opus 4.8, capstone, **hors-ligne, lecture seule**). Cible : les tampons OOL de l'EP 0x12 de la
+**fenêtre d'enrôlement Touch ID** `fen.04` de la capture `traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll`
+(enrôlement qui RÉUSSIT). **`source: kext`** (`macos/kernel.macho`, = le kernel de la trace) **+ VU trace** (octets lus
+dans `sep.log.ool/`). Convention : **VU** / **DÉDUIT** / **INCONNU**. **Aucun octet de secret/clé/credential extrait** :
+seuls offsets, longueurs, classes et états sont cités ; les corps secrets sont **rédigés**. Rien n'est `vérifié`.
+
+### 10.0 Correction de périmètre des fenêtres (VU `marks.txt`)
+`marks.txt` : `04_touchid_enroll` = **1796517240.01**, `04_touchid_enroll_done` = **1796517297.68**. Le `verify_secret`
+(0x21) « win04 » cité §6.3/§6.6 est en fait la **seq 3319 @1796517204.94** → **avant** le repère enroll, dans la fenêtre
+**03 (login du compte neuf)**. **La fenêtre d'enrôlement proprement dite (doigt sur le capteur) ne contient AUCUN
+`verify_secret`.** Précision importante (change la lecture §6.6 : le credential 16 o est au LOGIN, pas pendant le doigt).
+
+### 10.1 Inventaire EP 0x12 de fen.04 — VU (ts 1796517240→297)
+Toutes les transactions `>` AP→SEP de la fenêtre enroll, par TAG (table §6.1) :
+
+| TAG | op | n | rôle VU | réponse |
+|---|---|---|---|---|
+| 0x06 | copy_keybag_uuid | 1 | lit l'UUID du keybag **−502** | `0x86` PARAM 0 (OK) |
+| 0x19 | get_device_state | 26 | sonde l'état du keybag **−502** (polling verrou/état) | `0x99` PARAM 0 |
+| 0x08 | kc_wrap | 14 | **enveloppe** un blob 32 o sous le keybag **−502** | `0x88` PARAM 0 |
+| 0x45 | kc_unwrap | 13 | **désenveloppe** le blob 40 o sous **−502** | `0xc5` PARAM 0 |
+
+**ABSENTS de fen.04 (VU)** : `0x1c` authentication_token_create, `0x21` verify_secret, `0x04` change_lock_state,
+`0x07` change_secret, `0x18` device_state_transition, `0x41` fv_unwrap_vek. **Tout** se fait sur le **handle −502**
+(= `0xfffffe0a` LE, **uid 502** = le compte neuf, DÉDUIT) **déjà déverrouillé** avant l'enrôlement.
+
+### 10.2 Le « jeton » keystore de l'enrôlement = kc_wrap/kc_unwrap sous −502 — VU (octets)
+Grille des corps (après en-tête IPC 0x50 o ; base = struct ; little-endian ; offsets VU dans `sep.log.ool`) :
+
+| offset | kc_wrap (0x08, `003704_A`) | kc_unwrap (0x45, `003710_A`) | statut |
+|---|---|---|---|
+| +0x58 | u64 session (lot) | u64 session | VU |
+| +0x60 | **handle = `0xfffffe0a` = −502** | idem −502 | VU |
+| +0x64 | **keyclass = `0x07`** (constant sur les 27 appels) | `0x07` | VU (valeur) ; sémantique INTERPRÉTÉ |
+| +0x68 | blob#1 len = **0x20 (32 o)** | blob#1 len = **0x28 (40 o)** | VU |
+| +0x6c | blob#1 = **matériel clair 32 o** (rédigé) | blob#1 = **blob enveloppé 40 o** (rédigé) | VU (longueur) |
+
+Réponses (VU octets) : kc_wrap `003705_B` rend **40 o** @+0x5c ; kc_unwrap `003711_B` rend **32 o** @+0x5c **+ 16 o**
+@+0x78. **Aller-retour prouvé octet-près** : l'entrée 40 o de `003710` (kc_unwrap) est **exactement** la sortie 40 o de
+`003705` (kc_wrap) ; et la sortie 32 o de `003711` est **exactement** l'entrée 32 o de `003704`. → **kc_wrap/kc_unwrap =
+un couple emballe/désemballe une clé 32 o (la matière bio) sous le keybag −502** ; la forme enveloppée fait 40 o
+(32 + 8 o de wrap). **VU.** C'est l'unique « écriture de secret » keystore de l'enrôlement : **le template/clé bio est
+scellé dans le keybag utilisateur −502**, pas via un jeton forgé.
+
+### 10.3 Le jeton n'est PAS forgé par SKS 0x1c — VU (réfute acm_token.md §0 sur ce matériel)
+**`authentication_token_create` (TAG 0x1c) = 0 occurrence dans TOUTE la capture** (grep VU, pas seulement fen.04). Le
+modèle d'`acm_token.md` §0 (« le SEP forge le jeton d'enrôlement via SKS 0x1c, consommé par `commandStartEnroll` sbio
+0x03 ») **ne correspond pas** à cet enrôlement macOS réussi. Le « jeton » que `commandStartEnroll` (sbio, EP 0x08) peut
+porter **ne provient donc PAS d'un forge 0x1c ici**. Côté EP 0x12, le seul « secret » manipulé est l'**emballage kc_wrap
+de la clé bio sous −502** (§10.2). (Où/si un jeton 32 o transite côté sbio 0x08 reste hors périmètre 0x12 : **INCONNU**
+dans ce livrable — mais ce n'est **pas** un 0x1c.)
+
+### 10.4 Ce qui a déverrouillé −502 (fenêtre 03, AVANT l'enrôlement) — VU
+La pile d'unlock macOS du compte neuf (ts 1796516873→1796517204, **toutes** `PARAM 0`) : `fv_unwrap_vek` (0x41,
+FileVault, ×6) → `change_lock_state` (0x04, ×31) → `create_keybag` (0x01) / `make_system_keybag` (0x0d) →
+`device_state_transition` (0x18) → **`verify_secret` (0x21, `003319_A`)** portant, grille §6.2 : disc=1 @0x54,
+session u64 @0x58, **handle −502 @0x60**, short name 6 o @0x68, **credential binaire 16 o @0x74** (rédigé) →
+réponse `0xa1 PARAM 0` = **SUCCÈS** (`003320_B`). → **−502 est un keybag UTILISATEUR à passcode**, déverrouillé par la
+cérémonie FileVault/login **+ un credential ACM 16 o (PasscodeValidated)**. **VU.** C'est l'état dont dépendent les
+kc_wrap/kc_unwrap de fen.04 (ils ne re-présentent aucun credential : ils **chevauchent** la session déjà ouverte).
+
+### 10.5 CHAÎNE DE DÉRIVATION (réponse Q1/Q2) — VU + DÉDUIT + INCONNU
+1. **(login, fen.03)** passcode utilisateur → (userland ACM/SecureToken, hors 0x12) → **credential 16 o** présenté à
+   `verify_secret(0x21, −502)` → OK. En parallèle, `fv_unwrap_vek(0x41)` ouvre le volume. → **−502 passe UNLOCKED.**
+   **VU** (les ops + PARAM 0) ; la **dérivation** du credential 16 o = **userland, hors 0x12 → INCONNU** (cf. §6.3).
+2. **(enroll, fen.04)** le capteur produit la matière bio ; `kc_wrap(0x08, −502, keyclass 7)` la **scelle** (32→40 o) ;
+   `kc_unwrap(0x45)` la relit. **AUCUN** nouveau credential, **AUCUN** 0x1c, **AUCUN** verify_secret. **VU.**
+3. → **Le « jeton » d'enrôlement, côté keystore, n'est pas un objet forgé : c'est l'EMBALLAGE de la clé bio dans le
+   keybag −502 déverrouillé.** Sa seule précondition keystore est **« −502 déverrouillé, classe compatible keyclass 7 »**.
+   **DÉDUIT (fort).**
+
+**Réponse Q2 nuancée :**
+- **La partie « unlock + kc_wrap/kc_unwrap » est, en soi, atteignable nativement.** §8 a **VÉRIFIÉ (n=1)** qu'un keybag
+  **créé par nous** se déverrouille par `change_lock_state(0x04, cible 0)` **sans credential**. Les kc_wrap/kc_unwrap sont
+  des wrappers minces (§10.6) : rien de secret dans la **trame** (le handle est le nôtre ; la clé 32 o = notre matière
+  bio ; le 40 o enveloppé est rendu par le SEP). → **transport codable à partir d'octets VU.**
+- **MAIS la clé bio est scellée en keyclass `0x07` sur un keybag À PASSCODE (−502).** keyclass 7 = classe de protection
+  qui **exige le keybag déverrouillé** (INTERPRÉTÉ), et la **politique Touch ID « un passcode doit être posé » n'est PAS
+  satisfaite par notre keybag SYSTEM sans passcode** (J21/J22 : `change_secret`→−13, `verify_secret`→−5). → **si le SEP
+  exige que le keybag porteur de la clé bio soit un keybag à passcode (classe user), la voie keystore-directe native
+  bute sur le mur passcode/ACM — PAS sur un forge de jeton.** **DÉDUIT (fort, converge avec §9/§15).**
+- **Ce qui reste INCONNU (SEPOS, non tranchable hors-ligne) :** `kc_wrap` d'une clé **keyclass 7** sur un keybag
+  **déverrouillé SANS passcode** (notre cas natif, §8) est-il **accepté** par le SEP, ou **refusé** faute de passcode/ACM ?
+  C'est **le** point qui décide « voie native keystore-directe » vs « mur ACM ». Non lisible dans `kernel.macho` (les
+  wrappers soumettent au SEP sans tester la classe côté AP, §10.6).
+
+### 10.6 Confirmation kext — kc_wrap/kc_unwrap = wrappers minces, gating SEPOS — VU
+- `AppleKeyStore::kc_wrap_data(u64,int,int,const void*,uint,void*,int*,int*)` @`0x995a2bc` (VU) : **ne teste rien** ;
+  réarrange ses args et appelle `__ipc_kc_wrap` @`0x996e248` (submit sél. fil **0x08**) puis `0x996d568`. Aucun `cbz` de
+  verrou, aucun code d'erreur local. **Idem** `__ipc_kc_unwrap` @`0x997415c` (sél. **0x45**).
+- **Seul appelant** de `kc_wrap_data` : le dispatch userclient `handleUserClientCommandGated` @`0x996544c` (celui qui
+  porte les entitlements `com.apple.keystore.*`, dont `com.apple.keystore.access-keychain-keys`, `…auth-token`). → la
+  politique « classe / passcode / credential requis » est **appliquée par le SEP** (et l'entitlement côté userclient),
+  **pas** dans un chemin AP lisible. → le **mur éventuel est SEPOS**, confirmé côté binaire. **VU.**
+
+### 10.7 CONCLUSION opérationnelle (mission)
+- **Le jeton d'enrôlement ne se « forge » pas (0x1c absent).** Côté keystore, l'enrôlement = **sceller la clé bio dans le
+  keybag utilisateur −502 par kc_wrap/kc_unwrap (keyclass 7)**, le keybag ayant été **déverrouillé en amont** (login :
+  FileVault 0x41 + `verify_secret` 0x21 avec un credential ACM 16 o). **VU.**
+- **Voie native atteignable ?** La **séquence de transport** est reproductible (unlock natif §8 VÉRIFIÉ + kc_wrap/kc_unwrap
+  wrappers minces, trames sans secret). **Le verrou n'est ni le transport ni un jeton forgé** : c'est **si le SEP accepte
+  une clé bio keyclass 7 sur un keybag SANS passcode**. Les faits J21/J22 (passcode impossible à poser nativement : −13/−5)
+  et la politique Touch ID font **pencher vers : il faut un keybag à passcode → c'est l'ACM (`acm_token.md`, voie
+  `verify_secret`/PasscodeValidated) qu'il faut attaquer**, pas un forge de jeton ni `fv_new_kek` (J23 mort-né confirmé).
+  **DÉDUIT ; le seul run qui tranche = `kc_wrap` keyclass 7 sur notre keybag natif déverrouillé (classe neuve → go Albert).**
+- **Séquence native candidate (DÉDUIT, à valider matériel)** : `create_keybag` → `change_lock_state(0x04, cible 0)` [§8
+  OK] → `copy_keybag_uuid(0x06)` → `get_device_state(0x19)` → **`kc_wrap(0x08, handle, keyclass 7, clé bio 32 o)`**. Si
+  `kc_wrap` rend `PARAM 0` sur un keybag sans passcode → voie native **ouverte** ; s'il rend un code négatif (classe/
+  passcode) → **mur ACM confirmé** → attaquer `verify_secret`/PasscodeValidated.
+
+### 10.9 Confirmation @0x54 + longueur de la trame kc_wrap (VU) — 2026-12-07 (J24 pré-run)
+Les deux champs restés **DÉDUIT** dans le codec J24 (`sks_keybag.rs`, `KCW_STATE` @0x54 et `KCW_LEN` 0x8c) sont désormais
+**tranchés octet-près** sur un `kc_wrap` RÉEL accepté (`PARAM 0`) de la capture `20261206-012002`, recoupés avec le
+builder/codec du kext. **`source: kext`** (`macos/kernel.macho`) **+ VU trace**. Convention VU / DÉDUIT / INCONNU.
+
+**(1) Champ @0x54 = `0x00000000` — VU (était DÉDUIT).** Preuve double :
+- **Trace** : les corps `kc_wrap` `003704_12_A.bin`, `003706_12_A.bin`, `003708_12_A.bin` portent tous `0x50 = 00 00 00 00`
+  **et** `0x54 = 00 00 00 00` (hexdump VU). Le mot @0x54 (discriminant/état, juste avant la zone VU §10.2 qui démarre
+  @0x58) vaut donc **0** pour un `kc_wrap` keyclass 7 accepté.
+- **Kext** : le builder `__ipc_kc_wrap` @`0x996e248` (VU) remplit la struct à `sp+0x10` puis `str wzr, [sp,#0x60]`
+  (= struct **+0x50**) ; le codec `_code_ipc_kc_wrap` @`0x9976c58` sérialise ce `+0x50` en tête de corps → **wire +0x54 = 0**.
+  → le champ @0x54 est le **mot discriminant/état** commun à toutes les ops (create_keybag=1, change_lock_state/make_system/kc_wrap=0) ;
+  pour `kc_wrap` il vaut **0**. **Le code (`KCW_STATE = 0`) est CORRECT.** Sémantique « état/op » = INTERPRÉTÉ ; valeur 0 = VU.
+
+**(2) Longueur totale = `0x90` — VU (le code suppose 0x8c → FAUX de 4 octets).** Preuve double :
+- **Mot mailbox** : **les 27** requêtes `> EP=0x12 TAG=0x08` de la capture portent **`DATA=0x00900000`** (= longueur
+  `0x90`, VU, `sep.log` lignes 1049/1503/2699/3287/3335…), **jamais** `0x008c0000`. La longueur du corps (= `DATA>>16`,
+  même convention que create_keybag `0x00780000`→0x78) vaut donc **0x90**, pas 0x8c.
+- **Octets** : la matière bio 32 o occupe wire `0x6c..0x8c` (blob#1 len `0x20` @0x68, VU §10.2), **puis un u32 @0x8c**
+  ferme la trame à `0x90`. Dans la trace ce mot @0x8c = **`00 00 00 00`** (VU `003704/06/08`, zone `0x8c..0x90`). Le codec
+  `_code_ipc_kc_wrap` sérialise bien, **après** le blob bio `{ptr@struct+0x68, len@struct+0x70}`, un **`__word`
+  supplémentaire** (struct+0x74, primitive `0x99829e8`) → c'est ce u32 @wire 0x8c. Ce n'est **pas** une longueur de
+  blob#2 (primitive `__word`, pas `__blob`) : c'est un **mot de queue = 0**. (Le codec a une 2e variante — blob#2
+  `{+0x78,+0x80}` + mot `+0x84` — **non empruntée** par les kc_wrap tracés, qui n'ont qu'un seul blob.)
+- → **Il Y A un champ APRÈS la matière @0x6c** : un **u32 @0x8c = 0**. La longueur réelle est **`0x90`**.
+
+**Verdict pour J24 (FORME) :**
+- `KCW_STATE = 0` @0x54 → **CONFIRMÉ VU, match le code.**
+- `KCW_LEN = 0x8c` → **INCORRECT : doit être `0x90`** (DATA `0x00900000`), avec un **u32 de queue @0x8c = 0** ajouté après
+  les 32 o de bio. En l'état le codec enverrait une trame **trop courte de 4 o** par rapport à **tout** `kc_wrap` réel —
+  un refus serait un refus de **FORME**, pas de politique. **À corriger dans `sks_keybag.rs` avant le run** (hors périmètre
+  de ce livrable : ne pas modifier `driver/`). Offsets/symboles : builder `0x996e248`, codec `0x9976c58`,
+  `kc_wrap_data` `0x995a2bc` ; trace `003704_12_A.bin` (seq 3704, `sep.log` ligne 6736) ; mot mailbox `DATA=0x00900000`.
+- **Reste INCONNU** : acceptation SEPOS de keyclass 7 sans passcode (le point que J24 veut tester) — inchangé, §10.8.
+
+### 10.8 Points ouverts (honnêtes)
+- `kc_wrap` keyclass 7 sur keybag natif **sans passcode** : accepté ou refusé ? **INCONNU** (SEPOS) → test matériel.
+- Où transite le jeton 32 o de `commandStartEnroll` côté **sbio 0x08**, et dérive-t-il du credential 16 o du login ?
+  **hors périmètre 0x12 / INCONNU** ici (mais **pas** un 0x1c).
+- Sémantique exacte de keyclass `0x07` (classe de protection précise, lien passcode) : **INTERPRÉTÉ** (non résolu par un
+  enum en chaîne dans `kernel.macho`).
+- Dérivation du credential ACM 16 o (userland) : **INCONNU** (hors 0x12, cf. §6.3).
+- Rien n'est `vérifié` : tout est **`source: kext`** + **VU trace** / DÉDUIT / INCONNU.
+
+*Reverseur, 2026-12-07. fen.04 = `20261206-012002`. Protocole/forme uniquement ; aucun octet de secret/clé/credential
+extrait. Faits VU : fen.04 EP 0x12 = {copy_keybag_uuid 0x06, get_device_state 0x19, kc_wrap 0x08 ×14, kc_unwrap 0x45
+×13}, tout sur handle −502, keyclass 7, aller-retour wrap/unwrap octet-identique ; 0x1c = 0 occurrence (capture entière) ;
+`verify_secret` 0x21 + credential 16 o = au LOGIN (seq 3319, PARAM 0), pas pendant le doigt ; `kc_wrap_data` @0x995a2bc =
+wrapper mince (sél. 0x08), gating SEPOS.*

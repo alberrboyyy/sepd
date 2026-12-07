@@ -12,6 +12,107 @@ Format :
 
 ---
 
+# Revue sceptique — J23 (enrôlement natif via FileVault-create / `fv_new_kek` 0x42) : VERDICT = MORT-NÉ — 2026-12-07 (agent sceptique)
+
+> Mission : trancher AVANT de dépenser un « go » d'Albert + reboot. Hypothèse J23 (`docs/native_passcode_fv.md`
+> §« Grille d'émission fv_new_kek » + §cible 2 ; grille pour coder : §2/§3) : émettre `fv_new_kek` (TAG fil 0x42) qui
+> absorbe NOTRE matériel brut SANS ACM, en espérant que ça « pose » le secret que `verify_secret` (0x21) teste sur le
+> keybag (→ faire disparaître le −5). Sources relues (hors-ligne, aucune écriture, aucun code) : `native_passcode_fv.md`,
+> `sks_keybag_unlock.md` §4/§5/§6/§7/§9, `native_credential_blob.md`, `messages.md`, `verification_status.md`.
+
+## VERDICT — **MORT-NÉ** (ne vaut PAS un run best-guess ; aller au pivot MATCH-sous-macOS)
+
+Question centrale posée : `fv_new_kek` produit-il une clé de VOLUME (KEK) distincte du secret de keybag que
+`verify_secret` lit, ou peut-il faire disparaître le −5 ? **Réponse : KEK ≠ secret keybag, et rien — ni binaire, ni
+trace — ne relie 0x42 à l'état « secret posé » que teste 0x21.** Trois constats qui se recoupent (du plus fort au plus
+faible), puis l'inconnue honnête qui empêche le « 100 % », et pourquoi elle ne sauve quand même pas J23.
+
+### Raison décisive n°1 — `fv_new_kek` est 0 occurrence dans TOUTE la capture, y compris l'enrôlement RÉUSSI (VU trace)
+`fv_new_kek` (0x42) **n'apparaît JAMAIS** dans la trace de référence `20261206-012002` — ni à la création de compte, ni
+pendant l'enrôlement Touch ID réussi (`native_passcode_fv.md` §cible 3 + §grille : « 0 occurrence en capture »). Or c'est
+dans cette même capture que le **1er `verify_secret` qui RÉUSSIT** (`003319_12_A`, resp TAG 0xa1 PARAM 0x00) opère : il
+porte un **credential ACM 16 o** (jeton `PasscodeValidated`), et l'état « secret posé » du keybag vient de la **session
+FileVault/ACM** (passcode-set userland), **PAS** d'un `fv_new_kek`. **VU (absence de 0x42) + VU (octets du verify_secret
+qui réussit).** → **macOS lui-même ne pose jamais, via 0x42, le secret que `verify_secret` teste.** Émettre 0x42 sur notre
+keybag natif n'a donc **aucun appui** dans le seul exemple où −5 devient 0x00.
+
+### Raison décisive n°2 — la sortie de 0x42 est un blob RENDU à l'appelant, pas une écriture dans le keybag (VU kext)
+Grille VU (`native_passcode_fv.md` §2, offsets lus dans `__ipc_fv_new_kek` @`0x9973cac`) : 0x42 prend en **entrée** le
+matériel brut (+0x70/+0x78) + UUID 16 o + `options`, et rend en **SORTIE** un **KEK enveloppé** (champ `blob`(+0x90/+0x98)
+recopié dans l'`aks_fv_data_s` du caller après `blraa` si `w0==0`). Sémantique VU/DÉDUITE : l'AP (CoreStorage/APFS)
+**stocke ce KEK sur le disque** ; l'op « fabrique le matériel de chiffrement d'un VOLUME », elle ne mute pas un slot
+« secret » du keybag. `verify_secret` (0x21), lui, teste le **secret stocké du keybag** (posé par `change_secret` 0x07).
+**Objets de cycles de vie distincts** : un KEK rendu à l'AP vs un secret interne au keybag. **VU (flot de sortie) /
+DÉDUIT (rôle).** `native_passcode_fv.md` §6 et §cible 2 le disent net : « aucune des deux [0x40/0x42] ne pose la
+passphrase de keybag que teste verify_secret… Rien dans `kernel.macho` ne relie le KEK créé par 0x42 au secret testé par
+`verify_secret`. »
+
+### Raison décisive n°3 — l'op DÉDIÉE au secret de keybag existe déjà et est murée ; 0x42 n'est pas « plus proche »
+`change_secret` (0x07) est la **seule** op qui écrit un secret de NOTRE choix dans le keybag (grille 4 blobs,
+`sks_keybag_unlock.md` §7). Elle a rendu **−13** sur notre keybag SYSTEM (§9, précondition/classe SEPOS). 0x42 n'est pas
+un chemin « plus probable » pour poser un secret : c'est une op de **clé de volume** qui se trouve seulement accepter des
+octets bruts. Le −5 de `verify_secret` est, de l'avis déjà posé (§9.5, DÉDUIT fort), un **artefact du −13** (« pas de
+secret posé »), pas un verrou que 0x42 adresse.
+
+### L'inconnue honnête (VU du périmètre) — et pourquoi elle ne ressuscite pas J23
+`native_passcode_fv.md` est explicite : **si** le SEP liait en interne le KEK de 0x42 au secret de keybag, le −5
+tomberait — mais ce lien est **SEPOS-interne, INVISIBLE dans `kernel.macho` (INCONNU)**. C'est le seul interstice qui
+empêche un « mort-né à 100 % ». Il ne sauve pas J23 pour deux raisons : (a) **aucune preuve positive** ne l'étaie (ni
+binaire, ni trace), et il est **contredit** par la raison n°1 (macOS n'utilise pas 0x42 pour ça) ; (b) même en pariant,
+**le run ne serait pas discriminant** (voir ci-dessous) — un échec ne dirait pas « KEK ≠ secret » plutôt que « param mal
+formé ».
+
+### Pourquoi ce n'est même pas un BON pari (coût d'un « go » + reboot pour un résultat ininterprétable)
+`fv_new_kek` n'a **jamais été capturé sur le fil** → la grille est reconstruite du binaire, et **4 dimensions sont
+INCONNUES (SEPOS)** avant tout run (`native_passcode_fv.md` §7b) : (1) `uint` classe/type ; (2) `options` (bit 2 masqué) ;
+(3) si un `aks_fv_param_s` **sans entrée de volume** est accepté — sinon le callback `tdm_lookup_entry` réclame un volume
+APFS et la piste native meurt ; (4) longueur/format du matériel brut ; + la longueur totale du corps DATA, inconnue. Un
+run J23 est donc un **balayage à l'aveugle multi-variables** : si `verify_secret` rend encore −5 (ou une autre erreur), on
+**ne saura pas** si c'est « KEK ≠ secret » (fondamental), un param mal formé, une mauvaise classe, ou l'absence de volume.
+**Aucune condition de succès propre et unique** → ce n'est pas une expérience qui tranche, c'est un coup de dé coûteux
+(écriture SEP de classe NEUVE = go Albert + reboot).
+
+### VU vs hypothèse (pour la rigueur)
+- **VU (trace)** : 0x42 = 0 occurrence dans toute la capture (création compte + enrôlement réussi) ; le `verify_secret`
+  qui réussit porte un credential ACM 16 o, pas une sortie de 0x42.
+- **VU (kext)** : sortie de 0x42 = KEK enveloppé **rendu à l'appelant** ; 0x42 produit un matériel de clé de VOLUME ;
+  aucun code de `kernel.macho` ne relie ce KEK au secret lu par `verify_secret`.
+- **DÉDUIT (fort)** : l'état « secret posé » du keybag vient de `change_secret`/ACM-passcode-set, pas de 0x42 ; le −5 est
+  l'aval du −13 (`sks_keybag_unlock.md` §9.5).
+- **INCONNU (honnête)** : un lien interne SEPOS KEK→secret-keybag n'est pas lisible dans le binaire — mais sans aucun
+  appui et contredit par la trace ; + 4 paramètres de 0x42 non tranchables hors-ligne.
+- **Rien n'est `vérifié`** (aucun matériel joué dans cette revue).
+
+## Expérience recommandée — PIVOT : MATCH sous macOS (pas J23)
+
+J23 vise à débloquer l'enrôlement **keystore-direct** en posant un secret ; or (i) le secret se pose par `change_secret`
+(0x07, muré −13) ou l'ACM (`PasscodeValidated`, gated « passcode must be set »), pas par 0x42 ; (ii) `sks_keybag_unlock.md`
+§8 a **déjà VÉRIFIÉ (n=1)** que notre keybag natif se **déverrouille sans credential** (`change_lock_state` 0x04 cible 0)
+— donc tout ce qui ne gate que sur `sls`/déverrouillé **n'a pas besoin du secret**. La question réellement bloquante n'est
+pas « poser un secret » mais « l'enrôlement exige-t-il vraiment un credential `PasscodeValidated` ». Le chemin le moins
+spéculatif pour la trancher = **capturer un enrôlement/MATCH complet sous macOS** (la fenêtre d'enrôlement `fen.04` de la
+capture 13.7.8 a déjà ses OOL 0x12 ; cf. `sks_keybag_unlock.md` §6.6 : l'enrôlement réussi s'est fait **sans** 0x1c,
+**sans** 0x18, avec `kc_wrap`/`kc_unwrap` 0x08/0x45 + un `verify_secret` 0x21 OK) : **reverser d'où vient le jeton
+d'enrôlement sur les OOL 0x12 de fen.04**, plutôt que parier sur 0x42.
+
+- **Expérience (AUTO via `tools/`, observation pure, 0 risque)** : rejouer/relire les OOL 0x12 de `fen.04` de la capture
+  `20261206-012002` et établir, octet près, la chaîne `verify_secret(0x21)+kc_wrap(0x08)/kc_unwrap(0x45)` qui porte le
+  jeton d'enrôlement, et **si** ce `verify_secret` conditionne réellement le `kc_wrap`. Résultat attendu si le MATCH
+  natif est viable : le jeton d'enrôlement se dérive du credential d'unlock/kc, **pas** d'un secret posé → J23 inutile.
+  Si au contraire tout dépend d'un `PasscodeValidated` ACM gated : c'est l'ACM (`acm_token.md`), pas 0x42, qu'il faut
+  attaquer — et J23 reste mort-né.
+- **Ce que J23 aurait coûté** : 1 « go » Albert + 1 reboot pour un balayage 4-variables non discriminant, sur une piste
+  que la trace contredit. **À ne pas lancer.**
+
+Si quelqu'un tient absolument à toucher 0x42 un jour, la SEULE façon d'en faire une expérience qui tranche serait de le
+coupler à un **contrôle** : un run `fv_new_kek` puis `verify_secret`, ET un run `verify_secret` seul (déjà fait, J22 →
+−5), ET fixer d'abord (hors-ligne/reverse) la classe `uint` et l'acceptation d'un `aks_fv_param_s` sans volume. Tant que
+ces 4 inconnues ne sont pas levées, le −5 résiduel reste ininterprétable. Donc : **pas maintenant, pas en best-guess.**
+
+*Sceptique, 2026-12-07. Aucune écriture SEP, aucun code, aucun octet de secret/clé extrait.*
+
+---
+
 # Revue sceptique — ESSAI VOIE C n°1 (4 lockers rejoués, sbio annoncé, puis BIFURCATION du SEP) — 2026-11-11 (agent sceptique)
 
 > **RÉVISION 2026-11-11 (fin journée)** : une 1re version de cette section reposait sur un fait FAUX transmis puis corrigé par
