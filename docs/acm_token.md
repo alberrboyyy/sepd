@@ -1438,3 +1438,125 @@ mais **pas** `_ACMContextCreate` ; `_connectToExistingContext:…userId:auditSes
 SecureStorage `_setVariable…`→`_ACMSetEnvironmentVariableWithAccessPolicy` @0xf6dc, `_setProtectedData…`→`_ACMContextSetDataEx`
 @0xfbbc, `_protectedDataWithBundleId…`→`_ACMContextGetDataEx` @0xfe08 ; `_MKBGetDeviceLockState` (observe) ; biometrickitd
 = 0 import ACM/keybag. `source: userland` (install 13.7.8 d'Albert).*
+
+---
+
+## 17. (2026-12-07) match-pour-déverrouillage : l'acmContext est-il validé par le SEP ?
+
+2026-12-07 — reverseur (Opus 4.8, capstone). **Cible** : `AppleMesaSEPDriver::commandStartMatch` @`0xfffffe0009790d8c`
+(EP 0x08 sbio) dans `macos/kernel.macho` (13.7.8), pour trancher la question laissée en `sbio_match.md` §D2 : un match
+**kMatchingFlagMatchForUnlock** exige-t-il un acmContext valide (→ mur ACM §16), ou l'acmContext est-il
+optionnel/non-bloquant côté AP quand le keybag est déjà déverrouillé ? **Portée FORME/flux uniquement ; aucun octet de
+template/jeton/clé extrait.** Convention **VU** / **DÉDUIT** / **INCONNU**. `source: kext` = `macos/kernel.macho`. Rien
+n'est `vérifié`. ⚠️ Les adresses de `sbio_match.md` (0x9783c0c…) étaient d'une autre tranche ; symboles re-résolus ici :
+`commandStartMatch` @`0x9790d8c`, `handleMatch` @`0x97a1f98`, `isEnabledForUnlock` @`0xa449240`, `getLockState`
+@`0xa447044` (IOBiometricService/CachedUserContext).
+
+### 17.0 VERDICT (en tête)
+
+- **(A) Côté AP, le match-arm tolère un acmContext de longueur 0 — il émet quand même la commande au SEP.** Dans la
+  branche qui porte le 0x27 (famille **unlock/extend-enrollment**), le test VU `cbz w2, <emit>` (`w2` = longueur de
+  l'acmContext) **saute la copie et va directement au `sepTransact(0x27)`** quand la longueur vaut 0. Idem dans la
+  branche 0x25 (credential-set). → **l'AP ne bloque PAS sur un acmContext absent/0** ; il n'y a **aucune branche
+  "unlock" qui exige un acmContext non nul avant d'armer**. **VU.**
+- **(B) Le jeton 16 o de l'acmContext = le handle de contexte ACM** (= l'ID de credential-set 16 o aléatoire rendu par
+  `ContextCreate`/`CreateCredentialSet`, §13.3). Chemin rapide 16 o (`ldr q0`/`str q0`) sinon `memcpy` ≤ 0x20 o depuis
+  `matchInit+0x24` (0x27) / `matchInit+0x14` (0x25) vers `this+0x1d8c`. **VU** (forme) ; **DÉDUIT** (= handle ACM, recoupe
+  §13 : 16 o = ID credential-set). Son origine amont = la couche ACM du **client** (loginwindow pour l'unlock), §16.
+- **(C) Le gate keybag/unlock est côté AP, dans le CALLER (IOBiometricService), pas dans commandStartMatch.** Le seul
+  pré-gate de `commandStartMatch` lui-même est `isMesaDeviceAvailable` @`0x97a55f8` (capteur présent). Le gate
+  `isEnabledForUnlock` / `getLockState` est dans `IOBiometricService` (il **arme ou s'abstient** selon l'état verrou,
+  `sbio_match.md` §D2). → une fois le keybag déverrouillé (ce qu'on sait faire, `change_lock_state` n=5),
+  `isEnabledForUnlock` devient vrai et l'AP **arme le 0x27 → capture → 0x09**. **VU (structure) + DÉDUIT (enchaînement).**
+- **(D) La vérification native SANS session ACM de login est PLAUSIBLE — à un seul inconnu près : la validation de
+  l'acmContext par le SEP.** Le kext **ne valide pas** l'acmContext pour l'unlock (il l'émet même vide) ; **si le SEP non
+  plus** (pour le flag unlock), alors un match natif est atteignable avec keybag déverrouillé + acmContext **nul/omis**.
+  **Ce "si" n'est pas tranchable depuis `macos/kernel.macho`** (code SEPOS) — c'est l'unique gate à lever
+  expérimentalement. **VU (AP) + INCONNU (SEP).**
+
+### 17.1 La tolérance acmContext=0 — VU (branche 0x27, unlock/extend)
+
+`commandStartMatch` charge `_matchFlags` depuis `matchInit[0]` (`ldr d0,[x20]; str d0,[this+0x1d70]`, VU) puis dispatche
+par bits. Branche **0x27** (prise par `tbz w8,#1,…` → **bit 1 posé**) :
+```
+0x9790ef0: tbnz w8,#0, <invalid>     ; bit0 aussi posé -> "Invalid match flag combination
+                                        kMatchingFlagMatchForUnlock | kMatchingFlagMatchForExtendEnrollment"
+0x9790ef4: cbz x20, <assert>         ; matchInit nul -> assert
+   ...
+0x9790f2c: cbz w2, 0x9790f64         ; *** longueur acmContext == 0  -> saute la copie, va EMETTRE ***
+0x9790f30: cmp w2,#0x10 ; b.ne …     ; sinon chemin rapide 16 o / memcpy (<0x21)
+0x9790f64: … mov w1,#0x27 ; mov w3,#0x3c ; blraa  (sepTransact 0x27, 60 o)
+```
+→ **La longueur 0 de l'acmContext mène droit au `sepTransact(0x27)`** sans copie ni assert : **le 0x27 part au SEP même
+sans acmContext**. **VU.** (La même structure `cbz w2,<emit>` existe dans la branche 0x25 à `0x9791024`.) L'assert
+`matchInit && matchInit->data.acmContext.length && (…<=32)` (@`0x9791608`) n'est atteint **que** par `matchInit` nul ou
+combinaison de flags invalide — **pas** par `acmContext.length==0` sur le chemin d'émission. **VU.**
+
+### 17.2 Mapping flag→commande (VU indices)
+
+- **0x27 = famille unlock / extend-enrollment** : la seule combinaison invalide testée dans cette branche est
+  `kMatchingFlagMatchForUnlock | kMatchingFlagMatchForExtendEnrollment` (string VU @`0x9791624`) → les deux bits de cette
+  branche (bit1 + bit0) **sont** Unlock et ExtendEnrollment. → **MatchForUnlock passe par le 0x27**. **VU (string) +
+  DÉDUIT (bit1/bit0 = {unlock, extend}, l'un des deux = unlock).**
+- **0x25 = credential-set** : combinaison invalide `kMatchingFlagMatchForCredentialSet | kMatchingFlagMatchForExtendEnrollment`
+  (string VU @`0x979166c`) dans la branche bit3/bit4. **VU.**
+- Masques de flags VU : `_matchFlags & {0x01,0x02,0x08,0x10,0x80}` (asserts). Le bit exact (0x01 vs 0x02) de
+  `kMatchingFlagMatchForUnlock` n'est pas nommé numériquement dans ce binaire → valeur exacte = **INCONNU** (dans
+  l'enum BiometricKit/IOBiometricService ; non bloquant : la famille 0x27 est identifiée).
+
+### 17.3 Couplage keybag↔match — VU (gate dans le caller)
+
+- `commandStartMatch` ne teste **que** `isMesaDeviceAvailable` (capteur) avant d'armer ; il **ne consulte pas**
+  `isEnabledForUnlock`/`getLockState`. **VU.**
+- Le gate verrou est dans `IOBiometricService` (`isEnabledForUnlock` @`0xa449240`, lit `CachedUserContext::getLockState`
+  @`0xa447044`) : s'il est faux, l'AP **s'abstient** (répond "noMatch" localement, n'émet jamais 0x09) ; s'il est vrai,
+  il arme. (Recoupe `sbio_match.md` §D2.) **VU.**
+- → **Une fois le keybag déverrouillé nativement** (`change_lock_state`, VU n=5, `keybag_native_path.md`),
+  `isEnabledForUnlock` **devrait** devenir vrai et le chemin `0x27 → 0x8001(capture) → 0x09(verdict)` être armé par l'AP.
+  **DÉDUIT** (la lecture du kext montre le couplage ; le passage à "vrai" après notre unlock reste à confirmer matériel).
+
+### 17.4 Ce que le kext NE peut PAS dire (honnête) — la validation SEP
+
+- **Le kext ne valide pas l'acmContext** pour l'unlock (il émet le 0x27 même vide, 17.1). **Que le SEP le valide ou non
+  pour le flag unlock = INCONNU** (code SEPOS, hors `macos/kernel.macho`). C'est exactement l'hypothèse §D2 de
+  `sbio_match.md`, ici **précisée** : le couplage éventuel "acmContext valide requis" serait **purement côté SEP**, car
+  l'AP, lui, laisse passer un acmContext nul. **VU (AP) / INCONNU (SEP).**
+- Recoup §16 : pour un unlock macOS réel, l'acmContext 16 o = le handle du contexte ACM du **client loginwindow** (créé
+  par `ContextCreate` dans sa session). Si le SEP exige ce handle valide même pour l'unlock, on retombe sur le mur ACM
+  (§16). Si le SEP se contente du **keybag déverrouillé** (et ignore un acmContext nul), l'unlock natif est libre.
+
+### 17.5 (D) Verdict actionnable — vérification native sans session ACM de login
+
+- **Atteignable : OUI, sous une condition unique à tester** (le SEP doit tolérer un acmContext nul pour le flag unlock).
+  **VU** : rien côté AP n'impose un acmContext valide pour armer un match unlock ; le seul gate AP (keybag/unlock) est
+  franchi par notre `change_lock_state` déjà éprouvé. **INCONNU** : la validation SEP de l'acmContext.
+- **Séquence native minimale (DÉDUIT, à partir du VU) :**
+  1. **EP 0x12** : déverrouiller le keybag de l'utilisateur enrôlé (`change_lock_state`, route éprouvée n=5) → vise à
+     rendre `isEnabledForUnlock` vrai.
+  2. **EP 0x08** : `commandStartMatch` avec `_matchFlags = kMatchingFlagMatchForUnlock` (famille 0x27) et **acmContext de
+     longueur 0** (omis) — permis par l'AP (17.1). Payload 0x27 = 0x3c o (début de `match_init_v1_t`+8, acmContext vide).
+  3. **EP 0x08** : laisser `handleMatch` dérouler `0x8001` (capture) → sous-résultats → **`0x09`** (verdict).
+  4. Lire le verdict 0x09 (`match_info_t`, +0x00 = 0x1f5 succès / 0xffffffff échec, déjà `vérifié` §13c de `sbio_match.md`).
+  - **VU** : étapes 2-4 sont la séquence d'armement/verdict du kext. **DÉDUIT** : que le SEP rende un 0x09 exploitable
+    avec acmContext nul (le point à trancher). **Écriture SEP (0x27 sans acmContext = cadre neuf) = go d'Albert.**
+- **Si le test échoue** (SEP refuse / 0x09 absent ou erreur) ⇒ le SEP **exige** un acmContext valide même pour l'unlock
+  ⇒ retour au mur ACM §16 (il faudrait le handle d'un `ContextCreate` réussi, donc une session). Dans ce cas, la pièce
+  manquante est dans **libACM/LocalAuthentication (cache dyld)** — déjà noté §16 comme prochaine cible. **Mais tant que
+  ce test n'est pas fait, la vérification native reste la voie la plus proche d'un succès** (contrairement à
+  l'enrôlement, muré §16).
+
+### 17.6 Points ouverts honnêtes
+
+- **Validation SEP de l'acmContext pour l'unlock** = **INCONNU** (SEPOS). Seul un test matériel (0x27 acmContext nul,
+  keybag déverrouillé) tranche. C'est l'expérience décisive.
+- **Valeur numérique exacte** de `kMatchingFlagMatchForUnlock` (0x01 vs 0x02) = INCONNU ici (enum BiometricKit) ; la
+  famille 0x27 est identifiée (VU).
+- **Passage de `isEnabledForUnlock` à vrai** après notre `change_lock_state` natif = **DÉDUIT**, à confirmer (lecture
+  d'état, non destructif).
+- Rien n'est `vérifié` (binaire hors-ligne). `source: kext` = `macos/kernel.macho` (AppleMesaSEPDriver, 13.7.8).
+
+*Reverseur, 2026-12-07. Flux/flags uniquement ; aucun octet de template/jeton/clé extrait. Faits VU : `commandStartMatch`
+@0x9790d8c émet 0x27 (famille unlock/extend, 0x3c o) / 0x25 (credential-set, 0x44 o) ; `cbz w2,<emit>` (acmContext len 0
+toléré, 0x27 @0x9790f2c, 0x25 @0x9791024) ; pré-gate = `isMesaDeviceAvailable` @0x97a55f8 ; gate verrou dans
+IOBiometricService (`isEnabledForUnlock` @0xa449240, `getLockState` @0xa447044). Validation SEP de l'acmContext = INCONNU
+(hors binaire AP).*
