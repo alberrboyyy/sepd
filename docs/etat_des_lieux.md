@@ -1,0 +1,93 @@
+# État des lieux — Touch ID natif sous Linux (2026-12-08)
+
+Carte globale du projet à l'inflexion J29/J28-P1. But : vision d'ensemble pour décider la suite.
+Rien de neuf ici : synthèse de ce qui est **VU** (matériel/binaire) et **DÉDUIT**. Détails dans
+`sks_keybag_unlock.md` (§8→§16), `route_b_xart.md`, `native_enroll_sensor.md`, `acm_token.md`, `journal.md`.
+
+## 1. Le but, découpé
+
+Touch ID sous Linux = deux sous-problèmes distincts :
+- **ENRÔLER** un gabarit (poser l'empreinte dans le SEP).
+- **MATCHER** l'empreinte (s'en servir pour déverrouiller).
+
+Le transport des deux (EP 0x08 capteur, EP 0x12 keystore) est pilotable nativement — c'est l'**autorisation**
+de l'enrôlement qui bloque.
+
+## 2. Ce qui MARCHE nativement (VU, matériel)
+
+- Boot SEPOS natif (IMG4/sepfw), reconnexion, reboot = retour ROM (n=7).
+- xART (EP 0x13) : `sepd` sert le store (masters + lockers), ACK des SAVE.
+- Capteur (EP 0x08) : init complète 0x17→0x63 (keyExchange, compteurs, patch ×2, calibration, matchPolicy) — J26.
+- Keystore (EP 0x12) : getcap, set_env, create_keybag(type=0), copy, make_system, **déverrouillage** (change_lock_state
+  cible 0, sans credential) — §8.
+- **`kc_wrap` keyclass 7** (sceller une clé de gabarit) + round-trip `kc_unwrap` : ACCEPTÉS sans passcode/ACM
+  (J24/J25, n=2, octet-près). C'est **l'unique écriture de secret keystore de l'enrôlement** — et elle passe.
+
+→ La moitié « **sceau** » de l'enrôlement est à nous. La chaîne jusqu'au gabarit est pilotable.
+
+## 3. Ce qui est MURÉ (VU, matériel) — l'autorisation de l'enrôlement
+
+Le verrou unique = l'**enroll-gate capteur `0x03` (commandStartEnroll)** : sur notre keybag natif déverrouillé,
+il refuse (J26 : `TAG 0xff code=1`). Il exige un **contexte passcode/ACM** posé avant (macOS fait un
+`verify_secret` portant une credential 16 o juste avant le `0x03`).
+
+Les **trois** voies natives pour poser ce contexte sont mortes :
+
+| Voie | Run | Refus | Nature |
+|---|---|---|---|
+| Poser un passcode (`change_secret` 0x07) | J27, J28-P1 | `-13` | politique/classe (persiste même avec ancien secret non vide) |
+| Importer le keybag macOS (`load_keybag` 0x03) | J29 | `-11` | signature liée au master xART macOS (≠ notre master natif) |
+| Créer un contexte ACM (`scrd` ContextCreate) | J20 | `err 94` | exige une session de login macOS |
+
+Points durs :
+- `change_secret` est « change-only » / gaté par politique : **aucun op SKS n'initialise un 1er secret** sur un keybag
+  frais. macOS pose toujours le secret par **import** (escrow FileVault via `fv_unwrap_vek` 0x41), jamais par 0x07.
+- La logique exacte du gate `0x03` vit dans le **firmware du SEP** (qu'on n'a pas, et qu'on ne cherchera pas —
+  ligne rouge). Donc **pas reverse-able plus loin** ; seuls des essais matériels la sondent, et on a épuisé les
+  leviers raisonnables (les variantes restantes `gen_opt`/`arg1` de change_secret sont à faible valeur).
+
+→ **Conclusion : l'enrôlement natif-PUR est muré à la couche autorisation.** Le `kc_wrap` qui marche est *en aval*
+du gate — il ne l'ouvre pas.
+
+## 4. Route B — enrôler sous macOS, matcher sous Linux
+
+Seul chemin restant vers un Touch ID effectif sous Linux. **Réelle mais conditionnelle** (`route_b_xart.md`).
+
+- **Pourquoi ce n'est PAS le mur `-11`** : `-11` = présenter un objet macOS à une session sous master *frais*. Route B
+  **sert le master macOS lui-même** → la session native tourne *sous* ce master → le gabarit/keybag redevient
+  vérifiable (même silicium → un master scellé par macOS se vérifie à un boot natif ; le master est *servi* par nous,
+  pas re-dérivé — VU, chaînage n=2).
+- **Les 3 verrous (du plus dur au plus mou)** :
+  1. **Fraîcheur (dur, non contournable)** : le compteur anti-rejeu xART est monotone, ROM, sans API de reset.
+     L'époque macOS servie doit être **la dernière scellée** → enrôler sous macOS **en dernier**, zéro seal natif après.
+     Nos captures macOS actuelles sont **déjà périmées** (runs J4+ ont avancé le compteur).
+  2. **Acceptation d'origine (trou décisif, jamais testé)** : le SEP accepte-t-il une époque d'**origine macOS** servie
+     par un AP **Linux** ? Plausible (chaînage VU, relais pur, même clé d'appareil), non démontré.
+  3. **Ingénierie (mou)** : parser le `.gl` (~6 MiB) + la catacombe, servir master+lockers+catacombe cohérents.
+- **Coût** : **DFU** (macOS est cassé par nos écritures ; Route B commence par le réparer), puis réenrôlement sous macOS.
+- **Bon point** : le trou décisif (2) se teste **sans doigt et sans écriture SEP** une fois macOS réparé (servir
+  l'époque fraîche, observer « 0 SAVE + annonce sbio + keybag présent »).
+
+### 4bis. Reframe utile : matcher l'enrôlement EXISTANT ?
+
+Le Touch ID d'Albert était enrôlé sous macOS **avant** qu'on casse macOS. Si ces gabarits sont intacts sur le disque,
+Route B pourrait viser à **matcher l'enrôlement existant** (pas de réenrôlement). MAIS la **fraîcheur** (verrou 1)
+s'applique pareil : l'époque de cet enrôlement est périmée (compteur avancé). Donc même reframe, même contrainte DFU +
+époque fraîche. À garder en tête mais ça ne contourne pas le verrou dur.
+
+## 5. Options
+
+- **A — Route B** : DFU (mains d'Albert) → réenrôler sous macOS en dernier → extraire l'époque fraîche (read-only) →
+  la servir à un boot natif → tester l'acceptation (sans doigt) → si OK, passe de match au doigt. Claude prépare tout
+  le volet Linux ; DFU + macOS = Albert.
+- **B — Pause native** : s'arrêter sur le natif, garder l'acquis (reverse SEP sérieux, moitié keystore prouvée), ne
+  pas toucher au DFU.
+- **C — Hail Mary** natifs à faible valeur (change_secret `gen_opt`/`arg1`) : non recommandé (coût reboot > espérance).
+
+## 6. Honnêtetés
+
+- On n'a PAS la preuve que `0x03` est *absolument* inouvrable nativement — on a la preuve que les 3 voies de contexte
+  connues sont murées et que la logique du gate est hors de portée (firmware). C'est « muré autant qu'on peut le
+  déterminer sans le firmware », pas « mathématiquement impossible ».
+- Route B n'est pas garantie : le verrou 2 (acceptation d'origine macOS) est non testé.
+- Aucun acquis n'est perdu par un `/clear` : git + mémoire + ce doc tiennent la carte.
