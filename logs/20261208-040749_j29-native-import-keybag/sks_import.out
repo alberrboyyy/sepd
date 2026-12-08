@@ -1,0 +1,22 @@
+VERDICT getcap : RÉPONDU (état 0, theirs 2 → négociée v2, condensé OK) mot 0x005c00010001cd12
+VERDICT setenv : ACCEPTÉ (PARAM 0, état 0 ; L 0x50, version d'en-tête 2, condensé OK) mot 0x005800000002aa12
+instantané de B12 (0x80 o) :
+  +0x000 : 50 00 00 00 fa 74 cd b4 88 5f 6d 1c 76 40 2a 8b
+  +0x010 : 5f 36 cd 44 02 00 00 00 b7 ae 67 49 01 00 00 00
+  +0x020 : 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  +0x030 : 00 00 00 00 e8 03 00 00 05 fe 40 57 53 16 6f 12
+  +0x040 : 55 59 e7 c9 ac 55 86 54 f1 07 c7 e9 00 00 00 00
+  +0x050 : 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  +0x060 : 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  +0x070 : 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+VERDICT sks load_keybag (import) : REFUS (PARAM -11 = statut signé ≠ 0 (le SEP refuse le keybag disque macOS en session native)) mot 0x00000000f5038312
+instantané de B12 (0x80 o) :
+  +0x000 : 50 00 00 00 fa 74 cd b4 88 5f 6d 1c 76 40 2a 8b
+  +0x010 : 5f 36 cd 44 02 00 00 00 b7 ae 67 49 01 00 00 00
+  +0x020 : 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  +0x030 : 00 00 00 00 e8 03 00 00 05 fe 40 57 53 16 6f 12
+  +0x040 : 55 59 e7 c9 ac 55 86 54 f1 07 c7 e9 00 00 00 00
+  +0x050 : 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  +0x060 : 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  +0x070 : 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+VERDICT sks fv_unwrap_vek : NON ENVOYÉ (load_keybag refusé → sans objet)
