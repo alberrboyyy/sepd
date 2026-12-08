@@ -99,8 +99,13 @@ Succès = logos « pingouins » au framebuffer, puis le boot Linux d'ALARM à l'
 > confirmé par marcan sur M1 ; wrapper `SimpleMacRestore`). Préparé le 2026-11-16.
 
 **Ce que ça fait :** remet la puce (SEP) + le firmware à zéro → répare le bootloop. **EFFACE TOUT
-le disque** (macOS, macOS 13.5 du projet, ALARM, Linux de test). Restaure le **macOS le plus récent
-(27.2.1)** — le 13.5 n'est plus signé par Apple, on ne peut pas y revenir.
+le disque** (macOS, macOS 13.5 du projet, ALARM, Linux de test). Restaure la version de l'IPSW
+donné à `pending/dfu_restore.sh` : **par défaut macOS 13.5 (22G74)**, la version recommandée par Asahi
+pour l'hyperviseur m1n1. **Correction 2026-12-08** : l'ancienne phrase « le 13.5 n'est plus signé » était
+FAUSSE (jamais vérifiée) — ipsw.me le donne **signé** pour MacBookPro18,4 (comme toutes les versions 12→27).
+La preuve définitive = le serveur de signature d'Apple au moment du restore (le PC doit avoir internet,
+pas le Mac) ; s'il refuse, repli `IPSW=~/mac-dfu/UniversalMac_27.2.1_26B131_Restore.ipsw`.
+Pas d'IPSW complet pour 13.7.8 (mises à jour seulement).
 
 ### ⛔ 3 VERROUS avant de cliquer (le script ne peut pas les vérifier à ta place)
 1. **Sauvegarde d'ALARM faite ET vérifiée.** La sauvegarde restic est derrière le pool **ZFS `latif`**,
@@ -112,7 +117,9 @@ le disque** (macOS, macOS 13.5 du projet, ALARM, Linux de test). Restaure le **m
 3. Accepter que les 4 partitions soient effacées.
 
 ### Préparation (déjà faite par l'agent le 2026-11-16)
-- Firmware : `~/mac-dfu/UniversalMac_27.2.1_26B131_Restore.ipsw` (25 595 954 706 o,
+- Firmware 13.5 (DÉFAUT, 2026-12-08) : `~/mac-dfu/UniversalMac_13.5_22G74_Restore.ipsw` (12 893 195 726 o,
+  sha256 `a42a5ba1…92f9d191`, CDN Apple).
+- Firmware 27.2.1 (secours) : `~/mac-dfu/UniversalMac_27.2.1_26B131_Restore.ipsw` (25 595 954 706 o,
   sha256 `233e85a0…b300814f`). Téléchargé depuis le CDN Apple. **Unique pour tous les Mac Apple Silicon.**
 - Bouton : `pending/dfu_restore.sh` (vérifie firmware+sha256, outil, usbmuxd, Mac en DFU ; refuse de
   partir sinon ; confirmation tapée obligatoire).

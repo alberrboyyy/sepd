@@ -8,13 +8,15 @@
 #
 # RISQUE   : *** DESTRUCTIF *** — EFFACE TOUT LE DISQUE INTERNE DU MAC :
 #            macOS, le macOS 13.5 du projet, ALARM (Linux quotidien) ET le Linux
-#            de test. Tout part. Restaure le macOS le PLUS RÉCENT (27.2.1), pas 13.5.
+#            de test. Tout part. Restaure la version de l'IPSW choisi (défaut 13.5).
+#            (2026-12-08 : DÉFAUT = macOS 13.5 22G74, encore SIGNÉ d'après ipsw.me ; le 27.2.1
+#            reste possible en secours : IPSW=~/mac-dfu/UniversalMac_27.2.1_26B131_Restore.ipsw)
 #            Une coupure (USB / courant) pendant l'opération peut rendre le Mac
 #            inutilisable jusqu'à une nouvelle restauration DFU → garder le portable
 #            sur secteur, ne rien débrancher.
 #
 # RÉSULTAT ATTENDU : idevicerestore téléverse l'IPSW au Mac en DFU, le Mac reboote
-#            sur un macOS 27.2.1 neuf (assistant de configuration). Ensuite : Verrou
+#            sur un macOS neuf (13.5 par défaut) (assistant de configuration). Ensuite : Verrou
 #            d'activation possible (identifiant Apple + mot de passe exigés).
 #
 # AVANT DE LANCER (3 verrous — à confirmer soi-même, le script ne peut pas vérifier) :
@@ -30,8 +32,17 @@
 # -----------------------------------------------------------------------------
 set -euo pipefail
 
-IPSW="${IPSW:-$HOME/mac-dfu/UniversalMac_27.2.1_26B131_Restore.ipsw}"
-SHA256_ATTENDU="233e85a09887579d47d0b195e7db72be7f204261059c6946f719acf6b300814f"
+IPSW="${IPSW:-$HOME/mac-dfu/UniversalMac_13.5_22G74_Restore.ipsw}"
+# Taille + sha256 connus par IPSW (13.5 : valeurs ipsw.me, vérifiées au téléchargement 2026-12-08).
+case "$(basename "$IPSW")" in
+  UniversalMac_13.5_22G74_Restore.ipsw)
+    TAILLE_ATTENDUE=12893195726
+    SHA256_ATTENDU="a42a5ba126a4a35bae9f3dcd64565abc2232e9f3954c658cf5cab5bd92f9d191" ;;
+  UniversalMac_27.2.1_26B131_Restore.ipsw)
+    TAILLE_ATTENDUE=25595954706
+    SHA256_ATTENDU="233e85a09887579d47d0b195e7db72be7f204261059c6946f719acf6b300814f" ;;
+  *) echo "ARRÊT : IPSW inconnu ($(basename "$IPSW")) — ajouter sa taille et son sha256 au script." >&2; exit 1 ;;
+esac
 
 red()  { printf '\033[31m%s\033[0m\n' "$*"; }
 grn()  { printf '\033[32m%s\033[0m\n' "$*"; }
@@ -43,7 +54,7 @@ echo "=== Vérifications avant DFU restore ==="
 [ -f "$IPSW" ] || die "firmware introuvable : $IPSW (le téléchargement n'est pas fini ?)"
 taille=$(stat -c%s "$IPSW")
 echo "Firmware : $IPSW ($taille octets)"
-[ "$taille" = "25595954706" ] || die "taille inattendue ($taille, attendu 25595954706) → téléchargement incomplet. Relancer le téléchargement."
+[ "$taille" = "$TAILLE_ATTENDUE" ] || die "taille inattendue ($taille, attendu $TAILLE_ATTENDUE) → téléchargement incomplet. Relancer le téléchargement."
 
 # 2) sha256 exact
 echo "Vérification sha256 (peut prendre ~1 min)…"
