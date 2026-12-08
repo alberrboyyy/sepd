@@ -85,6 +85,7 @@ use sks_setenv::{
     loadkeybag_verdict, mskb_after_copy_verdict, mskb_std_verdict, mskb_verdict, nulldkey_fields, nulldkey_verdict,
     scrd_context_verdict, setenv_fields, setenv_verdict, verify_secret_verdict, CdhashMode, ChangeLockStateVerdict, ChangeSecretVerdict,
     KcUnwrapVerdict, KcWrapVerdict, KeybagUserland, MskbVerdict, NulldkeyVerdict, ScrdContextVerdict, SetenvVerdict, VerifySecretVerdict,
+    describe_fv_unwrap_verdict, describe_import_loadkeybag_verdict, fv_unwrap_verdict, import_loadkeybag_verdict, CreatekeybagVerdict, FvUnwrapVerdict,
 };
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
@@ -194,6 +195,25 @@ struct Opts {
     /// HANDLE create_keybag returned (the kernel plugs it, re-digests). exit 0 iff BOTH verdicts were READ (a −13 on
     /// change_secret skips verify_secret and is a coherent stop); exit 1 on an incoherent/silent/not-sent word.
     enroll_setpass: bool,
+    /// J29 (allow_sks=19): the native IMPORT of the REAL macOS keybag/escrow (sks_keybag_unlock.md §15). REPLAYS the
+    /// captured body of `load_keybag` (0x03) then `fv_unwrap_vek` (0x41) read from `traces/` at RUNTIME (never embedded),
+    /// rebuilding the IPC header and plugging the native handle. KEYSTORE ONLY (EP 0x12): NO sensor, NO 0x03, NO finger.
+    enroll_import: bool,
+    /// J28-P1 (sks_keybag_unlock.md §14.6): change_secret blob#1 (old/current secret). NON-EMPTY (e.g. 6 arbitrary bytes)
+    /// is the discriminant that tells "change-only" (-5 ≠ -13) from "policy". Empty (None) = the J27 behaviour.
+    old_secret: Option<Vec<u8>>,
+    /// J28-P2: change_secret generation_option (trailing word). Default 0 (J27). Non-0 = SEP "generated secret" path (§14.1).
+    gen_opt: u32,
+    /// J28-P3: change_secret arg1 (wire 0x60, the §14.1 `w2` flag). Default 0 (J27).
+    arg1: u32,
+    /// J29: path of the captured `load_keybag` (0x03) body (e.g. …/000665_12_A.bin) read at runtime, and its exact frame
+    /// length (default 0x678 for 000665). The escrow bytes are replayed verbatim; nothing is committed.
+    lkb_file: Option<PathBuf>,
+    lkb_len: usize,
+    /// J29: path of the captured `fv_unwrap_vek` (0x41) body (e.g. …/000274_12_A.bin) and its exact frame length
+    /// (default 0x1c0 for the 448-byte variant, §15.2).
+    fv_file: Option<PathBuf>,
+    fv_len: usize,
     /// J21: the 16-byte credential/token presented in verify_secret (and, in phase 2, in 0x03/0x27). USERLAND, AP-chosen.
     /// Default = `DEFAULT_TOKEN` (fixed non-zero example, flagged). `--token HEX` (32 hex) overrides.
     token: Option<[u8; proto_kb::VS_CRED_LEN]>,
@@ -286,6 +306,14 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         enroll_roundtrip: false,
         enroll_probe: false,
         enroll_setpass: false,
+        enroll_import: false,
+        old_secret: None,
+        gen_opt: 0,
+        arg1: 0,
+        lkb_file: None,
+        lkb_len: 0x678,
+        fv_file: None,
+        fv_len: 0x1c0,
         token: None,
         bio: None,
         secret: None,
@@ -337,6 +365,15 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--enroll-roundtrip" => o.enroll_roundtrip = true,
             "--enroll-probe" => o.enroll_probe = true,
             "--enroll-setpass" => o.enroll_setpass = true,
+            "--enroll-import" => o.enroll_import = true,
+            "--old-secret" => o.old_secret = Some(parse_hex(&val()?)?),
+            "--gen-opt" => o.gen_opt = u32::try_from(num(&val()?)?).map_err(|_| "gen-opt > u32".to_string())?,
+            "--arg1" => o.arg1 = u32::try_from(num(&val()?)?).map_err(|_| "arg1 > u32".to_string())?,
+            "--lkb-file" => o.lkb_file = Some(PathBuf::from(val()?)),
+            "--lkb-len" => o.lkb_len = usize::try_from(num(&val()?)?).map_err(|_| "lkb-len".to_string())?,
+            "--fv-file" => o.fv_file = Some(PathBuf::from(val()?)),
+            "--fv-len" => o.fv_len = usize::try_from(num(&val()?)?).map_err(|_| "fv-len".to_string())?,
+            "--import-handle" => o.handle_y = num(&val()?)?,
             "--token" | "--cred16" => {
                 let v = parse_hex(&val()?)?;
                 let t: [u8; proto_kb::VS_CRED_LEN] = v.as_slice().try_into().map_err(|_| format!("--token/--cred16 : {} octets, veut {}", v.len(), proto_kb::VS_CRED_LEN))?;
@@ -512,8 +549,10 @@ fn unlock_secret_bytes(o: &Opts) -> Vec<u8> {
 /// PLACEHOLDER 0: the KERNEL plugs the handle create_keybag returned and re-digests (sks_keybag_unlock.md §13.7).
 fn build_change_secret_setpass(o: &Opts) -> Result<Vec<u8>, String> {
     let s = unlock_secret_bytes(o);
-    let blobs = proto_kb::ChangeSecretBlobs { old_secret: &[], new_secret: &s, aux3: &[], aux4: &[] };
-    let (b, n) = proto_kb::encode_change_secret(&keybag_fields(ts_us(o)?, o.uniqueid, identity_uid(o), o.cdhash), 0, &blobs)
+    // J28-P1: blob#1 (old/current secret) = `--old-secret` (default EMPTY = J27). P2/P3: `--gen-opt`/`--arg1` (default 0).
+    let old = o.old_secret.clone().unwrap_or_default();
+    let blobs = proto_kb::ChangeSecretBlobs { old_secret: &old, new_secret: &s, aux3: &[], aux4: &[] };
+    let (b, n) = proto_kb::encode_change_secret_ex(&keybag_fields(ts_us(o)?, o.uniqueid, identity_uid(o), o.cdhash), 0, &blobs, o.arg1, o.gen_opt)
         .map_err(|e| format!("change_secret (setpass) : {e}"))?;
     Ok(b[..n].to_vec())
 }
@@ -527,6 +566,38 @@ fn build_verify_secret_setpass(o: &Opts) -> Result<Vec<u8>, String> {
         .map_err(|e| format!("verify_secret (setpass) : {e}"))?;
     Ok(b.to_vec())
 }
+// --- J29 (allow_sks=19) native import of the real macOS keybag/escrow: replay captured bodies, rebuild header -------
+/// Reads the first `frame_len` bytes of a captured OOL buffer (the 8192-byte files are zero-padded; `frame_len` is the
+/// exact wire length, e.g. 0x678 for load_keybag 000665). Errors if the file is shorter than `frame_len`. The escrow
+/// bytes are returned verbatim for REPLAY — never parsed, never committed.
+fn read_capture_frame(path: &Path, frame_len: usize) -> Result<Vec<u8>, String> {
+    let raw = fs::read(path).map_err(|e| format!("lecture {} : {e}", path.display()))?;
+    if raw.len() < frame_len {
+        return Err(format!("{} fait {} o < longueur de trame {:#x} o", path.display(), raw.len(), frame_len));
+    }
+    Ok(raw[..frame_len].to_vec())
+}
+/// J29: load_keybag (0x03) IMPORT body = the captured 0x678-byte serialized keybag, header REBUILT for our session,
+/// handle_y @0x58 = `--import-handle` (default 0, the native session handle — INCONNU §15.9). Digest recomputed inside
+/// `rebuild_import_header`; the escrow is replayed verbatim.
+fn build_loadkeybag_import(o: &Opts) -> Result<Vec<u8>, String> {
+    let path = o.lkb_file.as_ref().ok_or_else(|| format!("--lkb-file manquant (corps load_keybag capturé) : {USERLAND_HINT}"))?;
+    let mut b = read_capture_frame(path, o.lkb_len)?;
+    proto_kb::rebuild_import_header(&mut b, &keybag_fields(ts_us(o)?, o.uniqueid, identity_uid(o), o.cdhash), o.handle_y)
+        .map_err(|e| format!("load_keybag (import) reconstruction d'en-tête : {e}"))?;
+    Ok(b)
+}
+/// J29: fv_unwrap_vek (0x41) body = the captured ~0x1c0-byte frame (DER {options} + 2 enveloped VEK/KEK records), header
+/// REBUILT, handle_y @0x58 = PLACEHOLDER 0 (the KERNEL plugs the handle load_keybag returned via finalize_fv_unwrap and
+/// re-digests — never invented). Escrow replayed verbatim; the passcode is NOT a live field (frozen in the escrow, §15.2).
+fn build_fv_unwrap(o: &Opts) -> Result<Vec<u8>, String> {
+    let path = o.fv_file.as_ref().ok_or_else(|| format!("--fv-file manquant (corps fv_unwrap_vek capturé) : {USERLAND_HINT}"))?;
+    let mut b = read_capture_frame(path, o.fv_len)?;
+    proto_kb::rebuild_import_header(&mut b, &keybag_fields(ts_us(o)?, o.uniqueid, identity_uid(o), o.cdhash), 0)
+        .map_err(|e| format!("fv_unwrap_vek reconstruction d'en-tête : {e}"))?;
+    Ok(b)
+}
+
 /// J21: the 16-byte credential/token (AP-chosen) presented in verify_secret. `--token HEX` overrides the flagged default.
 fn enroll_token(o: &Opts) -> [u8; proto_kb::VS_CRED_LEN] {
     o.token.unwrap_or(DEFAULT_TOKEN)
@@ -644,8 +715,8 @@ fn write_request(
 
 /// `run`: returns the exit code.
 fn run(o: &Opts) -> Result<i32, String> {
-    if [o.keybag, o.nulldkey, o.mskb, o.loadkeybag, o.sweep, o.identity, o.unlock, o.unlock_secret, o.acm_context, o.enroll, o.enroll_nocs, o.enroll_kcwrap, o.enroll_roundtrip, o.enroll_probe, o.enroll_setpass].iter().filter(|x| **x).count() > 1 {
-        return Err("--keybag, --nulldkey, --mskb, --loadkeybag, --sweep, --identity, --unlock, --unlock-secret, --acm-context, --enroll, --enroll-nocs, --enroll-kcwrap, --enroll-roundtrip, --enroll-probe et --enroll-setpass sont exclusifs".into());
+    if [o.keybag, o.nulldkey, o.mskb, o.loadkeybag, o.sweep, o.identity, o.unlock, o.unlock_secret, o.acm_context, o.enroll, o.enroll_nocs, o.enroll_kcwrap, o.enroll_roundtrip, o.enroll_probe, o.enroll_setpass, o.enroll_import].iter().filter(|x| **x).count() > 1 {
+        return Err("--keybag, --nulldkey, --mskb, --loadkeybag, --sweep, --identity, --unlock, --unlock-secret, --acm-context, --enroll, --enroll-nocs, --enroll-kcwrap, --enroll-roundtrip, --enroll-probe, --enroll-setpass et --enroll-import sont exclusifs".into());
     }
     // J21 (--enroll) / J22 (--enroll-nocs) / J27 (--enroll-setpass) present a FIXED 6-byte secret in verify_secret, so a supplied --secret must be exactly 6 bytes.
     if o.enroll || o.enroll_nocs || o.enroll_setpass {
@@ -686,6 +757,12 @@ fn run(o: &Opts) -> Result<i32, String> {
         build_createkeybag_identity(o)?;
         build_change_secret_setpass(o)?;
         build_verify_secret_setpass(o)?;
+    }
+    // J29 (--enroll-import): validate/build the replay bodies offline (reads the capture files, rebuilds the header) so a
+    // missing/short capture fails BEFORE touching the device. NOT part of do_identity (no create/copy/make_system).
+    if o.enroll_import {
+        build_loadkeybag_import(o)?;
+        build_fv_unwrap(o)?;
     }
     if o.loadkeybag && o.uuid.is_none() {
         return Err(format!("--uuid manquant (load_keybag) : {USERLAND_HINT}"));
@@ -885,6 +962,30 @@ fn run(o: &Opts) -> Result<i32, String> {
         }
     }
 
+    // 3quinquies-ter) J29 (--enroll-import, allow_sks=19): the native import of the real macOS keybag/escrow. Once set_env
+    //       was ACCEPTÉ: load_keybag(REPLAY 0x678) → fv_unwrap_vek(REPLAY ~0x1c0). NO create/copy/make_system/change_lock,
+    //       NO sensor/0x08/0x03. The kernel plugs the handle load_keybag returned into fv_unwrap and re-digests, so the
+    //       fv_unwrap body carries a placeholder handle 0. fv_unwrap is written unconditionally; if load_keybag was refused
+    //       the kernel answers EALREADY (Ok(false)) — a coherent stop (the verdict is read from the record below).
+    if o.enroll_import && se_accepted {
+        log(&format!(
+            "J29 import : uid {}, handle d'import {:#018x} ; load_keybag(REPLAY {:#x} o, {}) → fv_unwrap_vek(REPLAY {:#x} o, {}) — escrow macOS rejoué verbatim, en-tête reconstruit, handle branché par le noyau",
+            identity_uid(o), o.handle_y, o.lkb_len,
+            o.lkb_file.as_ref().map(|p| p.display().to_string()).unwrap_or_default(),
+            o.fv_len, o.fv_file.as_ref().map(|p| p.display().to_string()).unwrap_or_default()
+        ));
+        let lkb_accepted = write_request(&mut f, &mut || build_loadkeybag_import(o), deadline, "load_keybag (import)")?;
+        if lkb_accepted {
+            save(&o.out_dir, "sks_import_loadkeybag_request.bin", &build_loadkeybag_import(o)?);
+        }
+        let fv_accepted = write_request(&mut f, &mut || build_fv_unwrap(o), deadline, "fv_unwrap_vek")?;
+        if fv_accepted {
+            save(&o.out_dir, "sks_import_fv_unwrap_request.bin", &build_fv_unwrap(o)?);
+        } else {
+            log("fv_unwrap_vek non attendu par le noyau (load_keybag refusé ?) : arrêt propre, les verdicts sont lus ci-dessous");
+        }
+    }
+
     // 3sexies) J19 native unlock (--unlock A1, --unlock-secret A2): after the identity chain (only if make_system was
     //       marqué system, which the kernel enforces). A2 first posts a secret S (change_secret), then both A1/A2 emit a
     //       change_lock_state(target 0 = UNLOCK). Variable-length bodies written on the same /dev/sep_sks, lockstep.
@@ -946,7 +1047,8 @@ fn run(o: &Opts) -> Result<i32, String> {
         6
     } else if o.identity || o.enroll_setpass {
         5
-    } else if o.keybag || o.loadkeybag {
+    } else if o.keybag || o.loadkeybag || o.enroll_import {
+        // J29: getcap, set_env, load_keybag (import), fv_unwrap_vek = 4 records.
         4
     } else if o.nulldkey || o.mskb {
         3
@@ -958,6 +1060,8 @@ fn run(o: &Opts) -> Result<i32, String> {
     let n = f.read(&mut rec).map_err(|e| format!("lecture du verdict : {e}"))?;
     let outname = if o.enroll_setpass {
         "sks_setpass_outcome.bin"
+    } else if o.enroll_import {
+        "sks_import_outcome.bin"
     } else if o.enroll || o.enroll_nocs {
         "sks_verify_secret_outcome.bin"
     } else if o.enroll_roundtrip {
@@ -983,7 +1087,7 @@ fn run(o: &Opts) -> Result<i32, String> {
     };
     save(&o.out_dir, outname, &rec[..n]);
     if n < need {
-        let mode = if o.enroll_setpass { 18 } else if o.enroll { 13 } else if o.enroll_nocs { 14 } else if o.enroll_kcwrap { 15 } else if o.enroll_roundtrip { 16 } else if o.enroll_probe { 17 } else if o.acm_context { 12 } else if o.unlock_secret { 11 } else if o.unlock { 10 } else if o.identity { 9 } else if o.keybag { 5 } else if o.loadkeybag { 7 } else if o.nulldkey { 4 } else if o.mskb { 6 } else { 3 };
+        let mode = if o.enroll_import { 19 } else if o.enroll_setpass { 18 } else if o.enroll { 13 } else if o.enroll_nocs { 14 } else if o.enroll_kcwrap { 15 } else if o.enroll_roundtrip { 16 } else if o.enroll_probe { 17 } else if o.acm_context { 12 } else if o.unlock_secret { 11 } else if o.unlock { 10 } else if o.identity { 9 } else if o.keybag { 5 } else if o.loadkeybag { 7 } else if o.nulldkey { 4 } else if o.mskb { 6 } else { 3 };
         return Err(format!("enregistrement trop court ({n} o < {need} o) : /dev/sep_sks n'est pas dans le bon mode (allow_sks={mode})"));
     }
     let (gcv, gcraw) = getcap_verdict(&rec[..sks_ipc::OUT_SIZE])?;
@@ -1013,6 +1117,28 @@ fn run(o: &Opts) -> Result<i32, String> {
         }
         // rc 0 = les verdicts décisifs ont été LUS (cs lu, et vs lu OU cs refusé → vs sans objet) ; rc 1 = mot incohérent/silence.
         let ok = cs_read && (vs_read || !cs_posted);
+        return Ok(if ok { 0 } else { 1 });
+    }
+    // J29 (--enroll-import): records 2..4 = load_keybag (import, TYPE 3), fv_unwrap_vek (TYPE 4). exit 0 iff BOTH
+    // verdicts were READ (load_keybag REFUSÉ skips fv_unwrap and is a coherent stop — the decisive reading is "le SEP
+    // accepte-t-il le keybag disque macOS en session native"); exit 1 only on an incoherent/silent/not-sent word.
+    if o.enroll_import {
+        let (lkbv, lraw, lsnap) = import_loadkeybag_verdict(&rec[sks_ipc::OUT_SIZE * 2..sks_ipc::OUT_SIZE * 3])?;
+        let (fvv, fraw, fsnap) = fv_unwrap_verdict(&rec[sks_ipc::OUT_SIZE * 3..sks_ipc::OUT_SIZE * 4])?;
+        print!("{}", describe_import_loadkeybag_verdict(&lkbv, lraw, &lsnap));
+        print!("{}", describe_fv_unwrap_verdict(&fvv, fraw, &fsnap));
+        let lkb_read = matches!(lkbv, CreatekeybagVerdict::Handle(_) | CreatekeybagVerdict::Refus(_));
+        let lkb_loaded = matches!(lkbv, CreatekeybagVerdict::Handle(_));
+        let fv_read = matches!(fvv, FvUnwrapVerdict::Unwrapped | FvUnwrapVerdict::Refus(_));
+        if lkb_loaded && matches!(fvv, FvUnwrapVerdict::Unwrapped) {
+            log("J29 VERDICT : load_keybag a CHARGÉ le keybag disque macOS (PARAM 0) ET fv_unwrap_vek a DÉSENVELOPPÉ l'escrow (PARAM 0) → le SEP accepte l'import natif de l'escrow macOS (à confirmer : rien vérifié avant matériel)");
+        } else if lkb_loaded {
+            log("J29 VERDICT : load_keybag a CHARGÉ le keybag (PARAM 0) mais fv_unwrap_vek a été REFUSÉ (voir son PARAM / notif unlock) — lecture décisive obtenue");
+        } else {
+            log("J29 VERDICT : load_keybag a REFUSÉ le keybag disque macOS en session native (PARAM ≠ 0) → fv_unwrap_vek sans objet ; piste import-natif fermée sur ce run (lecture décisive obtenue)");
+        }
+        // rc 0 = verdicts décisifs LUS (load lu, et fv lu OU load refusé → fv sans objet) ; rc 1 = mot incohérent/silence.
+        let ok = lkb_read && (fv_read || !lkb_loaded);
         return Ok(if ok { 0 } else { 1 });
     }
     // J16/J19 identity chain (records 2..5): create_keybag, copy_keybag, make_system_keybag after copy.

@@ -1050,6 +1050,103 @@ pub fn describe_scrd_context_verdict(v: &ScrdContextVerdict, raw: u64, snap: &[u
     s
 }
 
+// --- J29 (allow_sks=19) : import-natif du keybag/escrow macOS (replay) — verdicts ----------------------------------
+
+/// Verdict du load_keybag d'import (TAG 0x03, TYPE 3) : PARAM 0 → le SEP a CHARGÉ le keybag macOS en session native et
+/// rendu un handle (lu à OOL B +0x58, grandeur INCONNUE §15.9) ; sinon REFUS. Réutilise `CreatekeybagVerdict`.
+pub fn import_loadkeybag_verdict(rec: &[u8]) -> Result<(CreatekeybagVerdict, u64, Vec<u8>), String> {
+    let (kind, raw, snap) = sks_ipc::decode_outcome(rec).map_err(|e| format!("enregistrement load_keybag (import) illisible : {e}"))?;
+    let snap = snap.to_vec();
+    let v = match kind {
+        sks_ipc::OUT_NOT_SENT => CreatekeybagVerdict::NotSent,
+        sks_ipc::OUT_SILENCE => CreatekeybagVerdict::Silence,
+        _ => {
+            let w = Word::decode(raw);
+            let rw = sks_keybag::reply_word(&w);
+            if !sks_keybag::is_loadkeybag_import_reply(&w) {
+                CreatekeybagVerdict::Refus(format!("mot {raw:#018x} non apparié (EP/TAG bit 7/TYPE 0x03)"))
+            } else if rw.status != 0 {
+                CreatekeybagVerdict::Refus(format!("PARAM {} = statut signé ≠ 0 (le SEP refuse le keybag disque macOS en session native)", rw.status))
+            } else {
+                match sks_keybag::import_reply_handle(&snap) {
+                    Ok(h) => CreatekeybagVerdict::Handle(h),
+                    Err(e) => CreatekeybagVerdict::Refus(format!("handle illisible à +0x58 : {e}")),
+                }
+            }
+        }
+    };
+    Ok((v, raw, snap))
+}
+
+pub fn describe_import_loadkeybag_verdict(v: &CreatekeybagVerdict, raw: u64, snap: &[u8]) -> String {
+    let mut s = String::new();
+    match v {
+        CreatekeybagVerdict::NotSent => s.push_str("VERDICT sks load_keybag (import) : NON ENVOYÉ\n"),
+        CreatekeybagVerdict::Silence => s.push_str("VERDICT sks load_keybag (import) : REFUS/SILENCE (aucune réponse appariée TYPE 0x03)\n"),
+        CreatekeybagVerdict::Handle(h) => {
+            let _ = writeln!(s, "VERDICT sks load_keybag (import) : CHARGÉ, handle={h:#010x} (PARAM 0 ; le SEP accepte le keybag disque macOS en session native) mot {raw:#018x}");
+        }
+        CreatekeybagVerdict::Refus(reason) => {
+            let _ = writeln!(s, "VERDICT sks load_keybag (import) : REFUS ({reason}) mot {raw:#018x}");
+        }
+    }
+    if !matches!(v, CreatekeybagVerdict::NotSent) {
+        s.push_str("instantané de B12 (0x80 o) :\n");
+        s.push_str(&dump(snap));
+    }
+    s
+}
+
+/// Verdict de fv_unwrap_vek (TAG 0x41, TYPE 4) : PARAM 0 → le SEP a désenveloppé le VEK / déverrouillé (VEK rendu en
+/// OOL B, RÉDIGÉ, non lu ici) ; PARAM ≠ 0 → REFUS (escrow macOS rejeté en session native, ou couplage xART, §15.6/§15.9).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FvUnwrapVerdict {
+    NotSent,
+    Silence,
+    Unwrapped,
+    Refus(String),
+}
+
+pub fn fv_unwrap_verdict(rec: &[u8]) -> Result<(FvUnwrapVerdict, u64, Vec<u8>), String> {
+    let (kind, raw, snap) = sks_ipc::decode_outcome(rec).map_err(|e| format!("enregistrement fv_unwrap_vek illisible : {e}"))?;
+    let snap = snap.to_vec();
+    let v = match kind {
+        sks_ipc::OUT_NOT_SENT => FvUnwrapVerdict::NotSent,
+        sks_ipc::OUT_SILENCE => FvUnwrapVerdict::Silence,
+        _ => {
+            let w = Word::decode(raw);
+            let rw = sks_keybag::reply_word(&w);
+            if !sks_keybag::is_fv_unwrap_reply(&w) {
+                FvUnwrapVerdict::Refus(format!("mot {raw:#018x} non apparié (EP/TAG bit 7/TYPE 0x04)"))
+            } else if rw.status == 0 {
+                FvUnwrapVerdict::Unwrapped
+            } else {
+                FvUnwrapVerdict::Refus(format!("PARAM {} = statut signé ≠ 0", rw.status))
+            }
+        }
+    };
+    Ok((v, raw, snap))
+}
+
+pub fn describe_fv_unwrap_verdict(v: &FvUnwrapVerdict, raw: u64, snap: &[u8]) -> String {
+    let mut s = String::new();
+    match v {
+        FvUnwrapVerdict::NotSent => s.push_str("VERDICT sks fv_unwrap_vek : NON ENVOYÉ (load_keybag refusé → sans objet)\n"),
+        FvUnwrapVerdict::Silence => s.push_str("VERDICT sks fv_unwrap_vek : SILENCE (aucune réponse appariée TYPE 0x04 ; une notif unlock < TAG 0x00 a pu passer, voir dmesg)\n"),
+        FvUnwrapVerdict::Unwrapped => {
+            let _ = writeln!(s, "VERDICT sks fv_unwrap_vek : DÉSENVELOPPÉ (PARAM 0 ; le SEP a accepté l'escrow VEK/KEK macOS en session native, VEK rendu RÉDIGÉ) mot {raw:#018x}");
+        }
+        FvUnwrapVerdict::Refus(reason) => {
+            let _ = writeln!(s, "VERDICT sks fv_unwrap_vek : REFUS ({reason}) mot {raw:#018x}");
+        }
+    }
+    if !matches!(v, FvUnwrapVerdict::NotSent) {
+        s.push_str("instantané de B12 (0x80 o) :\n");
+        s.push_str(&dump(snap));
+    }
+    s
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

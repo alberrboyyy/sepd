@@ -936,11 +936,21 @@ pub fn finalize_change_secret(b: &mut [u8], used_len: usize, handle: u64) {
     b[OFF_DIGEST..OFF_DIGEST + DIGEST_LEN].copy_from_slice(&d);
 }
 
-/// Builds the change_secret body (discriminant 1, 4 blobs, trailing generation_option) for OUR native keybag. `handle`
-/// (u64, wire 0x58) is the keybag handle (INTERPRÉTÉ = neg_uid). The 4 blobs are written `{len, inline-data}` in order,
-/// each 4-byte aligned. Returns the fixed buffer and used length; digest last. `source: kext` §7.1/§7.2, wire layout
-/// INTERPRÉTÉ (never captured for 0x07).
+/// Builds the change_secret body (discriminant 1, 4 blobs, trailing generation_option) for OUR native keybag with the
+/// J27 DEFAULTS (arg1 = 0 @0x60, generation_option = 0): identical byte-for-byte to the old `encode_change_secret`.
+/// `handle` (u64, wire 0x58) is the keybag handle (INTERPRÉTÉ = neg_uid). See `encode_change_secret_ex` for the J28
+/// probe variants that vary `arg1`/`generation_option`.
 pub fn encode_change_secret(f: &KeybagFields, handle: u64, blobs: &ChangeSecretBlobs<'_>) -> Result<([u8; CS_BUF_LEN], usize)> {
+    encode_change_secret_ex(f, handle, blobs, CS_FLAG, CS_GEN_OPTION)
+}
+
+/// J28 (`sks_keybag_unlock.md` §14.6): like `encode_change_secret` but with `arg1` (wire 0x60, the `change_password`
+/// 2nd int, the §14.1 `w2` pre-test flag) and `generation_option` (trailing word) as EXPLICIT userland PROBE values.
+/// Defaults 0/0 reproduce J27 exactly. P1 (`--old-secret`) does NOT touch these (both stay 0) — only blob#1 changes.
+/// P2 (`--gen-opt`) and P3 (`--arg1`) vary ONE of them. These two words are FREE userland values (the SEP's branching
+/// on them is §14.1-reversed but the init-vs-change verdict is INCONNU/matériel); they are transported raw, like the
+/// blob bytes, and covered by the v2 digest. The 4 blobs are written `{len, inline-data}` in order, 4-byte aligned.
+pub fn encode_change_secret_ex(f: &KeybagFields, handle: u64, blobs: &ChangeSecretBlobs<'_>, arg1: u32, gen_opt: u32) -> Result<([u8; CS_BUF_LEN], usize)> {
     let parts = [blobs.old_secret, blobs.new_secret, blobs.aux3, blobs.aux4];
     for p in parts {
         if p.len() > CS_BLOB_MAX {
@@ -951,7 +961,7 @@ pub fn encode_change_secret(f: &KeybagFields, handle: u64, blobs: &ChangeSecretB
     write_header(&mut b, f);
     b[OFF_CS_DISC..OFF_CS_DISC + 4].copy_from_slice(&CS_DISCRIMINANT.to_le_bytes()); // 1 (VU)
     b[OFF_CS_HANDLE..OFF_CS_HANDLE + 8].copy_from_slice(&handle.to_le_bytes()); // neg_uid (INTERPRÉTÉ)
-    b[OFF_CS_FLAG..OFF_CS_FLAG + 4].copy_from_slice(&CS_FLAG.to_le_bytes()); // 0 (INTERPRÉTÉ)
+    b[OFF_CS_FLAG..OFF_CS_FLAG + 4].copy_from_slice(&arg1.to_le_bytes()); // arg1 (default 0; J28-P3 varies it)
     let mut off = OFF_CS_BLOB1LEN;
     for p in parts {
         b[off..off + 4].copy_from_slice(&(p.len() as u32).to_le_bytes());
@@ -959,7 +969,7 @@ pub fn encode_change_secret(f: &KeybagFields, handle: u64, blobs: &ChangeSecretB
         b[off..off + p.len()].copy_from_slice(p);
         off += align4(p.len());
     }
-    b[off..off + 4].copy_from_slice(&CS_GEN_OPTION.to_le_bytes()); // generation_option = 0 (INTERPRÉTÉ)
+    b[off..off + 4].copy_from_slice(&gen_opt.to_le_bytes()); // generation_option (default 0; J28-P2 varies it)
     off += 4;
     let d = frame_digest(&b[..off], HDR_VERSION_V2, OFF_STATE, off).unwrap_or([0; DIGEST_LEN]);
     b[OFF_DIGEST..OFF_DIGEST + DIGEST_LEN].copy_from_slice(&d);
@@ -975,6 +985,10 @@ pub struct ChangeSecretReq {
     pub new_len: usize,
     pub aux3_len: usize,
     pub aux4_len: usize,
+    /// arg1 (wire 0x60): a FREE userland PROBE word (J28-P3), READ not pinned. 0 for J27 and J28-P1.
+    pub arg1: u32,
+    /// generation_option (trailing word): a FREE userland PROBE word (J28-P2), READ not pinned. 0 for J27 and J28-P1.
+    pub gen_opt: u32,
 }
 
 /// Parses one `{len u32, align4(len) data}` blob at `off`; returns (len, next offset). Errors on overrun / oversize.
@@ -1008,18 +1022,15 @@ pub fn check_change_secret(b: &[u8]) -> Result<ChangeSecretReq> {
     if disc != CS_DISCRIMINANT {
         return Err(Error::OutOfRange("change_secret discriminant (0x54) != 1 (VU)", u64::from(disc)));
     }
-    let flag = le32(b, OFF_CS_FLAG)?;
-    if flag != CS_FLAG {
-        return Err(Error::OutOfRange("change_secret flag (0x60) != 0 (INTERPRÉTÉ default)", u64::from(flag)));
-    }
+    // arg1 (wire 0x60) is READ, not pinned: J28-P3 varies it. The v2 digest below + the kernel's byte-exact A12 re-read
+    // guarantee integrity; arg1 is a FREE userland probe word (like the blob bytes and handle). J27/J28-P1 send 0.
+    let arg1 = le32(b, OFF_CS_FLAG)?;
     let (old_len, o1) = parse_blob(b, OFF_CS_BLOB1LEN)?;
     let (new_len, o2) = parse_blob(b, o1)?;
     let (aux3_len, o3) = parse_blob(b, o2)?;
     let (aux4_len, o4) = parse_blob(b, o3)?;
-    let gen = le32(b, o4)?;
-    if gen != CS_GEN_OPTION {
-        return Err(Error::OutOfRange("change_secret generation_option != 0 (INTERPRÉTÉ default)", u64::from(gen)));
-    }
+    // generation_option (trailing word) likewise READ not pinned (J28-P2 varies it); J27/J28-P1 send 0.
+    let gen_opt = le32(b, o4)?;
     if o4 + 4 != b.len() {
         return Err(Error::OutOfRange("change_secret blobs do not fill the frame", b.len() as u64));
     }
@@ -1031,7 +1042,7 @@ pub fn check_change_secret(b: &[u8]) -> Result<ChangeSecretReq> {
     if cdhash_kind(&fields.header()) == CdhashKind::Other {
         return Err(Error::Unexpected("cdhash (0x38) neither zeros nor SHA-1 of the unique id"));
     }
-    Ok(ChangeSecretReq { fields, handle: le64(b, OFF_CS_HANDLE)?, old_len, new_len, aux3_len, aux4_len })
+    Ok(ChangeSecretReq { fields, handle: le64(b, OFF_CS_HANDLE)?, old_len, new_len, aux3_len, aux4_len, arg1, gen_opt })
 }
 
 /// `true` iff `w` is a paired reply to change_secret (EP 0x12, TAG bit 7, TYPE = CS_TXN).
@@ -1506,6 +1517,150 @@ impl VarWordGate {
         self.used
     }
 }
+
+// =================================================================================================================
+// J29 (allow_sks=19) — IMPORT NATIF du VRAI keybag/escrow macOS : REPLAY des corps capturés (sks_keybag_unlock.md §15)
+// =================================================================================================================
+// §15.3 (VU, diff byte-exact sur 3 boots) : les corps `load_keybag` (0x03, 0x678 o, keybag sérialisé DATA/VERS/TYPE/
+// UUID) et `fv_unwrap_vek` (0x41, ~0x1c0 o, DER {options} + 2 enreg. de clé VEK/KEK enveloppés) sont CONSTANTS entre
+// boots SAUF (a) le handle de session @+0x58 et (b) l'en-tête IPC (cdhash @+0x4, version @+0x14, compteur @+0x18). La
+// piste J29 : rejouer en session NATIVE le CORPS capturé (lu de `traces/` au RUNTIME par l'outil, JAMAIS embarqué), en
+// RECONSTRUISANT l'en-tête IPC (ts/cdhash/uid/uniqueid frais + condensé v2 recalculé — jamais inventé) et en PLUGGANT
+// le handle @+0x58, puis LIRE le PARAM de chaque réponse. Deux INCONNUS tranchés seulement sur matériel (§15.9) : le
+// SEP accepte-t-il ces blobs disque macOS hors cérémonie userland, et le couplage xART master natif. CLASSE NEUVE.
+//
+// L'escrow (blob après +0x60) est de l'OPAQUE userland transporté verbatim (comme les octets secrets de change_secret) :
+// le code ne le lit ni ne le dérive ; seule la FORME (en-tête + état + handle + longueur de blob + condensé) est vérifiée.
+// `source: trace` §15 (byte-exact 3 boots) + `source: kext` §4/§6 ; aucun octet de clé/escrow recopié ; rien `vérifié`.
+
+/// Discriminant de niveau du replay d'import : compteur de transaction de `load_keybag` (import) = 3 (getcap 1,
+/// set_env 2, load_keybag 3). Distinct de `LKB_TXN` par le même numéro mais une tout autre longueur (0x678 vs 0x74).
+pub const LKB_IMPORT_TXN: u8 = 0x03;
+/// Compteur de transaction de `fv_unwrap_vek` dans J29 : 4 (après load_keybag en 3).
+pub const FV_TXN: u8 = 0x04;
+/// IPC op code de `fv_unwrap_vek` = TAG fil 0x41 (VU §0/§6.1, submit sélecteur 0x41). N'existait pas encore côté proto.
+pub const OP_FV_UNWRAP: u8 = 0x41;
+/// TAG de réponse appariée de `fv_unwrap_vek` (= requête | 0x80). NB (§15.8) : le SEP peut AUSSI répondre par la notif
+/// de déverrouillage `< TAG 0x00` (non |0x80) ; le noyau lit le PARAM du mot apparié sur TYPE 4 (le verdict demandé).
+pub const FV_REPLY_TAG: u8 = OP_FV_UNWRAP | 0x80; // 0xc1
+
+/// Blob length word (wire 0x60) partagé par load_keybag-import ET fv_unwrap : premier blob {len, data} du corps.
+pub const OFF_IMPORT_BLOBLEN: usize = 0x60;
+/// Début du blob (wire 0x64).
+pub const OFF_IMPORT_BLOB: usize = 0x64;
+/// Bornes de longueur d'un corps d'import (fail-closed). load_keybag ≈ 0x678, fv_unwrap ≈ 0x1c0 (§15.1/§15.2) ;
+/// on refuse hors de [0x100, 0x800] (couvre les variantes vues, exclut une trame aberrante).
+pub const IMPORT_FRAME_MIN: usize = 0x100;
+pub const IMPORT_FRAME_MAX: usize = 0x800;
+/// Offset dans OOL B où load_keybag-import rend le handle keybag attribué par le SEP (u32), même +0x58 que create_keybag
+/// (§15.9 : grandeur/valeur « à relever au 1er run » — INCONNU jusqu'au matériel ; on LIT, on ne contraint pas).
+pub const OFF_IMPORT_RESP_HANDLE: usize = OFF_RESP_HANDLE; // 0x58
+
+/// Ce que la porte noyau relit d'un corps d'import (replay). La longueur et le handle_y sont libres ; l'escrow est opaque.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImportReq {
+    pub fields: KeybagFields,
+    pub handle_y: u64,
+    pub blob_len: usize,
+    pub frame_len: usize,
+}
+
+/// Mot mailbox exact du `load_keybag` d'import (TAG 0x03, TYPE 3, DATA = longueur<<16).
+pub const fn loadkeybag_import_word(frame_len: usize) -> Word {
+    Word::new(EP_SKS, OP_LOAD_KEYBAG, LKB_IMPORT_TXN, 0, (frame_len as u32) << 16)
+}
+/// Mot mailbox exact de `fv_unwrap_vek` (TAG 0x41, TYPE 4, DATA = longueur<<16, ex. 0x01c00000 pour 448 o).
+pub const fn fv_unwrap_word(frame_len: usize) -> Word {
+    Word::new(EP_SKS, OP_FV_UNWRAP, FV_TXN, 0, (frame_len as u32) << 16)
+}
+
+/// `true` ssi `w` est la réponse appariée au load_keybag d'import (EP 0x12, TAG bit 7, TYPE = 3).
+pub fn is_loadkeybag_import_reply(w: &Word) -> bool {
+    w.ep == EP_SKS && w.tag & 0x80 != 0 && w.ty == LKB_IMPORT_TXN
+}
+/// `true` ssi `w` est la réponse appariée à fv_unwrap_vek (EP 0x12, TAG bit 7, TYPE = 4).
+pub fn is_fv_unwrap_reply(w: &Word) -> bool {
+    w.ep == EP_SKS && w.tag & 0x80 != 0 && w.ty == FV_TXN
+}
+
+/// Porte noyau commune aux corps d'import (load_keybag-import 0x678, fv_unwrap ~0x1c0) : longueur dans [MIN, MAX],
+/// en-tête IPC v2 constant (len 0x50, version 2, flags/0x24/0x4c à zéro, cdhash en une des deux formes AP), état @0x54
+/// = 0, blob {len @0x60, data @0x64} contenu dans la trame, condensé v2 recalculé sur [0x14..len]. L'escrow (octets du
+/// blob) et le handle_y @0x58 sont LIBRES (non contraints en valeur). Rend handle_y, longueur de blob et de trame.
+pub fn check_import_frame(b: &[u8]) -> Result<ImportReq> {
+    let n = b.len();
+    if !(IMPORT_FRAME_MIN..=IMPORT_FRAME_MAX).contains(&n) {
+        return Err(Error::OutOfRange("import frame length out of [0x100, 0x800]", n as u64));
+    }
+    check_header_constants(b)?;
+    let state = le32(b, OFF_STATE)?;
+    if state != 0 {
+        return Err(Error::OutOfRange("import frame state (0x54) != 0 (VU capture)", u64::from(state)));
+    }
+    let blob_len = le32(b, OFF_IMPORT_BLOBLEN)? as usize;
+    // Le premier blob {len, data} doit tenir dans la trame (data commence à 0x64).
+    if OFF_IMPORT_BLOB + blob_len > n {
+        return Err(Error::OutOfRange("import frame first blob overruns the frame", blob_len as u64));
+    }
+    let d = frame_digest(b, HDR_VERSION_V2, OFF_STATE, n)?;
+    if b[OFF_DIGEST..OFF_DIGEST + DIGEST_LEN] != d {
+        return Err(Error::Unexpected("import frame digest (0x04) != SHA-256/16 of the v2 base (header not rebuilt?)"));
+    }
+    let fields = KeybagFields { ts_us: le64(b, OFF_TS)?, uniqueid: le64(b, OFF_UNIQUEID)?, uid: le32(b, OFF_UID)?, cdhash: read_cdhash(b) };
+    if cdhash_kind(&fields.header()) == CdhashKind::Other {
+        return Err(Error::Unexpected("import cdhash (0x38) neither zeros nor SHA-1 of the unique id"));
+    }
+    Ok(ImportReq { fields, handle_y: le64(b, OFF_HANDLE_Y)?, blob_len, frame_len: n })
+}
+
+/// Userland : RECONSTRUIT l'en-tête IPC v2 d'un corps capturé `b` (de longueur exacte = la trame, padding déjà retiré)
+/// et PLUGGE `handle_y` @+0x58, puis recalcule le condensé v2. Écrase l'en-tête [0x00..0x54] (len/version/ts/flags/
+/// uniqueid/uid/cdhash) + l'état @0x54 = 0 + handle_y @0x58 ; laisse INTACT tout le reste (le blob/escrow, à partir de
+/// 0x60). Le condensé n'est JAMAIS inventé : il est recalculé sur [0x14..len] (en-tête reconstruit + escrow verbatim).
+/// Panique jamais ; renvoie une erreur si `b` est plus court que l'en-tête ou hors bornes.
+pub fn rebuild_import_header(b: &mut [u8], f: &KeybagFields, handle_y: u64) -> Result<()> {
+    let n = b.len();
+    if !(IMPORT_FRAME_MIN..=IMPORT_FRAME_MAX).contains(&n) {
+        return Err(Error::OutOfRange("import frame length out of [0x100, 0x800]", n as u64));
+    }
+    // En-tête IPC (mêmes champs que write_header + len/digest). D'abord zéro-remplir [0x00..0x54], puis réécrire.
+    for x in &mut b[..OFF_STATE] {
+        *x = 0;
+    }
+    b[OFF_HLEN..OFF_HLEN + 4].copy_from_slice(&HDR_LEN_AP.to_le_bytes());
+    b[OFF_VERSION..OFF_VERSION + 4].copy_from_slice(&HDR_VERSION_V2.to_le_bytes());
+    b[OFF_TS..OFF_TS + 8].copy_from_slice(&f.ts_us.to_le_bytes());
+    b[OFF_UNIQUEID..OFF_UNIQUEID + 8].copy_from_slice(&f.uniqueid.to_le_bytes());
+    b[OFF_UID..OFF_UID + 4].copy_from_slice(&f.uid.to_le_bytes());
+    b[OFF_CDHASH..OFF_CDHASH + CDHASH_LEN].copy_from_slice(&f.cdhash);
+    // État @0x54 = 0 (VU capture), handle_y @0x58 (session natif — INCONNU, valeur userland).
+    b[OFF_STATE..OFF_STATE + 4].copy_from_slice(&0u32.to_le_bytes());
+    b[OFF_HANDLE_Y..OFF_HANDLE_Y + 8].copy_from_slice(&handle_y.to_le_bytes());
+    let d = frame_digest(b, HDR_VERSION_V2, OFF_STATE, n)?;
+    b[OFF_DIGEST..OFF_DIGEST + DIGEST_LEN].copy_from_slice(&d);
+    Ok(())
+}
+
+/// Noyau : plugge le handle `h` (rendu par load_keybag-import, OOL B +0x58) dans le champ handle_y @+0x58 d'un corps
+/// `fv_unwrap_vek` déjà validé (même mécanique que `finalize_change_secret`/`finalize_mskb`), puis recalcule le condensé
+/// v2 sur `used_len`. Le noyau n'invente JAMAIS le handle. Choix de conception (DÉCISION documentée, §15.9 INCONNU) : on
+/// branche le handle que load_keybag a rendu dans fv_unwrap @+0x58 ; que ce doive être ce handle keybag ou le même
+/// handle de session que load_keybag portait en entrée est INCONNU (à trancher au 1er run matériel).
+pub fn finalize_fv_unwrap(b: &mut [u8], used_len: usize, h: u64) {
+    b[OFF_HANDLE_Y..OFF_HANDLE_Y + 8].copy_from_slice(&h.to_le_bytes());
+    let d = frame_digest(&b[..used_len], HDR_VERSION_V2, OFF_STATE, used_len).unwrap_or([0; DIGEST_LEN]);
+    b[OFF_DIGEST..OFF_DIGEST + DIGEST_LEN].copy_from_slice(&d);
+}
+
+/// Lit le handle keybag rendu par load_keybag-import (OOL B +0x58, u32). Pertinent seulement si PARAM 0.
+pub fn import_reply_handle(snap: &[u8]) -> Result<u32> {
+    le32(snap, OFF_IMPORT_RESP_HANDLE)
+}
+
+/// Portes d'envoi (un mot chacune, une fois par boot) du replay d'import : load_keybag (longueur variable → VarWordGate)
+/// et fv_unwrap (idem). Armées avec le mot exact (DATA = longueur) au moment de l'envoi, anti-rejeu comme les autres.
+pub type LoadkeybagImportGate = VarWordGate;
+pub type FvUnwrapGate = VarWordGate;
 
 #[cfg(test)]
 mod tests {
@@ -2047,6 +2202,13 @@ mod tests {
         assert_eq!(&b[0x04..0x14], &sha256(&b[0x14..n])[..16]); // v2 digest base
         let r = check_change_secret(&b[..n]).unwrap();
         assert_eq!((r.fields, r.handle, r.old_len, r.new_len, r.aux3_len, r.aux4_len), (f, EX_HANDLE64, 0, EX_SECRET.len(), 0, 0));
+        assert_eq!((r.arg1, r.gen_opt), (0, 0));
+        // J28 probe variants: non-empty blob#1 (P1), arg1 (P3) and generation_option (P2) all READ back, digest valid.
+        let bl = ChangeSecretBlobs { old_secret: b"oldsec", new_secret: EX_SECRET, aux3: &[], aux4: &[] };
+        let (b2, n2) = encode_change_secret_ex(&f, EX_HANDLE64, &bl, 1, 2).unwrap();
+        assert_eq!(&b2[0x04..0x14], &sha256(&b2[0x14..n2])[..16]); // v2 digest still valid over the probe body
+        let r2 = check_change_secret(&b2[..n2]).unwrap();
+        assert_eq!((r2.old_len, r2.arg1, r2.gen_opt), (6, 1, 2));
     }
 
     #[test]
@@ -2136,6 +2298,47 @@ mod tests {
         // secret/credential bytes are free: a different pair (re-digested) is accepted.
         let other = encode_verify_secret(&f, EX_HANDLE64, 0xffff_fc18, b"abcdef", &[0u8; 16]).unwrap();
         assert_eq!(&check_verify_secret(&other).unwrap().secret[..], b"abcdef");
+    }
+
+    #[test]
+    fn import_frame_rebuild_and_gate() {
+        // J29 (§15): a captured import body = header + state 0 + handle_y + blob{len,data}[+opaque escrow]. We build a
+        // synthetic 0x200-byte frame with garbage escrow, rebuild the header for OUR session, and check it round-trips.
+        assert_eq!(FV_REPLY_TAG, 0xc1);
+        assert_eq!(loadkeybag_import_word(0x678), Word::new(0x12, 0x03, 3, 0x00, 0x0678_0000));
+        assert_eq!(fv_unwrap_word(0x1c0), Word::new(0x12, 0x41, 4, 0x00, 0x01c0_0000));
+        assert!(is_loadkeybag_import_reply(&Word::new(0x12, 0x83, 3, 0, 0)));
+        assert!(is_fv_unwrap_reply(&Word::new(0x12, 0xc1, 4, 0, 0)));
+        assert!(!is_fv_unwrap_reply(&Word::new(0x12, 0xc1, 3, 0, 0))); // TYPE must match
+        let f = fields();
+        let n = 0x200usize;
+        let mut b = [0u8; 0x200];
+        // "escrow" occupies 0x64.. ; set the first blob length @0x60 to 0x180 (fits: 0x64 + 0x180 = 0x1e4 <= 0x200).
+        b[OFF_IMPORT_BLOBLEN..OFF_IMPORT_BLOBLEN + 4].copy_from_slice(&0x180u32.to_le_bytes());
+        for (i, x) in b[OFF_IMPORT_BLOB..].iter_mut().enumerate() {
+            *x = (i as u8) ^ 0x5a; // arbitrary non-zero escrow
+        }
+        rebuild_import_header(&mut b, &f, EX_HANDLE64).unwrap();
+        let r = check_import_frame(&b).unwrap();
+        assert_eq!((r.fields, r.handle_y, r.blob_len, r.frame_len), (f, EX_HANDLE64, 0x180, n));
+        assert_eq!(&b[0x04..0x14], &sha256(&b[0x14..n])[..16]); // v2 digest over rebuilt header + escrow
+        assert_eq!(le32(&b, 0x54).unwrap(), 0); // state forced to 0
+        // finalize_fv_unwrap plugs a different handle and re-digests; still valid, handle updated.
+        finalize_fv_unwrap(&mut b, n, 0x11);
+        let r2 = check_import_frame(&b).unwrap();
+        assert_eq!(r2.handle_y, 0x11);
+        // Gate: header constant (0x00), state (0x54), a digest-covered escrow byte all fail when flipped (digest).
+        for &o in &[0x00usize, 0x14, 0x54, 0x100] {
+            let mut bad = b.clone();
+            bad[o] ^= 0x01;
+            assert!(check_import_frame(&bad).is_err(), "import offset {o:#x}");
+        }
+        // Out-of-range length refused.
+        assert!(check_import_frame(&b[..0x80]).is_err());
+        // A blob length overrunning the frame is refused.
+        let mut over = b.clone();
+        over[OFF_IMPORT_BLOBLEN..OFF_IMPORT_BLOBLEN + 4].copy_from_slice(&0x300u32.to_le_bytes());
+        assert!(check_import_frame(&over).is_err());
     }
 
     #[test]

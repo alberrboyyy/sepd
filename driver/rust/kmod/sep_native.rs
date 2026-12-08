@@ -462,6 +462,15 @@ mod drv {
         param_allow_sks() == 18
     }
 
+    /// J29 (allow_sks=19): the native IMPORT of the real macOS keybag/escrow (`sks_keybag_unlock.md` §15). After
+    /// getcap+set_env it REPLAYS the captured body of `load_keybag` (0x03, ~0x678 o) then `fv_unwrap_vek` (0x41,
+    /// ~0x1c0 o) — read from `traces/` by the tool at RUNTIME, header rebuilt, handle plugged — and reads each PARAM.
+    /// NO create/copy/make_system/change_lock_state, NO sensor/0x08/0x03/finger. DELIBERATELY absent from
+    /// `sks_full_identity`/`sks_unlock_level`/`cs_level`/`setpass_level`: its own orchestrator is `sks_import_run`.
+    fn import_level() -> bool {
+        param_allow_sks() == 19
+    }
+
     /// Transaction counter of the change_secret word, by level: J27 (18) uses `CS_TXN_J27` (4, the minimal chain);
     /// the A2 levels (11/13) use `CS_TXN` (6). MUST drive BOTH the emitted word AND the reply matcher.
     fn cs_txn() -> u8 {
@@ -748,6 +757,30 @@ mod drv {
         Done,
     }
 
+    /// J29 (allow_sks=19) : avancement du `load_keybag` d'IMPORT (TAG fil 0x03, TYPE 3), REJEU du corps capturé 0x678.
+    /// Mêmes états que change_secret ; corps variable validé par `check_import_frame` (en-tête reconstruit par l'outil,
+    /// escrow verbatim). PAS de poses, PAS de capteur. `Done` = verdict posé (CHARGÉ handle / REFUS / SILENCE / NON ENVOYÉ).
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum ImpLkbPhase {
+        Off,
+        WaitReq,
+        ReqReady,
+        Sent,
+        Done,
+    }
+
+    /// J29 (allow_sks=19) : avancement de `fv_unwrap_vek` (TAG fil 0x41, TYPE 4), REJEU du corps capturé ~0x1c0. Émis
+    /// APRÈS load_keybag (seulement s'il a rendu PARAM 0). Le noyau branche le handle que load_keybag a rendu
+    /// (`finalize_fv_unwrap`) puis recalcule le condensé. `Done` = verdict (DÉSENVELOPPÉ / REFUS / SILENCE / NON ENVOYÉ).
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum FvPhase {
+        Off,
+        WaitReq,
+        ReqReady,
+        Sent,
+        Done,
+    }
+
     /// J19 (allow_sks=10/11) : avancement du `change_lock_state` (TAG fil 0x04, cible 0 = UNLOCK). Dernière transaction
     /// de la voie (TYPE 0x06 en A1, 0x07 en A2). Mêmes états ; le succès est signalé par la NOTIFICATION `< TAG 0x00`
     /// (déverrouillage), pas forcément par une réponse appariée 0x84. Le corps (credential = vide en A1, = S en A2) est
@@ -1012,6 +1045,28 @@ mod drv {
         sks_cs_snap: [u8; sks_ipc::OUT_SNAP],
         sks_cs_rx_after: u32,
         cs_out: [u8; sks_ipc::OUT_SIZE],
+        // --- J29 (allow_sks=19), import natif : load_keybag REPLAY (TAG fil 0x03, TYPE 3) puis fv_unwrap_vek (TAG 0x41, TYPE 4) ---
+        sks_imp_lkb: ImpLkbPhase,
+        /// Requête load_keybag d'import validée (`sks_keybag::check_import_frame`), longueur variable (~0x678), copiée dans A12.
+        sks_imp_lkb_req: [u8; sks_keybag::IMPORT_FRAME_MAX],
+        sks_imp_lkb_len: usize,
+        sks_imp_lkb_gate: VarWordGate,
+        sks_imp_lkb_reply: Option<u64>,
+        sks_imp_lkb_snap: [u8; sks_ipc::OUT_SNAP],
+        sks_imp_lkb_rx_after: u32,
+        imp_lkb_out: [u8; sks_ipc::OUT_SIZE],
+        /// Handle rendu par load_keybag d'import (OOL B +0x58, PARAM 0) ; branché par le noyau dans fv_unwrap.
+        imp_handle: u32,
+        imp_lkb_replied_ok: bool,
+        sks_fv: FvPhase,
+        /// Requête fv_unwrap_vek validée, longueur variable (~0x1c0), copiée dans A12 ; le noyau y branche imp_handle.
+        sks_fv_req: [u8; sks_keybag::IMPORT_FRAME_MAX],
+        sks_fv_len: usize,
+        sks_fv_gate: VarWordGate,
+        sks_fv_reply: Option<u64>,
+        sks_fv_snap: [u8; sks_ipc::OUT_SNAP],
+        sks_fv_rx_after: u32,
+        fv_out: [u8; sks_ipc::OUT_SIZE],
         // --- J21 phase 1 (allow_sks=13), verify_secret (TAG fil 0x21, TYPE 8) — fixe 0x8c ---
         sks_vs: VsPhase,
         /// Requête verify_secret validée (`sks_keybag::check_verify_secret`), longueur fixe 0x8c, copiée dans A12.
@@ -1185,6 +1240,24 @@ mod drv {
                 sks_cs_snap: [0; sks_ipc::OUT_SNAP],
                 sks_cs_rx_after: 0,
                 cs_out: [0; sks_ipc::OUT_SIZE],
+                sks_imp_lkb: ImpLkbPhase::Off,
+                sks_imp_lkb_req: [0; sks_keybag::IMPORT_FRAME_MAX],
+                sks_imp_lkb_len: 0,
+                sks_imp_lkb_gate: VarWordGate::closed(),
+                sks_imp_lkb_reply: None,
+                sks_imp_lkb_snap: [0; sks_ipc::OUT_SNAP],
+                sks_imp_lkb_rx_after: 0,
+                imp_lkb_out: [0; sks_ipc::OUT_SIZE],
+                imp_handle: 0,
+                imp_lkb_replied_ok: false,
+                sks_fv: FvPhase::Off,
+                sks_fv_req: [0; sks_keybag::IMPORT_FRAME_MAX],
+                sks_fv_len: 0,
+                sks_fv_gate: VarWordGate::closed(),
+                sks_fv_reply: None,
+                sks_fv_snap: [0; sks_ipc::OUT_SNAP],
+                sks_fv_rx_after: 0,
+                fv_out: [0; sks_ipc::OUT_SIZE],
                 sks_vs: VsPhase::Off,
                 sks_vs_req: [0; sks_keybag::VS_LEN],
                 sks_vs_gate: VarWordGate::closed(),
@@ -1743,6 +1816,44 @@ mod drv {
                     );
                 }
             }
+            // J29 (allow_sks=19) : réponse au load_keybag d'import (TAG bit 7, TYPE 3) → instantané de B12. Jamais de réponse.
+            if w.ep == EP_SKS && core.sks_imp_lkb == ImpLkbPhase::Sent {
+                core.sks_imp_lkb_rx_after = core.sks_imp_lkb_rx_after.saturating_add(1);
+                if core.sks_imp_lkb_reply.is_none() && sks_keybag::is_loadkeybag_import_reply(&w) {
+                    if let Some(bufs) = self.ks_ool.as_ref() {
+                        let mut snap = [0u8; sks_ipc::OUT_SNAP];
+                        self.read_b8(&bufs[KS_SKS].1, &mut snap);
+                        core.sks_imp_lkb_snap = snap;
+                    }
+                    core.sks_imp_lkb_reply = Some(raw);
+                    let rw = sks_keybag::reply_word(&w);
+                    dev_info!(
+                        self.dev,
+                        "sks load_keybag (import) < réponse appariée : TAG {:#04x} TYPE {:#04x} PARAM {} DATA {:#010x} (longueur {:#x}, drapeaux d'appel {:#06x}) : {:#018x}\n",
+                        w.tag, w.ty, rw.status, w.data, rw.len, rw.call_flags, raw
+                    );
+                }
+            }
+            // J29 (allow_sks=19) : réponse à fv_unwrap_vek (TAG bit 7, TYPE 4) OU notif unlock < TAG 0x00 (§15.8) → instantané de B12.
+            if w.ep == EP_SKS && core.sks_fv == FvPhase::Sent {
+                core.sks_fv_rx_after = core.sks_fv_rx_after.saturating_add(1);
+                if core.sks_fv_reply.is_none() && sks_keybag::is_fv_unwrap_reply(&w) {
+                    if let Some(bufs) = self.ks_ool.as_ref() {
+                        let mut snap = [0u8; sks_ipc::OUT_SNAP];
+                        self.read_b8(&bufs[KS_SKS].1, &mut snap);
+                        core.sks_fv_snap = snap;
+                    }
+                    core.sks_fv_reply = Some(raw);
+                    let rw = sks_keybag::reply_word(&w);
+                    dev_info!(
+                        self.dev,
+                        "sks fv_unwrap_vek < réponse appariée : TAG {:#04x} TYPE {:#04x} PARAM {} DATA {:#010x} (longueur {:#x}, drapeaux d'appel {:#06x}) : {:#018x}\n",
+                        w.tag, w.ty, rw.status, w.data, rw.len, rw.call_flags, raw
+                    );
+                } else if sks_keybag::is_unlock_notif(&w) {
+                    dev_info!(self.dev, "sks fv_unwrap_vek < NOTIF déverrouillage TAG 0x00 TYPE {:#04x} DATA {:#010x} (le SEP a désenveloppé/déverrouillé le volume) : {:#018x}\n", w.ty, w.data, raw);
+                }
+            }
             // J19 (allow_sks=10/11) : change_lock_state. Le succès est la NOTIFICATION `< TAG 0x00` (déverrouillage) ; on
             // capte aussi une éventuelle réponse appariée (0x84) et la notif d'écho 0x04. Jamais de réponse, jamais de Halted.
             if w.ep == EP_SKS && core.sks_cls == ClsPhase::Sent {
@@ -2189,6 +2300,9 @@ mod drv {
                             || (kcwrap_level() && core.sks_kcw == KcwPhase::ReqReady && core.ks_open[KS_SKS] && core.sks_kcw_gate.admit(&w))
                             // J25 : kc_unwrap (TYPE 8), CHAÎNÉ après un kc_wrap accepté. EP 0x12 épinglé, UN mot armé.
                             || (roundtrip_level() && core.sks_kcu == KcuPhase::ReqReady && core.ks_open[KS_SKS] && core.sks_kcu_gate.admit(&w))
+                            // J29 : load_keybag d'import (TYPE 3) puis fv_unwrap_vek (TYPE 4). EP 0x12 épinglé, UN mot armé chacun.
+                            || (import_level() && core.sks_imp_lkb == ImpLkbPhase::ReqReady && core.ks_open[KS_SKS] && core.sks_imp_lkb_gate.admit(&w))
+                            || (import_level() && core.sks_fv == FvPhase::ReqReady && core.ks_open[KS_SKS] && core.sks_fv_gate.admit(&w))
                     }
                     // J20-A (allow_sks=12) : scrd INIT puis ContextCreate. La SEULE porte qui admet un mot vers EP 0x0a.
                     // Elle n'accepte QUE le mot exact armé (`scrd_gate.admit`, EP 0x0a hard-pinné + budget 2 max : init
@@ -2384,6 +2498,9 @@ mod drv {
                 // /dev/sep_sks resterait bloqué en attente de VsPhase::Done (idempotent, gardé par le niveau).
                 self.sks_change_secret_finish(&mut core);
                 self.sks_verify_secret_finish(&mut core);
+                // J29 : idem pour load_keybag (import) et fv_unwrap_vek (idempotent, gardé par import_level).
+                self.sks_imp_lkb_finish(&mut core);
+                self.sks_fv_finish(&mut core);
                 r?;
                 Instant::<Monotonic>::now()
             } else {
@@ -2615,6 +2732,12 @@ mod drv {
             // deux SUR LE HANDLE que create_keybag a rendu. Aucune copy/make_system/change_lock_state, aucun 0x08/0x03.
             if setpass_level() {
                 self.sks_setpass_after_create(core, &bufs[KS_SKS].0, &bufs[KS_SKS].1)?;
+            }
+            // J29 (allow_sks=19) : après get_capabilities + set_env, l'IMPORT NATIF — load_keybag (REPLAY du keybag disque
+            // macOS 0x678) puis (seulement si PARAM 0) fv_unwrap_vek (REPLAY de l'escrow VEK/KEK). Aucun create/copy/
+            // make_system/change_lock_state, aucun 0x08/0x03/doigt. Chaîne pilotée par `sks_import_run`.
+            if import_level() {
+                self.sks_import_run(core, &bufs[KS_SKS].0, &bufs[KS_SKS].1)?;
             }
             // J19 (allow_sks=10/11) : après la chaîne d'identité COMPLÈTE (identique à 9), le déverrouillage NATIF de
             // NOTRE keybag. A2 (11) pose d'abord un secret S (change_secret), puis A1/A2 émettent le change_lock_state
@@ -3345,6 +3468,267 @@ mod drv {
             }
             // verify_secret présente le MÊME secret + le credential 16 o, sur le même handle (branché par le noyau).
             self.sks_verify_secret_run(core, a12, b12)
+        }
+
+        /// J29 (allow_sks=19) : IMPORT NATIF du keybag/escrow macOS. Après get_capabilities + set_env : rejoue le CORPS
+        /// capturé de `load_keybag` (0x03, ~0x678 o), lit son PARAM ; PUIS (seulement si PARAM 0) rejoue `fv_unwrap_vek`
+        /// (0x41, ~0x1c0 o) avec le handle que load_keybag a rendu branché par le noyau, lit son PARAM. Chaque chemin de
+        /// sortie clôt les deux verdicts (idempotent). Jamais de 0x08/0x03/doigt. `sks_keybag_unlock.md` §15.8.
+        fn sks_import_run(&self, core: &mut MutexGuard<'_, Core>, a12: &Ool, b12: &Ool) -> Result {
+            if !core.se_accepted_ok {
+                dev_info!(self.dev, "sks import : set_env non ACCEPTÉ : rien envoyé à 0x12 (load_keybag/fv_unwrap_vek sans objet)\n");
+                self.sks_imp_lkb_finish(core);
+                self.sks_fv_finish(core);
+                return Ok(());
+            }
+            self.sks_imp_lkb_run(core, a12, b12)?;
+            if !core.imp_lkb_replied_ok {
+                dev_info!(self.dev, "sks import : load_keybag n'a PAS chargé le keybag (PARAM ≠ 0) : fv_unwrap_vek SANS OBJET, arrêt propre (verdict load_keybag lu)\n");
+                self.sks_fv_finish(core);
+                return Ok(());
+            }
+            self.sks_fv_run(core, a12, b12)
+        }
+
+        /// J29 : rejoue le corps capturé de `load_keybag` d'import (longueur variable). L'outil a reconstruit l'en-tête IPC
+        /// (ts/cdhash/uid/uniqueid + condensé v2) et choisi le handle_y @0x58 (session natif, INCONNU §15.9) ; le noyau
+        /// recontrôle la FORME (`check_import_frame`), recopie dans A12, relit (fail-closed A12 ≠ requête → Halted), envoie,
+        /// écoute. L'escrow est transporté verbatim — jamais interprété.
+        fn sks_imp_lkb_run(&self, core: &mut MutexGuard<'_, Core>, a12: &Ool, b12: &Ool) -> Result {
+            core.sks_imp_lkb = ImpLkbPhase::WaitReq;
+            self.cv.notify_all();
+            dev_info!(self.dev, "sks load_keybag (import) : /dev/sep_sks attend la requête ({:#x} o max ; keybag disque macOS rejoué, en-tête reconstruit)\n", sks_keybag::IMPORT_FRAME_MAX);
+            let t0 = Instant::<Monotonic>::now();
+            while core.sks_imp_lkb == ImpLkbPhase::WaitReq {
+                if core.state != State::Running {
+                    return Err(EIO);
+                }
+                if t0.elapsed().as_millis() >= KS_REQ_WAIT_MS {
+                    dev_info!(self.dev, "sks load_keybag (import) : aucune requête valide en {} ms : rien envoyé à 0x12\n", KS_REQ_WAIT_MS);
+                    self.sks_imp_lkb_finish(core);
+                    return Ok(());
+                }
+                if let CondVarTimeoutResult::Signal { .. } = self.cv.wait_interruptible_timeout(core, msecs_to_jiffies(SBIO_POLL_MS)) {
+                    dev_warn!(self.dev, "signal pendant l'attente de load_keybag (import) : rien envoyé à 0x12\n");
+                    self.sks_imp_lkb_finish(core);
+                    return Err(EINTR);
+                }
+            }
+            if core.sks_imp_lkb != ImpLkbPhase::ReqReady {
+                return Err(EIO);
+            }
+            let n = core.sks_imp_lkb_len;
+            let mut req = [0u8; sks_keybag::IMPORT_FRAME_MAX];
+            req.copy_from_slice(&core.sks_imp_lkb_req);
+            let f = match sks_keybag::check_import_frame(&req[..n]) {
+                Ok(f) => f,
+                Err(_) => {
+                    self.halt(core, "requête load_keybag (import) invalide au moment de l'envoi (bug)", None);
+                    return Err(EIO);
+                }
+            };
+            if a12.len() < n {
+                return Err(EINVAL);
+            }
+            let mut back = [0u8; sks_keybag::IMPORT_FRAME_MAX];
+            // SAFETY: cf. `sks_keybag_run` ; on écrit/relit `n <= a12.len()` octets ; les transactions précédentes ont répondu.
+            unsafe {
+                let dst = a12.as_mut_ptr().cast::<u8>();
+                core::ptr::copy_nonoverlapping(req.as_ptr(), dst, n);
+                for (i, x) in back[..n].iter_mut().enumerate() {
+                    *x = core::ptr::read_volatile(dst.add(i));
+                }
+            }
+            if back[..n] != req[..n] || sks_keybag::check_import_frame(&back[..n]).is_err() {
+                self.halt(core, "A12 relu ≠ requête load_keybag (import) validée", None);
+                return Err(EIO);
+            }
+            let word = sks_keybag::loadkeybag_import_word(n);
+            dma_wmb();
+            core.sks_imp_lkb_gate.arm(word);
+            self.send_running(core, word, "sks load_keybag (import, TAG fil 0x03)")?;
+            core.sks_imp_lkb = ImpLkbPhase::Sent;
+            dev_info!(
+                self.dev,
+                "sks load_keybag (import) > EP 0x12 TAG 0x03 TYPE 0x03 PARAM 0x00 DATA {:#010x} ; A12 = {:#x} o (handle_y {:#018x}, blob keybag {:#x} o, en-tête reconstruit + condensé v2) ; aucun autre mot vers 0x12\n",
+                (n as u32) << 16, n, f.handle_y, f.blob_len
+            );
+            let t0 = Instant::<Monotonic>::now();
+            let mut seen = core.sks_imp_lkb_rx_after;
+            let mut dumps = 0u32;
+            while t0.elapsed().as_millis() < KS_LISTEN_MS && core.state == State::Running && core.sks_imp_lkb_reply.is_none() {
+                if let CondVarTimeoutResult::Signal { .. } = self.cv.wait_interruptible_timeout(core, msecs_to_jiffies(SBIO_POLL_MS)) {
+                    dev_warn!(self.dev, "signal pendant l'écoute de load_keybag (import) : écoute écourtée\n");
+                    break;
+                }
+                if core.sks_imp_lkb_rx_after != seen && dumps < KS_DUMP_LIMIT {
+                    seen = core.sks_imp_lkb_rx_after;
+                    dumps += 1;
+                    self.dump_ool(b12, "B12 après un mot (load_keybag import)", "sks ");
+                }
+            }
+            if core.state != State::Running {
+                return Err(EIO);
+            }
+            self.dump_ool(b12, "B12 en fin d'écoute (load_keybag import)", "sks ");
+            self.sks_imp_lkb_finish(core);
+            Ok(())
+        }
+
+        /// J29 : verdict du load_keybag d'import (idempotent). PARAM 0 → le SEP a CHARGÉ le keybag disque macOS en
+        /// session native et rendu un handle (OOL B +0x58) ; on l'enregistre (branché ensuite dans fv_unwrap). PARAM ≠ 0
+        /// → REFUS (le SEP rejette l'escrow disque hors cérémonie userland, ou couplage xART, §15.6) — PAS un Halted.
+        fn sks_imp_lkb_finish(&self, core: &mut Core) {
+            if !import_level() || core.sks_imp_lkb == ImpLkbPhase::Done {
+                return;
+            }
+            let sent = core.sks_imp_lkb == ImpLkbPhase::Sent;
+            let (kind, raw) = match (sent, core.sks_imp_lkb_reply) {
+                (false, _) => (sks_ipc::OUT_NOT_SENT, 0),
+                (true, None) => (sks_ipc::OUT_SILENCE, 0),
+                (true, Some(r)) => (sks_ipc::OUT_REPLIED, r),
+            };
+            core.imp_lkb_out = sks_ipc::encode_outcome(kind, raw, &core.sks_imp_lkb_snap);
+            core.sks_imp_lkb = ImpLkbPhase::Done;
+            match kind {
+                sks_ipc::OUT_NOT_SENT => dev_info!(self.dev, "VERDICT sks load_keybag (import) : NON ENVOYÉ (set_env non ACCEPTÉ, ou requête manquante)\n"),
+                sks_ipc::OUT_SILENCE => dev_info!(self.dev, "VERDICT sks load_keybag (import) : REFUS/SILENCE (aucune réponse appariée TAG bit 7 / TYPE 0x03 en {} ms ; {} mot(s) 0x12 après)\n", KS_LISTEN_MS, core.sks_imp_lkb_rx_after),
+                _ => {
+                    let w = Word::decode(raw);
+                    let rw = sks_keybag::reply_word(&w);
+                    if rw.status != 0 {
+                        dev_info!(self.dev, "VERDICT sks load_keybag (import) : REFUS (PARAM {} ≠ 0 ; le SEP refuse le keybag disque macOS en session native ; TAG {:#04x}) : {:#018x}\n", rw.status, w.tag, raw);
+                    } else {
+                        let handle = sks_keybag::import_reply_handle(&core.sks_imp_lkb_snap).unwrap_or(0);
+                        core.imp_lkb_replied_ok = true;
+                        core.imp_handle = handle;
+                        dev_info!(self.dev, "VERDICT sks load_keybag (import) : CHARGÉ handle={:#010x} (PARAM 0 ; lu OOL B +0x58, grandeur INCONNUE §15.9 ; TAG {:#04x}) : {:#018x}\n", handle, w.tag, raw);
+                    }
+                }
+            }
+            self.cv.notify_all();
+        }
+
+        /// J29 : rejoue le corps capturé de `fv_unwrap_vek` (longueur variable). L'outil a reconstruit l'en-tête avec un
+        /// handle_y PLACEHOLDER 0 ; le noyau branche le handle que load_keybag a rendu (`finalize_fv_unwrap`, DÉCISION
+        /// documentée §15.9) et recalcule le condensé — jamais inventé. Recontrôle, A12 relu, envoie, écoute. PARAM 0 =
+        /// VEK désenveloppé (ou notif unlock) ; PARAM ≠ 0 = REFUS. L'escrow VEK/KEK est transporté verbatim.
+        fn sks_fv_run(&self, core: &mut MutexGuard<'_, Core>, a12: &Ool, b12: &Ool) -> Result {
+            core.sks_fv = FvPhase::WaitReq;
+            self.cv.notify_all();
+            dev_info!(self.dev, "sks fv_unwrap_vek : /dev/sep_sks attend la requête ({:#x} o max ; escrow VEK/KEK macOS rejoué, handle branché par le noyau)\n", sks_keybag::IMPORT_FRAME_MAX);
+            let t0 = Instant::<Monotonic>::now();
+            while core.sks_fv == FvPhase::WaitReq {
+                if core.state != State::Running {
+                    return Err(EIO);
+                }
+                if t0.elapsed().as_millis() >= KS_REQ_WAIT_MS {
+                    dev_info!(self.dev, "sks fv_unwrap_vek : aucune requête valide en {} ms : rien envoyé à 0x12\n", KS_REQ_WAIT_MS);
+                    self.sks_fv_finish(core);
+                    return Ok(());
+                }
+                if let CondVarTimeoutResult::Signal { .. } = self.cv.wait_interruptible_timeout(core, msecs_to_jiffies(SBIO_POLL_MS)) {
+                    dev_warn!(self.dev, "signal pendant l'attente de fv_unwrap_vek : rien envoyé à 0x12\n");
+                    self.sks_fv_finish(core);
+                    return Err(EINTR);
+                }
+            }
+            if core.sks_fv != FvPhase::ReqReady {
+                return Err(EIO);
+            }
+            let n = core.sks_fv_len;
+            let mut req = [0u8; sks_keybag::IMPORT_FRAME_MAX];
+            req.copy_from_slice(&core.sks_fv_req);
+            if sks_keybag::check_import_frame(&req[..n]).is_err() {
+                self.halt(core, "requête fv_unwrap_vek invalide au moment de l'envoi (bug)", None);
+                return Err(EIO);
+            }
+            // Brancher le handle que load_keybag a rendu (OOL B +0x58), étendu en signe vers u64, puis recalculer le condensé.
+            let h = core.imp_handle as i32 as i64 as u64;
+            sks_keybag::finalize_fv_unwrap(&mut req[..n], n, h);
+            let f = match sks_keybag::check_import_frame(&req[..n]) {
+                Ok(f) => f,
+                Err(_) => {
+                    self.halt(core, "fv_unwrap_vek incohérent après insertion du handle de load_keybag (bug)", None);
+                    return Err(EIO);
+                }
+            };
+            if a12.len() < n {
+                return Err(EINVAL);
+            }
+            let mut back = [0u8; sks_keybag::IMPORT_FRAME_MAX];
+            // SAFETY: cf. `sks_keybag_run` ; on écrit/relit `n <= a12.len()` octets ; les transactions précédentes ont répondu.
+            unsafe {
+                let dst = a12.as_mut_ptr().cast::<u8>();
+                core::ptr::copy_nonoverlapping(req.as_ptr(), dst, n);
+                for (i, x) in back[..n].iter_mut().enumerate() {
+                    *x = core::ptr::read_volatile(dst.add(i));
+                }
+            }
+            if back[..n] != req[..n] || sks_keybag::check_import_frame(&back[..n]).is_err() {
+                self.halt(core, "A12 relu ≠ requête fv_unwrap_vek validée", None);
+                return Err(EIO);
+            }
+            let word = sks_keybag::fv_unwrap_word(n);
+            dma_wmb();
+            core.sks_fv_gate.arm(word);
+            self.send_running(core, word, "sks fv_unwrap_vek (TAG fil 0x41)")?;
+            core.sks_fv = FvPhase::Sent;
+            dev_info!(
+                self.dev,
+                "sks fv_unwrap_vek > EP 0x12 TAG 0x41 TYPE 0x04 PARAM 0x00 DATA {:#010x} ; A12 = {:#x} o (handle {:#018x} branché, escrow VEK/KEK {:#x} o, en-tête reconstruit + condensé v2) ; aucun autre mot vers 0x12\n",
+                (n as u32) << 16, n, f.handle_y, f.blob_len
+            );
+            let t0 = Instant::<Monotonic>::now();
+            let mut seen = core.sks_fv_rx_after;
+            let mut dumps = 0u32;
+            while t0.elapsed().as_millis() < KS_LISTEN_MS && core.state == State::Running && core.sks_fv_reply.is_none() {
+                if let CondVarTimeoutResult::Signal { .. } = self.cv.wait_interruptible_timeout(core, msecs_to_jiffies(SBIO_POLL_MS)) {
+                    dev_warn!(self.dev, "signal pendant l'écoute de fv_unwrap_vek : écoute écourtée\n");
+                    break;
+                }
+                if core.sks_fv_rx_after != seen && dumps < KS_DUMP_LIMIT {
+                    seen = core.sks_fv_rx_after;
+                    dumps += 1;
+                    self.dump_ool(b12, "B12 après un mot (fv_unwrap_vek)", "sks ");
+                }
+            }
+            if core.state != State::Running {
+                return Err(EIO);
+            }
+            self.dump_ool(b12, "B12 en fin d'écoute (fv_unwrap_vek)", "sks ");
+            self.sks_fv_finish(core);
+            Ok(())
+        }
+
+        /// J29 : verdict de fv_unwrap_vek (idempotent). PARAM 0 → le SEP a désenveloppé le VEK (escrow macOS accepté en
+        /// session native) ; PARAM ≠ 0 → REFUS. Une notif unlock `< TAG 0x00` peut aussi avoir été journalisée. PAS un Halted.
+        fn sks_fv_finish(&self, core: &mut Core) {
+            if !import_level() || core.sks_fv == FvPhase::Done {
+                return;
+            }
+            let sent = core.sks_fv == FvPhase::Sent;
+            let (kind, raw) = match (sent, core.sks_fv_reply) {
+                (false, _) => (sks_ipc::OUT_NOT_SENT, 0),
+                (true, None) => (sks_ipc::OUT_SILENCE, 0),
+                (true, Some(r)) => (sks_ipc::OUT_REPLIED, r),
+            };
+            core.fv_out = sks_ipc::encode_outcome(kind, raw, &core.sks_fv_snap);
+            core.sks_fv = FvPhase::Done;
+            match kind {
+                sks_ipc::OUT_NOT_SENT => dev_info!(self.dev, "VERDICT sks fv_unwrap_vek : NON ENVOYÉ (load_keybag refusé → sans objet, ou requête manquante)\n"),
+                sks_ipc::OUT_SILENCE => dev_info!(self.dev, "VERDICT sks fv_unwrap_vek : SILENCE (aucune réponse appariée TAG bit 7 / TYPE 0x04 en {} ms ; une notif unlock a pu passer ; {} mot(s) 0x12 après)\n", KS_LISTEN_MS, core.sks_fv_rx_after),
+                _ => {
+                    let w = Word::decode(raw);
+                    let rw = sks_keybag::reply_word(&w);
+                    if rw.status == 0 {
+                        dev_info!(self.dev, "VERDICT sks fv_unwrap_vek : DÉSENVELOPPÉ (PARAM 0 ; le SEP accepte l'escrow VEK/KEK macOS en session native, VEK rendu RÉDIGÉ ; TAG {:#04x}) : {:#018x}\n", w.tag, raw);
+                    } else {
+                        dev_info!(self.dev, "VERDICT sks fv_unwrap_vek : REFUS (PARAM {} ≠ 0 ; TAG {:#04x}) : {:#018x}\n", rw.status, w.tag, raw);
+                    }
+                }
+            }
+            self.cv.notify_all();
         }
 
         /// J10 : `make_system_keybag`. Lancée seulement si `create_keybag` a RÉPONDU (PARAM 0) et rendu un handle. Le
@@ -5093,7 +5477,7 @@ mod drv {
             if core.state != State::Running {
                 return Err(EIO);
             }
-            if !sks_full_identity() && !setpass_level() {
+            if !sks_full_identity() && !setpass_level() && !import_level() {
                 return Err(EINVAL);
             }
             let n = req.len();
@@ -5236,9 +5620,42 @@ mod drv {
                 self.cv.notify_all();
                 return Ok(());
             }
+            // J29 (allow_sks=19) : load_keybag d'import (TAG 0x03, longueur variable) — routé par PHASE. Ne devient WaitReq
+            // qu'APRÈS set_env. Longueur et contenu validés par `check_import_frame` (en-tête reconstruit, escrow verbatim).
+            if import_level() && core.sks_imp_lkb == ImpLkbPhase::WaitReq {
+                let f = match sks_keybag::check_import_frame(req) {
+                    Ok(f) => f,
+                    Err(e) => {
+                        dev_err!(self.dev, "sks load_keybag (import) : requête refusée par la porte ({}) : rien envoyé\n", why(&e));
+                        return Err(EINVAL);
+                    }
+                };
+                core.sks_imp_lkb_req[..n].copy_from_slice(req);
+                core.sks_imp_lkb_len = n;
+                core.sks_imp_lkb = ImpLkbPhase::ReqReady;
+                dev_info!(self.dev, "sks load_keybag (import) : requête acceptée ({} o ; handle_y {:#018x}, blob keybag {:#x} o ; horodatage {} µs)\n", n, f.handle_y, f.blob_len, f.fields.ts_us);
+                self.cv.notify_all();
+                return Ok(());
+            }
+            // J29 : fv_unwrap_vek (TAG 0x41, longueur variable) — routé par PHASE. Ne devient WaitReq qu'APRÈS load_keybag.
+            if import_level() && core.sks_fv == FvPhase::WaitReq {
+                let f = match sks_keybag::check_import_frame(req) {
+                    Ok(f) => f,
+                    Err(e) => {
+                        dev_err!(self.dev, "sks fv_unwrap_vek : requête refusée par la porte ({}) : rien envoyé\n", why(&e));
+                        return Err(EINVAL);
+                    }
+                };
+                core.sks_fv_req[..n].copy_from_slice(req);
+                core.sks_fv_len = n;
+                core.sks_fv = FvPhase::ReqReady;
+                dev_info!(self.dev, "sks fv_unwrap_vek : requête acceptée ({} o ; handle_y {:#018x} placeholder, escrow VEK/KEK {:#x} o ; horodatage {} µs)\n", n, f.handle_y, f.blob_len, f.fields.ts_us);
+                self.cv.notify_all();
+                return Ok(());
+            }
             // Aucune phase n'attend cette écriture : voie finie (EALREADY) ou encore en route (EAGAIN). La phase finale est
-            // make_system (J16) ou change_lock_state (J19).
-            let finished = if roundtrip_level() { core.sks_kcu == KcuPhase::Done } else if kcwrap_level() { core.sks_kcw == KcwPhase::Done } else if enroll_level() || setpass_level() { core.sks_vs == VsPhase::Done } else if sks_unlock_level() { core.sks_cls == ClsPhase::Done } else { core.sks_mskb == MskbPhase::Done };
+            // make_system (J16) ou change_lock_state (J19) ou fv_unwrap_vek (J29).
+            let finished = if import_level() { core.sks_fv == FvPhase::Done } else if roundtrip_level() { core.sks_kcu == KcuPhase::Done } else if kcwrap_level() { core.sks_kcw == KcwPhase::Done } else if enroll_level() || setpass_level() { core.sks_vs == VsPhase::Done } else if sks_unlock_level() { core.sks_cls == ClsPhase::Done } else { core.sks_mskb == MskbPhase::Done };
             if finished {
                 Err(EALREADY)
             } else {
@@ -6173,7 +6590,8 @@ mod drv {
                 10 | 17 => 6,
                 // J27 (18) = getcap, set_env, create_keybag, change_secret, verify_secret = 5 records (distinct layout from 9).
                 9 | 18 => 5,
-                5 | 7 => 4,
+                // J29 (19) = getcap, set_env, load_keybag (import), fv_unwrap_vek = 4 records (distinct layout from 5/7).
+                5 | 7 | 19 => 4,
                 4 | 6 => 3,
                 3 => 2,
                 _ => 1,
@@ -6190,6 +6608,7 @@ mod drv {
                 let ready = match param_allow_sks() {
                     16 => core.sks_kcu == KcuPhase::Done,
                     15 => core.sks_kcw == KcwPhase::Done,
+                    19 => core.sks_fv == FvPhase::Done,
                     13 | 14 | 18 => core.sks_vs == VsPhase::Done,
                     12 => core.scrd_ctx == ScrdPhase::Done,
                     10 | 11 | 17 => core.sks_cls == ClsPhase::Done,
@@ -6212,7 +6631,11 @@ mod drv {
                     if param_allow_sks() == 6 {
                         rec[sks_ipc::OUT_SIZE * 2..sks_ipc::OUT_SIZE * 3].copy_from_slice(&core.mskb_out);
                     }
-                    if records == 4 {
+                    if records == 4 && import_level() {
+                        // J29 (allow_sks=19) : 3e = load_keybag (import), 4e = fv_unwrap_vek.
+                        rec[sks_ipc::OUT_SIZE * 2..sks_ipc::OUT_SIZE * 3].copy_from_slice(&core.imp_lkb_out);
+                        rec[sks_ipc::OUT_SIZE * 3..sks_ipc::OUT_SIZE * 4].copy_from_slice(&core.fv_out);
+                    } else if records == 4 {
                         // allow_sks=5 : 3e = create_keybag ; allow_sks=7 : 3e = load_keybag. 4e = make_system_keybag.
                         let third = if param_allow_sks() == 7 { &core.lkb_out } else { &core.ckb_out };
                         rec[sks_ipc::OUT_SIZE * 2..sks_ipc::OUT_SIZE * 3].copy_from_slice(third);
@@ -6308,6 +6731,8 @@ mod drv {
                 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 => true,
                 // J27 (18): writes create_keybag (0x78), change_secret (variable), verify_secret (0x8c), all phase-routed.
                 18 => true,
+                // J29 (19): writes load_keybag import (~0x678) then fv_unwrap_vek (~0x1c0), both variable, phase-routed.
+                19 => true,
                 _ => false,
             };
             let getcap = n == sks_ipc::GETCAP_LEN && !sks_full_identity();
@@ -6482,6 +6907,7 @@ mod drv {
                                 // moment. Échec de création → le fil du probe n'aura aucune requête : rien envoyé à 0x12.
                                 if param_allow_sks() >= 2 {
                                     let tool = match param_allow_sks() {
+                                        19 => "sks_setenv run --enroll-import --lkb-file … --fv-file … (J29 : REPLAY load_keybag(keybag disque macOS) + fv_unwrap_vek(escrow VEK/KEK), en-tête reconstruit)",
                                         18 => "sks_setenv run --enroll-setpass (J27 : create_keybag(type=0) + change_secret(secret clair) + verify_secret, sur le handle de create)",
                                         11 => "sks_setenv run --unlock-secret [--secret HEX] (J19-A2 : identité + change_secret(S) + change_lock_state)",
                                         10 => "sks_setenv run --unlock (J19-A1 : identité + change_lock_state(cible 0), sans secret)",
@@ -6525,6 +6951,9 @@ mod drv {
                                     // J21/J27 : clore verify_secret aussi, sinon un lecteur de /dev/sep_sks resterait
                                     // bloqué (idempotent, gardé par enroll_level/setpass_level).
                                     data.sks_verify_secret_finish(&mut c);
+                                    // J29 : clore load_keybag (import) et fv_unwrap_vek (idempotent, gardé par import_level).
+                                    data.sks_imp_lkb_finish(&mut c);
+                                    data.sks_fv_finish(&mut c);
                                 }
                             }
                             Err(e) => dev_err!(dev, "0x13 non servi : {:?} (état {:?})\n", e, data.state()),
@@ -6571,7 +7000,7 @@ mod drv {
             // Même garde d'exception que J17/J18, mais le keybag est déverrouillé. allow_sks=17 EXIGE la combinaison J26.
             let j26_identity_plus_sensor = param_allow_sks() == 17 && param_allow_relay() && param_sbio_params() == 3;
             let j26_enroll_probe = j26_identity_plus_sensor && param_sbio_bio() == 2;
-            if param_allow_sks() > 18
+            if param_allow_sks() > 19
                 || (param_allow_sks() == 17 && !j26_identity_plus_sensor)
                 || (param_allow_sks() != 0
                     && (!param_allow_sbio()
@@ -6579,7 +7008,7 @@ mod drv {
                         || (param_sbio_bio() != 0 && !j18_enroll_probe && !j26_enroll_probe)
                         || (param_allow_relay() && !j17_identity_plus_sensor && !j26_identity_plus_sensor)))
             {
-                dev_err!(pdev, "allow_sks vaut 0..18 ; allow_sks>=1 exige allow_sbio=1, sbio_open=1, allow_sbio_relay=0 (sauf J17 : +allow_sbio_relay=1 allow_sbio_params=3 ; J18 : +allow_sbio_bio=1 ; J26 allow_sks=17 : +allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=2, sonde d'enrôlement sous keybag déverrouillé ; J19 allow_sks=10/11, J20-A allow_sks=12, J21 phase 1 allow_sks=13, J22 allow_sks=14, J24 allow_sks=15, J25 allow_sks=16, J27 allow_sks=18 : relais/bio TOUJOURS interdits) : refus\n");
+                dev_err!(pdev, "allow_sks vaut 0..19 ; allow_sks>=1 exige allow_sbio=1, sbio_open=1, allow_sbio_relay=0 (sauf J17 : +allow_sbio_relay=1 allow_sbio_params=3 ; J18 : +allow_sbio_bio=1 ; J26 allow_sks=17 : +allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=2, sonde d'enrôlement sous keybag déverrouillé ; J19 allow_sks=10/11, J20-A allow_sks=12, J21 phase 1 allow_sks=13, J22 allow_sks=14, J24 allow_sks=15, J25 allow_sks=16, J27 allow_sks=18, J29 allow_sks=19 : relais/bio TOUJOURS interdits) : refus\n");
                 return Err(EINVAL);
             }
             if (param_allow_xart() && param_allow_boot() == 0)
