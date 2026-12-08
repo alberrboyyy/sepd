@@ -1,0 +1,377 @@
+J26 : identité+UNLOCK (compte « albert » uid=1000 handle_y=1) PUIS init capteur PUIS 0x03 FIDÈLE (userID=1000, CredentialSet SONDE) + lecture ack/refus ; SANS doigt ; STORE=/var/lib/sepd-run-20261122-230441
+copie du store avant run : /var/lib/sepd-run-20261122-230441.avant-j26-20261208-013915
+capteur : spi2.0, contrôleur spi2
+1796690355.704 preflight OK : spidev bufsiz 65536, /dev/spidev2.0, gpio0 = /dev/gpiochip4
+sks_setenv rc=0 (0 = keybag DÉVERROUILLÉ [moitié keystore OK])
+>>> SONDE J26 : sbiod émet UN 0x03 FIDÈLE et LIT sa réponse, SANS doigt, puis s'arrête. <<<
+1796690368.397 calibration /home/albert/kbuild/j26/calib_0x5b.bin : 64665 o, sha256 OK
+1796690368.404 cible : EnrollProbe(1000)
+1796690368.404 preflight OK : spidev bufsiz 65536, /dev/spidev2.0, gpio0 = /dev/gpiochip4
+1796690368.505 capteur alimenté (gpio0 196 = 1), spi 8 MHz mode 1
+1796690368.506 SPI> réveil 0x78 7 o : 80780007000000
+1796690368.517 SPI> état 23 o : 80100007000000000000000000000000…
+1796690368.517 SPI< état 23 o : 00000000000000802000100000000960…
+1796690368.528 SPI> identité 0x70 7 o : 80700007000000
+1796690368.539 SPI> état 23 o : 80100007000000000000000000000000…
+1796690368.539 SPI< état 23 o : 00000000000000802000100000000760…
+1796690368.550 SPI> demande 0x13 (identité) 11 o : 8013000b0000001b000000
+1796690368.561 SPI> lecture (identité) 27 o : 00000000000000000000000000000000…
+1796690368.561 SPI< lecture (identité) 27 o : 80d4001b00000000700219c05c0fd2aa…
+1796690368.572 SPI> état 23 o : 80100007000000000000000000000000…
+1796690368.572 SPI< état 23 o : 00000000000000802000100000000060…
+1796690368.583 identité OK, n° de série 0219c05c0fd2aa349a81c76e030200d8
+1796690368.584 n° de série capteur = celui du blob de calibration (offset 91)
+1796690368.586 SEP> 0x17 prepareSession 16 o : 0219c05c0fd2aa349a81c76e030200d8
+1796690368.588 SEP< mot final TAG 0xfc TYPE 0x17 DATA 0x00000000
+1796690368.589 SEP< 0x17 prepareSession 0 o : 
+1796690368.590 SEP> 0x15 keyExchange 4 o : 01000000
+1796690368.593 SEP< mot final TAG 0xfc TYPE 0x15 DATA 0x00000000
+1796690368.594 SEP< 0x15 keyExchange 40 o : 43e3a23b01e38f066770ad086a8ad70b…
+1796690368.595 SPI> trame 0x72 47 o : 8072002f00000043e3a23b01e38f0667…
+1796690368.606 SPI> état 23 o : 80100007000000000000000000000000…
+1796690368.608 SPI< état 23 o : 00000000000000802000100000000760…
+1796690368.618 trame 0x72 : réponse en attente 0x33 (attendu 0x33)
+1796690368.620 SPI> demande 0x13 (réponse 0x72) 11 o : 8013000b00000033000000
+1796690368.632 SPI> lecture (réponse 0x72) 51 o : 00000000000000000000000000000000…
+1796690368.632 SPI< lecture (réponse 0x72) 51 o : 80d4003300000000723f47d10efa5284…
+1796690368.643 SEP> 0x16 keyExchange2 40 o : 3f47d10efa5284c9787e30e7dc1add2c…
+1796690368.643 SEP< mot final TAG 0xfc TYPE 0x16 DATA 0x00000000
+1796690368.645 SEP< 0x16 keyExchange2 0 o : 
+1796690368.647 SEP> 0x42 initSeqCounter 0 o : 
+1796690368.649 SEP< mot final TAG 0xfc TYPE 0x42 DATA 0x00000000
+1796690368.649 SEP< 0x42 initSeqCounter 64 o : 3a000000000000f5c8b4a1c4cc000020…
+1796690368.650 SPI> trame 0x73 71 o : 807300470000003a000000000000f5c8…
+1796690368.661 SPI> état 23 o : 80100007000000000000000000000000…
+1796690368.663 SPI< état 23 o : 00000000000000802000100000000760…
+1796690368.674 trame 0x73 : réponse en attente 0x4b (attendu 0x4b)
+1796690368.675 SPI> demande 0x13 (réponse 0x73) 11 o : 8013000b0000004b000000
+1796690368.686 SPI> lecture (réponse 0x73) 75 o : 00000000000000000000000000000000…
+1796690368.686 SPI< lecture (réponse 0x73) 75 o : 80d4004b00000000733a800000000000…
+1796690368.697 SEP> 0x18 seqCounter2 64 o : 3a800000000000f5c8b4a1c4cc000020…
+1796690368.699 SEP< mot final TAG 0xfc TYPE 0x18 DATA 0x00000000
+1796690368.701 SEP< 0x18 seqCounter2 0 o : 
+1796690368.702 SEP> 0x5f loadPatch 2 o : 0200
+1796690368.706 SEP< mot final TAG 0xfd TYPE 0x5f DATA 0x00010000
+1796690368.707 SEP< 0x5f loadPatch 22158 o : 8c563a000000000000f5c8b4a1c4cd00…
+1796690368.708 patch reçu et réassemblé : 0x568e o
+1796690368.709 SPI> état 23 o : 80100007000000000000000000000000…
+1796690368.710 SPI< état 23 o : 00000000000000802000100000000060…
+1796690368.720 état avant le push : 80200010000000006000000052330000
+1796690368.721 SPI> prélude 0x60 7 o : 80600007000000
+1796690368.722 IRQ 195 après le prélude : haute (t+0 ms)
+1796690368.722 SPI> état 23 o : 80100007000000000000000000000000…
+1796690368.723 SPI< état 23 o : 00000000000000802000100000000060…
+1796690368.723 état entre prélude et bloc : 80200010000000006000000852330000
+1796690368.758 SPI> bloc du patch en UN transfert : 22158 o : 8c563a000000000000f5c8b4a1c4cd00… en 35 ms (IRQ 195 avant : basse)
+1796690368.801 IRQ 195 après le bloc : haute (t+43 ms)
+1796690368.802 SPI> état 23 o : 80100007000000000000000000000000…
+1796690368.802 SPI< état 23 o : 00000000000000802000100000000029…
+1796690368.802 t+43 ms état après le chargement : 80200010000000002901007c52330016
+1796690368.803 VERDICT : patch chargé (0x29 à t+43 ms ; IRQ 195 vue)
+1796690368.804 SEP> 0x5d sensorParams5d 4 o : 00000000
+1796690368.804 SEP< mot final TAG 0xfc TYPE 0x5d DATA 0x00000000
+1796690368.805 SEP< 0x5d sensorParams5d 55 o : 3a000000000000f5c8b4a1c4ce000017…
+1796690368.806 SPI> trame 0x55 (0x5d) 64 o : 805500400000003a000000000000f5c8… (CRC b83b)
+1796690368.807 IRQ 195 après la trame (0x5d) : haute (t+0 ms)
+1796690368.807 SPI> état 23 o : 80100007000000000000000000000000…
+1796690368.808 SPI< état 23 o : 00000000000000802000100000000000…
+1796690368.809 état après la trame (0x5d) : 80200010000000000021000c52330016
+1796690368.820 SEP> 0x5c sensorParams5c 4 o : 00000000
+1796690368.821 SEP< mot final TAG 0xfc TYPE 0x5c DATA 0x00000000
+1796690368.822 SEP< 0x5c sensorParams5c 55 o : 3a000000000000f5c8b4a1c4cf000017…
+1796690368.823 SPI> trame 0x55 (0x5c) 64 o : 805500400000003a000000000000f5c8… (CRC 0ae4)
+1796690368.824 IRQ 195 après la trame (0x5c) : haute (t+0 ms)
+1796690368.824 SPI> état 23 o : 80100007000000000000000000000000…
+1796690368.825 SPI< état 23 o : 00000000000000802000100000000000…
+1796690368.825 état après la trame (0x5c) : 80200010000000000021000c52330016
+1796690368.836 SEP> 0x6a sensorParams6a 0 o : 
+1796690368.836 SEP< mot final TAG 0xfc TYPE 0x6a DATA 0x00000000
+1796690368.838 SEP< 0x6a sensorParams6a 0 o : 
+1796690368.839 SEP> 0x31 moduleSerial 0 o : 
+1796690368.840 SEP< mot final TAG 0xfc TYPE 0x31 DATA 0x00000000
+1796690368.841 SEP< 0x31 moduleSerial 64 o : 3a000000000000f5c8b4a1c4d0000020…
+1796690368.842 SPI> trame 0x55 (0x31 n°1) 73 o : 805500490000003a000000000000f5c8… (CRC 8757)
+1796690368.843 IRQ 195 après la trame (0x31 n°1) : haute (t+0 ms)
+1796690368.843 SPI> état 23 o : 80100007000000000000000000000000…
+1796690368.844 SPI< état 23 o : 00000000000000802000100000000700…
+1796690368.845 état après la trame (0x31 n°1) : 80200010000000070021008c4b000000
+1796690368.855 SPI> demande 0x13 (réponse 0x75 (0x31 n°1)) 11 o : 8013000b0000004b000000
+1796690368.866 SPI> lecture (réponse 0x75 (0x31 n°1)) 75 o : 00000000000000000000000000000000…
+1796690368.867 SPI< lecture (réponse 0x75 (0x31 n°1)) 75 o : 80d4004b00000000753a800000000000…
+1796690368.878 SEP> 0x32 moduleSerial2 64 o : 3a800000000000f5c8b4a1c4ce000020…
+1796690368.879 SEP< mot final TAG 0xfc TYPE 0x32 DATA 0x00000000
+1796690368.880 SEP< 0x32 moduleSerial2 18 o : 46353832313134304146465135375041…
+1796690368.880 0x32 : n° de série module = celui du blob de calibration (offset 889)
+1796690368.881 SEP> 0x01 patchDone 0 o : 
+1796690368.883 SEP< mot final TAG 0xfc TYPE 0x01 DATA 0x00000000
+1796690368.883 SEP< 0x01 patchDone 0 o : 
+1796690368.884 SEP> 0x1f matchPolicy 0 o : 
+1796690368.884 SEP< mot final TAG 0xfc TYPE 0x1f DATA 0x00000000
+1796690368.886 SEP< 0x1f matchPolicy 2 o : 0505
+1796690368.886 SEP> 0x31 moduleSerial 0 o : 
+1796690368.887 SEP< mot final TAG 0xfc TYPE 0x31 DATA 0x00000000
+1796690368.887 SEP< 0x31 moduleSerial 64 o : 3a000000000000f5c8b4a1c4d1000020…
+1796690368.888 SPI> trame 0x55 (0x31 n°2) 73 o : 805500490000003a000000000000f5c8… (CRC 7aa3)
+1796690368.889 IRQ 195 après la trame (0x31 n°2) : haute (t+0 ms)
+1796690368.889 SPI> état 23 o : 80100007000000000000000000000000…
+1796690368.890 SPI< état 23 o : 00000000000000802000100000000700…
+1796690368.890 état après la trame (0x31 n°2) : 80200010000000070021008c4b000000
+1796690368.900 SPI> demande 0x13 (réponse 0x75 (0x31 n°2)) 11 o : 8013000b0000004b000000
+1796690368.911 SPI> lecture (réponse 0x75 (0x31 n°2)) 75 o : 00000000000000000000000000000000…
+1796690368.912 SPI< lecture (réponse 0x75 (0x31 n°2)) 75 o : 80d4004b00000000753a800000000000…
+1796690368.922 SEP> 0x32 moduleSerial2 64 o : 3a800000000000f5c8b4a1c4cf000020…
+1796690368.924 SEP< mot final TAG 0xfc TYPE 0x32 DATA 0x00000000
+1796690368.925 SEP< 0x32 moduleSerial2 18 o : 46353832313134304146465135375041…
+1796690368.927 SEP> 0x5b setCalibration 64665 o : 030000003082fc911604636f6d623082…
+1796690368.969 SEP< mot final TAG 0xfc TYPE 0x5b DATA 0x00000000
+1796690368.971 SEP< 0x5b setCalibration 0 o : 
+1796690368.971 SEP> 0x63 calibrationInfo 0 o : 
+1796690368.975 SEP< mot final TAG 0xfc TYPE 0x63 DATA 0x00000000
+1796690368.977 SEP< 0x63 calibrationInfo 28 o : 0300000000ac60410000000000000000…
+1796690368.978 0x63 : 0300000000ac60410000000000000000090000000300000003000000 (= macOS)
+1796690368.978 VERDICT : capteur initialisé et calibré (1re passe ; 0x5b acquitté, 0x63 = référence macOS)
+1796690368.979 capteur coupé (gpio0 196 = 0), 40 ms
+1796690369.024 capteur rallumé (gpio0 196 = 1) ; IRQ 195 : haute (t+5 ms)
+1796690369.028 SPI> état 23 o : 80100007000000000000000000000000…
+1796690369.028 SPI< état 23 o : 00000000000000802000100000000060…
+1796690369.032 état après rallumage (1) : 80200010000000006000001852330000
+1796690369.044 SPI> état 23 o : 80100007000000000000000000000000…
+1796690369.047 SPI< état 23 o : 00000000000000802000100000000060…
+1796690369.048 état après rallumage (2) : 80200010000000006000000052330000
+1796690369.060 SEP> 0x19 handleReset 0 o : 
+1796690369.062 SEP< mot final TAG 0xfc TYPE 0x19 DATA 0x00000000
+1796690369.064 SEP< 0x19 handleReset 0 o : 
+1796690369.065 SPI> identité 0x70 7 o : 80700007000000
+1796690369.077 SPI> état 23 o : 80100007000000000000000000000000…
+1796690369.078 SPI< état 23 o : 00000000000000802000100000000760…
+1796690369.078 état identité prête : 8020001000000007600000881b000000
+1796690369.090 SPI> demande 0x13 (identité) 11 o : 8013000b0000001b000000
+1796690369.101 SPI> lecture (identité) 27 o : 00000000000000000000000000000000…
+1796690369.101 SPI< lecture (identité) 27 o : 80d4001b00000000700219c05c0fd2aa…
+1796690369.112 SPI> état 23 o : 80100007000000000000000000000000…
+1796690369.113 SPI< état 23 o : 00000000000000802000100000000060…
+1796690369.115 état après l'identité : 80200010000000006000000052330000
+1796690369.125 2e passe : identité OK (même capteur)
+1796690369.126 identité OK, n° de série 0219c05c0fd2aa349a81c76e030200d8
+1796690369.127 n° de série capteur = celui du blob de calibration (offset 91)
+1796690369.128 SEP> 0x17 prepareSession 16 o : 0219c05c0fd2aa349a81c76e030200d8
+1796690369.130 SEP< mot final TAG 0xfc TYPE 0x17 DATA 0x00000000
+1796690369.132 SEP< 0x17 prepareSession 0 o : 
+1796690369.133 SEP> 0x15 keyExchange 4 o : 01000000
+1796690369.135 SEP< mot final TAG 0xfc TYPE 0x15 DATA 0x00000000
+1796690369.136 SEP< 0x15 keyExchange 40 o : 81c95bd85285612057a0a90e1b1b2c50…
+1796690369.136 SPI> trame 0x72 47 o : 8072002f00000081c95bd85285612057…
+1796690369.147 SPI> état 23 o : 80100007000000000000000000000000…
+1796690369.148 SPI< état 23 o : 00000000000000802000100000000760…
+1796690369.158 trame 0x72 : réponse en attente 0x33 (attendu 0x33)
+1796690369.159 SPI> demande 0x13 (réponse 0x72) 11 o : 8013000b00000033000000
+1796690369.170 SPI> lecture (réponse 0x72) 51 o : 00000000000000000000000000000000…
+1796690369.171 SPI< lecture (réponse 0x72) 51 o : 80d400330000000072c21abb3129abc4…
+1796690369.183 SEP> 0x16 keyExchange2 40 o : c21abb3129abc439357eb797a45ca1a3…
+1796690369.184 SEP< mot final TAG 0xfc TYPE 0x16 DATA 0x00000000
+1796690369.186 SEP< 0x16 keyExchange2 0 o : 
+1796690369.187 SEP> 0x42 initSeqCounter 0 o : 
+1796690369.188 SEP< mot final TAG 0xfc TYPE 0x42 DATA 0x00000000
+1796690369.190 SEP< 0x42 initSeqCounter 64 o : 3a00000000000012274ff03681000020…
+1796690369.191 SPI> trame 0x73 71 o : 807300470000003a0000000000001227…
+1796690369.202 SPI> état 23 o : 80100007000000000000000000000000…
+1796690369.204 SPI< état 23 o : 00000000000000802000100000000760…
+1796690369.215 trame 0x73 : réponse en attente 0x4b (attendu 0x4b)
+1796690369.216 SPI> demande 0x13 (réponse 0x73) 11 o : 8013000b0000004b000000
+1796690369.228 SPI> lecture (réponse 0x73) 75 o : 00000000000000000000000000000000…
+1796690369.230 SPI< lecture (réponse 0x73) 75 o : 80d4004b00000000733a800000000000…
+1796690369.245 SEP> 0x18 seqCounter2 64 o : 3a80000000000012274ff03681000020…
+1796690369.246 SEP< mot final TAG 0xfc TYPE 0x18 DATA 0x00000000
+1796690369.250 SEP< 0x18 seqCounter2 0 o : 
+1796690369.251 SEP> 0x5f loadPatch 2 o : 0200
+1796690369.260 SEP< mot final TAG 0xfd TYPE 0x5f DATA 0x00010000
+1796690369.261 SEP< 0x5f loadPatch 28878 o : cc703a00000000000012274ff0368200…
+1796690369.263 patch reçu et réassemblé : 0x70ce o
+1796690369.264 SPI> état 23 o : 80100007000000000000000000000000…
+1796690369.265 SPI< état 23 o : 00000000000000802000100000000060…
+1796690369.275 état avant le push : 80200010000000006000000052330000
+1796690369.277 SPI> prélude 0x60 7 o : 80600007000000
+1796690369.278 IRQ 195 après le prélude : haute (t+0 ms)
+1796690369.280 SPI> état 23 o : 80100007000000000000000000000000…
+1796690369.282 SPI< état 23 o : 00000000000000802000100000000060…
+1796690369.283 état entre prélude et bloc : 80200010000000006000000852330000
+1796690369.344 SPI> bloc du patch en UN transfert : 28878 o : cc703a00000000000012274ff0368200… en 61 ms (IRQ 195 avant : basse)
+1796690369.400 IRQ 195 après le bloc : haute (t+56 ms)
+1796690369.404 SPI> état 23 o : 80100007000000000000000000000000…
+1796690369.406 SPI< état 23 o : 00000000000000802000100000000029…
+1796690369.408 t+56 ms état après le chargement : 80200010000000002901007c52330016
+1796690369.409 2e passe : VERDICT : patch chargé (0x29 à t+56 ms ; IRQ 195 vue)
+1796690369.410 SEP> 0x5d sensorParams5d 4 o : 00000000
+1796690369.411 SEP< mot final TAG 0xfc TYPE 0x5d DATA 0x00000000
+1796690369.412 SEP< 0x5d sensorParams5d 55 o : 3a00000000000012274ff03683000017…
+1796690369.413 SPI> trame 0x55 (0x5d (2e passe)) 64 o : 805500400000003a0000000000001227… (CRC 4a02)
+1796690369.415 IRQ 195 après la trame (0x5d (2e passe)) : haute (t+0 ms)
+1796690369.419 SPI> état 23 o : 80100007000000000000000000000000…
+1796690369.422 SPI< état 23 o : 00000000000000802000100000000000…
+1796690369.423 état après la trame (0x5d (2e passe)) : 80200010000000000021000c52330016
+1796690369.434 SEP> 0x5c sensorParams5c 4 o : 00000000
+1796690369.435 SEP< mot final TAG 0xfc TYPE 0x5c DATA 0x00000000
+1796690369.436 SEP< 0x5c sensorParams5c 55 o : 3a00000000000012274ff03684000017…
+1796690369.437 SPI> trame 0x55 (0x5c (2e passe)) 64 o : 805500400000003a0000000000001227… (CRC b5ab)
+1796690369.448 IRQ 195 après la trame (0x5c (2e passe)) : haute (t+11 ms)
+1796690369.448 SPI> état 23 o : 80100007000000000000000000000000…
+1796690369.449 SPI< état 23 o : 00000000000000802000100000000000…
+1796690369.450 état après la trame (0x5c (2e passe)) : 80200010000000000021000c52330016
+1796690369.460 SEP> 0x6a sensorParams6a 0 o : 
+1796690369.462 SEP< mot final TAG 0xfc TYPE 0x6a DATA 0x00000000
+1796690369.462 SEP< 0x6a sensorParams6a 68 o : 3a00000000000012274ff03685000024…
+1796690369.463 SPI> trame 0x55 (0x6a (2e passe)) 77 o : 8055004d0000003a0000000000001227… (CRC cb6d)
+1796690369.464 IRQ 195 après la trame (0x6a (2e passe)) : haute (t+0 ms)
+1796690369.465 SPI> état 23 o : 80100007000000000000000000000000…
+1796690369.465 SPI< état 23 o : 00000000000000802000100000000000…
+1796690369.466 état après la trame (0x6a (2e passe)) : 80200010000000000021000c52330016
+1796690369.479 SEP> 0x6f sensorParams6f 0 o : 
+1796690369.490 SEP< mot final TAG 0xfc TYPE 0x6f DATA 0x00000000
+1796690369.490 SEP< 0x6f sensorParams6f 77 o : 3a00000000000012274ff0368600002d…
+1796690369.492 SPI> trame 0x55 (0x6f (2e passe)) 86 o : 805500560000003a0000000000001227… (CRC 9d76)
+1796690369.495 IRQ 195 après la trame (0x6f (2e passe)) : haute (t+0 ms)
+1796690369.496 SPI> état 23 o : 80100007000000000000000000000000…
+1796690369.497 SPI< état 23 o : 00000000000000802000100000000000…
+1796690369.501 état après la trame (0x6f (2e passe)) : 80200010000000000021000c52330016
+1796690369.512 SEP> 0x31 moduleSerial 0 o : 
+1796690369.513 SEP< mot final TAG 0xfc TYPE 0x31 DATA 0x00000000
+1796690369.514 SEP< 0x31 moduleSerial 64 o : 3a00000000000012274ff03687000020…
+1796690369.515 SPI> trame 0x55 (0x31 n°3) 73 o : 805500490000003a0000000000001227… (CRC e5e3)
+1796690369.516 IRQ 195 après la trame (0x31 n°3) : haute (t+0 ms)
+1796690369.516 SPI> état 23 o : 80100007000000000000000000000000…
+1796690369.517 SPI< état 23 o : 00000000000000802000100000000700…
+1796690369.517 état après la trame (0x31 n°3) : 80200010000000070021008c4b000000
+1796690369.528 SPI> demande 0x13 (réponse 0x75 (0x31 n°3)) 11 o : 8013000b0000004b000000
+1796690369.538 SPI> lecture (réponse 0x75 (0x31 n°3)) 75 o : 00000000000000000000000000000000…
+1796690369.539 SPI< lecture (réponse 0x75 (0x31 n°3)) 75 o : 80d4004b00000000753a800000000000…
+1796690369.550 SEP> 0x32 moduleSerial2 64 o : 3a80000000000012274ff03683000020…
+1796690369.552 SEP< mot final TAG 0xfc TYPE 0x32 DATA 0x00000000
+1796690369.553 SEP< 0x32 moduleSerial2 18 o : 46353832313134304146465135375041…
+1796690369.553 SEP> 0x01 patchDone 0 o : 
+1796690369.554 SEP< mot final TAG 0xfc TYPE 0x01 DATA 0x00000000
+1796690369.555 SEP< 0x01 patchDone 0 o : 
+1796690369.555 SEP> 0x1f matchPolicy 0 o : 
+1796690369.556 SEP< mot final TAG 0xfc TYPE 0x1f DATA 0x00000000
+1796690369.556 SEP< 0x1f matchPolicy 2 o : 0505
+1796690369.557 SEP> 0x63 calibrationInfo 0 o : 
+1796690369.561 SEP< mot final TAG 0xfc TYPE 0x63 DATA 0x00000000
+1796690369.562 SEP< 0x63 calibrationInfo 28 o : 0300000000ac60410000000000000000…
+1796690369.563 0x63 n°1 (2e passe) : 0300000000ac60410000000000000000090000000300000003000000 (= macOS)
+1796690369.563 SEP> 0x63 calibrationInfo 0 o : 
+1796690369.566 SEP< mot final TAG 0xfc TYPE 0x63 DATA 0x00000000
+1796690369.567 SEP< 0x63 calibrationInfo 28 o : 0300000000ac60410000000000000000…
+1796690369.567 0x63 n°2 (2e passe) : 0300000000ac60410000000000000000090000000300000003000000 (= macOS)
+1796690369.568 VERDICT : 2e passe terminée, capteur au repos final de macOS (0x19, réveil, patch n°2 chargé, 0x5d/0x5c/0x6a/0x6f, 0x31/0x32, 0x01/0x1f ; 0x63 ×2 = référence macOS)
+1796690369.568 J26 : SEP> 0x03 commandStartEnroll, enroll_indata_v2_t 68 o FIDÈLE = 00000000e803000000000000100000004a32362d50524f42452d4e4f5441434d000000000000000000000000000000000000000000000000000000000000000000000000 (usingAuthToken 0, uid 1000, tokenLength 0x10, CredentialSet 16 o = SONDE marquée 'J26-PROBE-NOTACM', PAS un secret)
+1796690369.571 SEP< 0x03 : REFUSÉ (erreur GT 0xff) code=0x00000001 (lu à OOL +0x10) — la trame 0x03 est byte-exact VU (003329_08_A.bin, AUCUN champ DÉDUIT) donc un refus = refus de POLITIQUE (le SEP exige l'état ACM/verify_secret), PAS un refus de FORME ; comparer le code à la table d'erreurs du kext (TAG 0xff TYPE 0x03 PARAM 0x00 DATA 0x00000000)
+1796690369.572 B8 réponse 0x03 : 256 o
+1796690369.572   B8 réponse 0x03 +0x0000 : 00000000000000000000000000000000
+1796690369.572   B8 réponse 0x03 +0x0010 : 01000000000000000000000003000000
+1796690369.573   B8 réponse 0x03 +0x0020 : 00ac6041000000000000000009000000
+1796690369.573   B8 réponse 0x03 +0x0030 : 0300000003000000ccc531ad675c7ef9
+1796690369.574   B8 réponse 0x03 +0x0040 : ef62a3d27615eb72760d0e44aa669d76
+1796690369.574   B8 réponse 0x03 +0x0050 : 8b4d7ebd1805d752c1a46b98b295d93e
+1796690369.575   B8 réponse 0x03 +0x0060 : c0c782297966b4fd5d260aa64ce8bbdc
+1796690369.575   B8 réponse 0x03 +0x0070 : 83c2c8efe44059854018140705c4fa66
+1796690369.575   B8 réponse 0x03 +0x0080 : e4cba5287adbe7f8bedc11fd1220a534
+1796690369.576   B8 réponse 0x03 +0x0090 : 62206d36342b32d6173bda0d33de6bf8
+1796690369.576   B8 réponse 0x03 +0x00a0 : 69092edce97248944419a5a90046cd08
+1796690369.577   B8 réponse 0x03 +0x00b0 : 0e8e4c6a694f06ef89d3520bb02dabfc
+1796690369.577   B8 réponse 0x03 +0x00c0 : 085f19faf2f6ebc5493ce7106ff405bb
+1796690369.577   B8 réponse 0x03 +0x00d0 : c2c395aa79b24e868891271e6f688ec8
+1796690369.578   B8 réponse 0x03 +0x00e0 : 8049075cc4005d7318eb09a6ed95a85c
+1796690369.578   B8 réponse 0x03 +0x00f0 : 9fc99c7a074645dc2d7b6a8119aeff15
+1796690369.578 J26 : ARRÊT immédiat après lecture du 0x03 — AUCUN doigt, AUCUNE boucle de poses (le SEP n'est pas laissé en attente de capture).
+1796690369.599 capteur éteint (gpio0 196 = 0) : Ok(())
+1796690369.600 VERDICT : J26 sonde d'enrôlement : réponse au 0x03 FIDÈLE = REFUSÉ (erreur GT 0xff) code=0x00000001 (lu à OOL +0x10) — la trame 0x03 est byte-exact VU (003329_08_A.bin, AUCUN champ DÉDUIT) donc un refus = refus de POLITIQUE (le SEP exige l'état ACM/verify_secret), PAS un refus de FORME ; comparer le code à la table d'erreurs du kext (TAG 0xff TYPE 0x03 PARAM 0x00 DATA 0x00000000) ; verdict LU (ack 0xfc ou erreur 0xff + code) (AUCUN doigt, arrêt immédiat après lecture)
+=== identité + unlock (0x12) ===
+Dec 08 01:39:19 alarm kernel: sep_native soc:sep-native:   B12 make_system_keybag (instantané à la réponse) +0x020 : 00000000 00000000 00000000 00000000
+Dec 08 01:39:19 alarm kernel: sep_native soc:sep-native:   B12 make_system_keybag (instantané à la réponse) +0x030 : 00000000 000003e8 5740fe05 126f1653
+Dec 08 01:39:19 alarm kernel: sep_native soc:sep-native:   B12 make_system_keybag (instantané à la réponse) +0x040 : c9e75955 548655ac e9c707f1 00000000
+Dec 08 01:39:19 alarm kernel: sep_native soc:sep-native:   B12 make_system_keybag (instantané à la réponse) +0x050 : 00000000 00000000 00000580 41544144
+Dec 08 01:39:19 alarm kernel: sep_native soc:sep-native:   B12 make_system_keybag (instantané à la réponse) +0x060 : 5c050000 53524556 04000000 05000000
+Dec 08 01:39:19 alarm kernel: sep_native soc:sep-native:   B12 make_system_keybag (instantané à la réponse) +0x070 : 45505954 04000000 00000000 44495555
+Dec 08 01:39:19 alarm kernel: sep_native soc:sep-native: VERDICT sks make_system_keybag : marqué system (PARAM 0 ; longueur 0x58, drapeaux d'appel 0x0001, TAG 0x8d) : 0x0058000100058d12
+Dec 08 01:39:19 alarm kernel: sep_native soc:sep-native: sks change_lock_state : /dev/sep_sks attend la requête change_lock_state (0x74 o ; cible 0 = UNLOCK, handle keybag = neg_uid @0x60, blob = short name, PAS de credential ; A1 (replay VU 001769))
+Dec 08 01:39:19 alarm kernel: sep_native soc:sep-native: sks change_lock_state : requête acceptée (116 o ; handle_y 0x0000000000000001, neg_uid 0xfffffc18 = handle keybag, cible 0 = UNLOCK, blob short name 6 o ; horodatage 69658089 µs)
+Dec 08 01:39:19 alarm kernel: sep_native soc:sep-native: > sks change_lock_state (TAG fil 0x04) : 0x0074000000060412
+Dec 08 01:39:19 alarm kernel: sep_native soc:sep-native: sks change_lock_state > EP 0x12 TAG 0x04 TYPE 0x06 PARAM 0x00 DATA 0x00740000 ; A12 = 0x74 o (état 0, handle_y 0x0000000000000001, neg_uid 0xfffffc18 = handle keybag, cible 0 = UNLOCK, blob short name 6 o ; PAS de credential, replay VU 001769) ; aucun autre mot vers 0x12
+Dec 08 01:39:19 alarm kernel: sep_native soc:sep-native: keystore < EP 0x12 'sks' TAG 0x00 TYPE 0x01 PARAM 0x00 DATA 0xfffffc18 (sks : notification lock-change TAG 0x00 (déverrouillage, DATA = handle) ; EP ouvert ; champs sks op 0x00 txn 0x01 len 0xffff flag 0xfc18) : 0xfffffc1800010012
+Dec 08 01:39:19 alarm kernel: sep_native soc:sep-native: sks change_lock_state < NOTIF déverrouillage TAG 0x00 TYPE 0x01 DATA 0xfffffc18 (handle) : 0xfffffc1800010012
+Dec 08 01:39:19 alarm kernel: sep_native soc:sep-native: B12 après un mot (change_lock_state) : 1131 octet(s) non nul(s) sur 0x8000 ; en-tête version 0x50 total 0x9581729 offset 0x2067aacd opcode 0x2 fragment 0x4170b46
+Dec 08 01:39:19 alarm kernel: sep_native soc:sep-native: B12 en fin d'écoute (change_lock_state) : 1131 octet(s) non nul(s) sur 0x8000 ; en-tête version 0x50 total 0x9581729 offset 0x2067aacd opcode 0x2 fragment 0x4170b46
+Dec 08 01:39:19 alarm kernel: sep_native soc:sep-native: VERDICT sks change_lock_state : DÉVERROUILLÉ (NOTIF < TAG 0x00) : 0xfffffc1800010012
+Dec 08 01:39:19 alarm kernel: sep_native soc:sep-native: VERDICT keystore : skdl OUVERT sks OUVERT scrd OUVERT ; mots reçus pendant/avant l'écoute : skdl 0 sks 6 scrd 0 ; puis 0x73
+Dec 08 01:39:19 alarm kernel: sep_native soc:sep-native: keystore < EP 0x12 'sks' TAG 0x04 TYPE 0x01 PARAM 0x00 DATA 0xfffffc18 (autre (jamais vu) ; EP ouvert ; champs sks op 0x04 txn 0x01 len 0xffff flag 0xfc18) : 0xfffffc1800010412
+Dec 08 01:39:19 alarm kernel: sep_native soc:sep-native: keystore < EP 0x12 'sks' TAG 0x84 TYPE 0x06 PARAM 0x00 DATA 0x00640001 (sks : réponse RPC (TAG|0x80) ; attendue seulement après le get_capabilities d'allow_sks=2 ; EP ouvert ; champs sks op 0x04 txn 0x06 len 0x64 flag 0x1) : 0x0064000100068412
+Dec 08 01:39:27 alarm kernel: sep_native soc:sep-native: keystore (bilan) : ouverts skdl true sks true scrd true ; mots reçus skdl 0 sks 8 scrd 0
+VERDICT getcap : RÉPONDU (état 0, theirs 2 → négociée v2, condensé OK) mot 0x005c00010001cd12
+VERDICT setenv : ACCEPTÉ (PARAM 0, état 0 ; L 0x50, version d'en-tête 2, condensé OK) mot 0x005800000002aa12
+instantané de B12 (0x80 o) :
+  +0x000 : 50 00 00 00 ae bb e0 29 06 c4 e1 6c 28 a9 d1 8c
+  +0x010 : 89 d0 48 8b 02 00 00 00 c3 73 e7 03 01 00 00 00
+  +0x020 : 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  +0x030 : 00 00 00 00 e8 03 00 00 05 fe 40 57 53 16 6f 12
+  +0x040 : 55 59 e7 c9 ac 55 86 54 f1 07 c7 e9 00 00 00 00
+  +0x050 : 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  +0x060 : 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  +0x070 : 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+VERDICT sks create_keybag : handle=0x00000001 (PARAM 0 ; lu à OOL B +0x58, offset DÉDUIT) mot 0x005c000000038112
+instantané de B12 (0x80 o) :
+  +0x000 : 50 00 00 00 c2 e4 24 ab 9e cb 72 89 ad ec f2 a4
+  +0x010 : b3 26 77 64 02 00 00 00 ca 2f fd 03 01 00 00 00
+  +0x020 : 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  +0x030 : 00 00 00 00 e8 03 00 00 05 fe 40 57 53 16 6f 12
+  +0x040 : 55 59 e7 c9 ac 55 86 54 f1 07 c7 e9 00 00 00 00
+  +0x050 : 00 00 00 00 01 00 00 00 01 00 00 00 00 00 00 00
+  +0x060 : 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  +0x070 : 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+VERDICT sks copy_keybag : copié (PARAM 0 ; keybag sérialisé rendu) mot 0x05dc000000048212
+instantané de B12 (0x80 o) :
+  +0x000 : 50 00 00 00 67 c6 b0 c8 e0 31 38 f4 bd c4 bb 17
+  +0x010 : bd 1c 8c 9d 02 00 00 00 67 6f 02 04 01 00 00 00
+  +0x020 : 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  +0x030 : 00 00 00 00 e8 03 00 00 05 fe 40 57 53 16 6f 12
+  +0x040 : 55 59 e7 c9 ac 55 86 54 f1 07 c7 e9 00 00 00 00
+  +0x050 : 00 00 00 00 00 00 00 00 80 05 00 00 44 41 54 41
+  +0x060 : 00 00 05 5c 56 45 52 53 00 00 00 04 00 00 00 05
+  +0x070 : 54 59 50 45 00 00 00 04 00 00 00 00 55 55 49 44
+VERDICT sks make_system_keybag : marqué system (PARAM 0) mot 0x0058000100058d12
+instantané de B12 (0x80 o) :
+  +0x000 : 50 00 00 00 29 17 58 09 cd aa 67 20 3f 73 25 e5
+  +0x010 : 4e 98 33 0c 02 00 00 00 46 0b 17 04 01 00 00 00
+  +0x020 : 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  +0x030 : 00 00 00 00 e8 03 00 00 05 fe 40 57 53 16 6f 12
+  +0x040 : 55 59 e7 c9 ac 55 86 54 f1 07 c7 e9 00 00 00 00
+  +0x050 : 00 00 00 00 00 00 00 00 80 05 00 00 44 41 54 41
+  +0x060 : 00 00 05 5c 56 45 52 53 00 00 00 04 00 00 00 05
+  +0x070 : 54 59 50 45 00 00 00 04 00 00 00 00 55 55 49 44
+VERDICT sks change_lock_state : DÉVERROUILLÉ (NOTIF < TAG 0x00, handle 0xfffffc18) mot 0xfffffc1800010012
+instantané de B12 (0x80 o) :
+  +0x000 : 50 00 00 00 29 17 58 09 cd aa 67 20 3f 73 25 e5
+  +0x010 : 4e 98 33 0c 02 00 00 00 46 0b 17 04 01 00 00 00
+  +0x020 : 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  +0x030 : 00 00 00 00 e8 03 00 00 05 fe 40 57 53 16 6f 12
+  +0x040 : 55 59 e7 c9 ac 55 86 54 f1 07 c7 e9 00 00 00 00
+  +0x050 : 00 00 00 00 00 00 00 00 80 05 00 00 44 41 54 41
+  +0x060 : 00 00 05 5c 56 45 52 53 00 00 00 04 00 00 00 05
+  +0x070 : 54 59 50 45 00 00 00 04 00 00 00 00 55 55 49 44
+=== capteur + sonde 0x03 (0x08) ===
+Dec 08 01:39:27 alarm kernel: sep_native soc:sep-native: sbio : relais ouvert (allow_sbio_relay=1, allow_sbio_params=3, allow_sbio_bio=2) : 34 étape(s) dans l'ordre, de 0x17 à 0x63, puis UN 0x03 (E-ENROLL-START) et écoute seule
+Dec 08 01:39:29 alarm kernel: sep_native soc:sep-native: sbio E-ENROLL-START : envoi du 0x03 commandStartEnroll (allow_sbio_bio=2, 68 o fidèles : uid + CredentialSet SONDE marquée), une seule fois
+Dec 08 01:39:29 alarm kernel: sep_native soc:sep-native: sbio E-ENROLL-START < TAG 0xff TYPE 0x03 PARAM 0x00 DATA 0x00000000 : réponse NON conforme à un ack vide (B8 : 256 o remis au démon)
+Dec 08 01:39:29 alarm kernel: sep_native soc:sep-native: VERDICT sbio 0x03 (bio level 2) : REFUSÉ (erreur GT 0xff) code=0x00000001 — gate d'autorisation côté capteur (CredentialSet/ACM) ; ÉCOUTE seule, AUCUN doigt attendu
+sbiod rc=0 (0 = un verdict FERME lu : ack 0xfc OU erreur 0xff + code)
+=== xART (sepd) ===
+ sepd: store /var/lib/sepd-run-20261122-230441 (masters [2], lockers 4), dev /dev/sep_native, lockers served WITHOUT UUID
+ > seq 10 TYPE 0x00 PARAM 0x5a DATA 0x00000100 A 90 o : locker 407e94c4f60495b3f2fbf5a8a31ae719 SERVED WITHOUT UUID (90 o of 106)
+ > seq 11 TYPE 0x00 PARAM 0x5a DATA 0x00000100 A 90 o : locker 407e94c4f60495b3f2fbf5a8a31ae719 SERVED WITHOUT UUID (90 o of 106)
+ > seq 12 TYPE 0x00 PARAM 0x55 DATA 0x00000102 A 597 o : locker e01e3b5e2c38f5960968a4d52ae2b22b SERVED WITHOUT UUID (597 o of 613)
+ > seq 13 TYPE 0x00 PARAM 0x55 DATA 0x00000102 A 597 o : locker e01e3b5e2c38f5960968a4d52ae2b22b SERVED WITHOUT UUID (597 o of 613)
+ > seq 15 TYPE 0x00 PARAM 0x71 DATA 0x00000101 A 369 o : locker 2438821b3dc0faf876d7aad6ca4dc668 SERVED WITHOUT UUID (369 o of 385)
+ > seq 16 TYPE 0x00 PARAM 0x71 DATA 0x00000101 A 369 o : locker 2438821b3dc0faf876d7aad6ca4dc668 SERVED WITHOUT UUID (369 o of 385)
+ > seq 17 TYPE 0x00 PARAM 0x28 DATA 0x00000100 A 40 o : locker 9133c5d52d8f276460f2ff4851d26065 SERVED WITHOUT UUID (40 o of 56)
+ > seq 18 TYPE 0x00 PARAM 0x28 DATA 0x00000100 A 40 o : locker 9133c5d52d8f276460f2ff4851d26065 SERVED WITHOUT UUID (40 o of 56)
+store inchangé (0 SAVE) : service réactivable (rm /etc/sep-touchid/disabled ; reboot).
+journaux : /home/albert/Desktop/sep-touchid/logs/20261208-013915_j26-native-enroll-probe (sepd reste lancé, pid 4891 ; Ctrl-C pour finir ; power-cycle/reboot = Albert)
+RAPPEL : J26 est une SONDE (lecture de l'ack/refus du 0x03), PAS un enrôlement ; AUCUN doigt.
