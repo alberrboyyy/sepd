@@ -1,0 +1,1 @@
+J28-P1 (allow_sks=18) : create_keybag(type=0, « albert » uid=1000) PUIS change_secret(blob#1 ancien=a1a2a3a4a5a6 6 o NON VIDE, blob#2=S) PUIS verify_secret (si PARAM 0). gen_opt=0 arg1=0. SANS copy/make_system/unlock, SANS capteur.
