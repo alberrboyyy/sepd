@@ -4213,3 +4213,11 @@ hypothèses du journal précédent.
 ## 2026-12-08 — DÉCISION Albert : version de référence = macOS 13.5 (22G74)
 - Prochain DFU (si besoin) → **macOS 13.5** (IPSW signé d'après ipsw.me, téléchargé + sha256 vérifié, `pending/dfu_restore.sh` par défaut). macOS 27 abandonné (non utilisé).
 - **Le travail SEP se cale sur le firmware SEP du 13.5**, plus sur le 13.7.8. Conséquence : ce qui a été VU sur 13.7.8 (captures HV 2026-12-06, rejeux byte-exact create_keybag, enrôlement/match) reste une référence, mais **à revérifier sur 13.5** avant d'être tenu pour acquis (formes de messages, offsets, statuts). Kernel HV à ré-extraire du 13.5 (`macos/kernel.macho.13.5-…bak` existe déjà).
+
+## 2026-12-08 ~22:55 — capture hv-13_7_8-reuse-enroll-fresh en USB direct : panic rootvp (contexte de boot Asahi)
+- Trace : `traces/20261208-225451_hv-13_7_8-reuse-enroll-fresh` (USB direct, OOL 0x08/0x12/0x13 @0x8000, SKIP_CHAINLOAD après `catch_proxy.sh`).
+- VU : m1n1 attrapé = **v1.6.1** (m1n1 Asahi via backdoor, PAS le boot object du volume 13.7.8) ; noyau transféré OK en USB direct ;
+  macOS boote, SEP accepte IMG4 ; puis **`panic: rootvp not authenticated after mounting @bsd_init.c:953`**.
+- Confirme la cause racine du 2026-12-05 : contexte iBoot ≠ volume 13.7.8 SSV-OFF → panic. Version non en cause.
+- SEP avant panic : seulement EP 0xff/0xfe/0xfd (boot) + 1× 0x14 ; **0 message EP 0x13 (aucun SAVE xART)**, 0 sur 0x08/0x12.
+- Pour réussir : démarrer le Mac DIRECTEMENT sur le volume « Untitled » 13.7.8 (m1n1 v2.0.0-92 en boot object → proxy sans catcher). Albert ne peut pas changer le sélecteur actuellement.
