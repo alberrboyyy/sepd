@@ -4209,3 +4209,7 @@ hypothèses du journal précédent.
 - VU : « HV: No ECV supported » présent aussi dans la capture OK du 2026-12-06 → sans rapport. Interprété : perte d'octets sur le relais 4G pendant les gros transferts.
 - **SEP non touché** (macOS jamais lancé, CPU_CONTROL RUN=0) → fraîcheur anti-rejeu intacte.
 - Suite : refaire la capture en **USB direct** (PC ou Mac hôte local), pas via relais 4G. Pont Erdem : une ancienne copie de socat occupait les ports (« Address already in use ») → `pkill socat` avant relance.
+
+## 2026-12-08 — DÉCISION Albert : version de référence = macOS 13.5 (22G74)
+- Prochain DFU (si besoin) → **macOS 13.5** (IPSW signé d'après ipsw.me, téléchargé + sha256 vérifié, `pending/dfu_restore.sh` par défaut). macOS 27 abandonné (non utilisé).
+- **Le travail SEP se cale sur le firmware SEP du 13.5**, plus sur le 13.7.8. Conséquence : ce qui a été VU sur 13.7.8 (captures HV 2026-12-06, rejeux byte-exact create_keybag, enrôlement/match) reste une référence, mais **à revérifier sur 13.5** avant d'être tenu pour acquis (formes de messages, offsets, statuts). Kernel HV à ré-extraire du 13.5 (`macos/kernel.macho.13.5-…bak` existe déjà).
