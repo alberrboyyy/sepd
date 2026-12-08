@@ -91,3 +91,34 @@ s'applique pareil : l'époque de cet enrôlement est périmée (compteur avancé
   déterminer sans le firmware », pas « mathématiquement impossible ».
 - Route B n'est pas garantie : le verrou 2 (acceptation d'origine macOS) est non testé.
 - Aucun acquis n'est perdu par un `/clear` : git + mémoire + ce doc tiennent la carte.
+
+## 7. L'espace COMPLET des issues pour Touch ID sous Linux
+
+### A. Voies MURÉES (prouvé, ou par conception)
+1. **Enrôlement natif-pur** → mur `0x03` (autorisation). Confirmé J20→J29.
+2. **Matching logiciel sur l'AP (lire les images brutes du capteur, façon libfprint)** → MUR PAR CONCEPTION. Le capteur
+   est **marié en usine au SEP** (secret d'appariement ; c'est l'« Error 53 » quand on change un capteur). Il
+   authentifie le SEP et ne livre ses images que **chiffrées** vers le SEP. Notre AP ne fait que **relayer du
+   chiffré** : il ne peut ni se faire passer pour le SEP (pas le secret d'appariement) ni extraire la clé de session
+   (elle vit dans le SEP). → le capteur n'est PAS un lecteur générique ; pas de match logiciel côté Linux.
+3. **Forger/injecter un gabarit** → gabarit signé (SIGN/HMCK sous clé d'appareil), non falsifiable (classe du `-11`). Mur.
+4. **Mode d'enrôlement sans passcode** → n'existe pas (macOS exige un passcode posé avant d'autoriser Touch ID).
+
+### B. Voies CONDITIONNELLES (filets réels)
+5. **Route B** : enrôler sous macOS → servir l'époque fraîche → matcher sous Linux. Conditions : **DFU** + fraîcheur +
+   acceptation d'origine non testée (§4).
+6. **Matcher l'enrôlement EXISTANT** (sous-cas de B, sans réenrôler) → même contrainte fraîcheur/DFU (§4bis).
+
+### C. Leviers natifs restants, FAIBLE valeur
+7. `change_secret` `gen_opt`/`arg1` (Hail Mary ; `gen_opt` = rotation clé système d'appareil, pas un passcode).
+8. **Poser la chaîne pré-`0x03` complète nativement** (`device_state_transition` 0x18 + reste, jamais tenté) → seul
+   levier *expérimental* natif inexploré, mais bute très probablement sur le même `verify_secret`/passcode (muré).
+
+### D. Échappatoire PRAGMATIQUE (hors capteur intégré)
+9. **Lecteur d'empreinte USB externe + libfprint** → empreinte sous Linux trivialement. Ce n'est PAS Touch ID (pas le
+   capteur du Mac), mais si le but réel est « login par empreinte sur Linux », c'est la voie immédiate et sûre.
+
+### Synthèse
+Pour le **vrai** Touch ID intégré : seules B (5/6) sont vivantes, au prix d'un **DFU**. Le natif-pur (1) est muré, et
+2/3/4 le sont **par conception** (appariement usine capteur↔SEP, signature des gabarits). 8 est le dernier doute natif
+honnête (faible espérance). 9 est la solution si « empreinte sous Linux » suffit sans exiger LE capteur du Mac.
