@@ -876,6 +876,11 @@ pub const OP_CHANGE_SECRET: u8 = 0x07;
 /// Transaction counter of change_secret in A2 (allow_sks=11): getcap 1, set_env 2, create 3, copy 4, make_system 5,
 /// change_secret **6** (then change_lock_state is 7).
 pub const CS_TXN: u8 = 0x06;
+/// J27 (allow_sks=18): the MINIMAL set-pass chain of `sks_keybag_unlock.md` §13.7 skips copy_keybag /
+/// make_system_keybag / change_lock_state, so change_secret shifts down to the 4th transaction: getcap(1), set_env(2),
+/// create_keybag(3), **change_secret(4)**, verify_secret(5). The OOL body is byte-identical to the CS_TXN one
+/// (`encode_change_secret`); only the ring-word TYPE differs (the counter is NOT in the digested OOL bytes).
+pub const CS_TXN_J27: u8 = 0x04;
 /// Discriminant (wire 0x54) = **1** (VU: builder forces variant 1 → the 4-blob codec, §7.1/§7.2).
 pub const CS_DISCRIMINANT: u32 = 1;
 /// flag/sub-selector (wire 0x60). §7.2 marks its ROLE INTERPRÉTÉ; we emit 0 and the gate requires 0 (fail-closed).
@@ -912,6 +917,23 @@ pub struct ChangeSecretBlobs<'a> {
 /// The change_secret request word for a given body length (txn = CS_TXN = 6).
 pub const fn change_secret_word(body_len: usize) -> Word {
     Word::new(EP_SKS, OP_CHANGE_SECRET, CS_TXN, 0, (body_len as u32) << 16)
+}
+
+/// The change_secret request word for a given body length AND transaction counter. J27 (allow_sks=18) uses
+/// `CS_TXN_J27` (4) because its minimal chain has no copy/make_system/change_lock_state; the A2 levels use `CS_TXN`
+/// (6). MUST be used for BOTH the emitted word AND the reply matcher (`is_change_secret_reply_txn`).
+pub const fn change_secret_word_txn(body_len: usize, txn: u8) -> Word {
+    Word::new(EP_SKS, OP_CHANGE_SECRET, txn, 0, (body_len as u32) << 16)
+}
+
+/// Writes the keybag `handle` (u64, wire 0x58) into a checked change_secret request of `used_len` bytes and recomputes
+/// the v2 digest over the used bytes. J27 (allow_sks=18) calls this at send time to bind change_secret to the handle
+/// `create_keybag` returned (§13.7 step 3: "SUR CE HANDLE"), never inventing it — same discipline as `finalize_mskb`.
+/// `handle` is the create reply handle sign-extended to u64 by the caller. `used_len` is the variable frame length.
+pub fn finalize_change_secret(b: &mut [u8], used_len: usize, handle: u64) {
+    b[OFF_CS_HANDLE..OFF_CS_HANDLE + 8].copy_from_slice(&handle.to_le_bytes());
+    let d = frame_digest(&b[..used_len], HDR_VERSION_V2, OFF_STATE, used_len).unwrap_or([0; DIGEST_LEN]);
+    b[OFF_DIGEST..OFF_DIGEST + DIGEST_LEN].copy_from_slice(&d);
 }
 
 /// Builds the change_secret body (discriminant 1, 4 blobs, trailing generation_option) for OUR native keybag. `handle`
@@ -1017,6 +1039,12 @@ pub fn is_change_secret_reply(w: &Word) -> bool {
     w.ep == EP_SKS && w.tag & 0x80 != 0 && w.ty == CS_TXN
 }
 
+/// `true` iff `w` is a paired reply to change_secret with transaction counter `txn` (EP 0x12, TAG bit 7, TYPE = txn).
+/// J27 (allow_sks=18) pairs on `CS_TXN_J27` (4); the A2 levels pair on `CS_TXN` (6).
+pub fn is_change_secret_reply_txn(w: &Word, txn: u8) -> bool {
+    w.ep == EP_SKS && w.tag & 0x80 != 0 && w.ty == txn
+}
+
 // --- verify_secret (TAG fil 0x21) — enregistre le credential 16 o + vérifie un secret 6 o sur NOTRE keybag ---------
 // Grille VU trace enroll seq 3319 (`acm_token.md` §7.3), corps 0x8c après l'en-tête IPC v2 0x54 : op 1 @0x54, handle_y
 // u64 @0x58, neg_uid u32 @0x60, blob#1 {len,secret 6 o} @0x64/0x68, blob#2 {len,credential 16 o} @0x70/0x74, 2× u32 0
@@ -1056,6 +1084,11 @@ pub const VS_TXN: u8 = 8;
 /// TYPE differs (the counter is NOT in the digested OOL bytes). The caller selects VS_TXN vs VS_TXN_NO_CS by level.
 pub const VS_TXN_NO_CS: u8 = 7;
 
+/// J27 (allow_sks=18): verify_secret transaction counter in the MINIMAL set-pass chain of `sks_keybag_unlock.md`
+/// §13.7 (getcap 1, set_env 2, create_keybag 3, change_secret 4, **verify_secret 5**) — no copy/make_system/
+/// change_lock_state. The OOL body is byte-identical to the VS_TXN one; only the ring-word TYPE differs.
+pub const VS_TXN_J27: u8 = 5;
+
 const _: () = assert!(VS_TXN_NO_CS + 1 == VS_TXN);
 
 /// The verify_secret request word for a given transaction counter. Fixed DATA 0x008c0000.
@@ -1084,6 +1117,20 @@ pub fn encode_verify_secret(f: &KeybagFields, handle_y: u64, neg_uid: u32, secre
     let d = frame_digest(&b, HDR_VERSION_V2, OFF_STATE, VS_LEN).unwrap_or([0; DIGEST_LEN]);
     b[OFF_DIGEST..OFF_DIGEST + DIGEST_LEN].copy_from_slice(&d);
     Ok(b)
+}
+
+/// Writes the keybag handle into a checked verify_secret request and recomputes the v2 digest. J27 (allow_sks=18)
+/// calls this at send time to bind verify_secret to the handle `create_keybag` returned (§13.7 step 4: "SUR CE
+/// HANDLE"), never inventing it — same discipline as `finalize_mskb`. The create handle is plugged into BOTH wire
+/// fields the two grilles call "keybag handle": `handle_y` (0x58, u64, §13.5) AND `neg_uid` (0x60, u32, §6.2), because
+/// the sources disagree on which field the SEP reads and in J27 the ONLY keybag in play is the one create returned —
+/// so whichever field matters, it carries that handle. `handle` = create reply handle sign-extended to u64;
+/// `neg_uid` = the same handle truncated to u32. OFFSET/field choice is a documented probe decision (§13.8 open).
+pub fn finalize_verify_secret(b: &mut [u8; VS_LEN], handle: u64, neg_uid: u32) {
+    b[OFF_VS_HANDLE_Y..OFF_VS_HANDLE_Y + 8].copy_from_slice(&handle.to_le_bytes());
+    b[OFF_VS_NEGUID..OFF_VS_NEGUID + 4].copy_from_slice(&neg_uid.to_le_bytes());
+    let d = frame_digest(b, HDR_VERSION_V2, OFF_STATE, VS_LEN).unwrap_or([0; DIGEST_LEN]);
+    b[OFF_DIGEST..OFF_DIGEST + DIGEST_LEN].copy_from_slice(&d);
 }
 
 /// What the kernel gate reads back from a verify_secret request (journal only).

@@ -883,3 +883,146 @@ voudrait re-désenvelopper devra ré-exécuter kc_wrap d'abord, ou poser un keyb
 *Analyste, 2026-12-07. Round-trip matériel n=1 ; protocole/forme uniquement, aucun octet de secret extrait (matière =
 nos 32 o 0x5a). Liens : §11 (kc_wrap keyclass 7 accepté, n=1) ; §10 / §10.2 (aller-retour wrap/unwrap sous macOS) ;
 §8 (unlock natif).*
+
+---
+
+## §13 (2026-12-08) — `create_keybag` 0x01 : table des `type`, et VERDICT « keybag user + secret clair choisi » pour J27
+
+Agent reverseur (ALARM, Opus 4.8, capstone, **hors-ligne, lecture seule**). **Question bornée** : peut-on CRÉER
+nativement un keybag « user » (porteur de passcode) avec un **secret EN CLAIR choisi par nous**, tel que
+`verify_secret` (0x21) l'accepte (PARAM 0) et enregistre une credential 16 o choisie — **sans blob escrow chiffré et
+sans session de login macOS** ? `source: kext` = `macos/kernel.macho` (fileset 13.7.8 / kexts 27.2.1, bundles
+`AppleSEPKeyStore` + `AppleCredentialManager`). `source: trace` = `traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll`
+(déjà reversée §6). **Convention** : **VU** = lu au désassemblage (adresse/symbole/immédiat/registre) ou octet de trace ;
+**DÉDUIT** = interprété d'après noms/flot/politique ; **INCONNU** = non tranché par ces sources. Rien `vérifié`, aucun
+octet de secret/credential/clé/uuid extrait, rien envoyé au SEP, aucun `driver/` modifié.
+
+### §13.1 Chaîne `create_keybag` → builder → submit — VU
+- `AppleKeyStore::create_keybag(u64 y, uint type, const u8* b1, uint l1, const u8* b2, uint l2, int* out, int last)`
+  @0xfffffe00099595c0 = **thunk** qui réordonne les args et appelle `__ipc_create_keybag_v1` @0xfffffe000996d764 (VU).
+- Builder v1 submit : `mov w1, #1 ; mov x17, #0x392e ; blraa x19, x17` @0xfffffe000996d844 → **TAG fil EP 0x12 = 0x01** (VU).
+- Il existe un `__ipc_create_keybag_v2` @0xfffffe000996d8d0 (submit aussi TAG 0x01, mais pose **état=2** et porte **plus
+  de champs** : 2e couple de scalaires + 2 blobs décalés). `create_keybag` (C++) n'appelle **que v1** (VU). v2 = variante
+  d'un autre chemin (non emprunté par la méthode `create_keybag`).
+- Codec `_code_ipc_create_keybag` @0xfffffe0009975a5c (VU) : branche sur le mot d'état `[+0x50]` (0/1/2). La branche
+  **état==1** (celle de v1) sérialise **dans l'ordre** : `__lword +0x58`, `__word +0x60`, `__word +0x64`,
+  `__blob +0x68/+0x70`, `__blob +0x78/+0x80`, puis `__word +0x84` — **DEUX blobs** (VU @0xfffffe0009975cc8..0xfffffe0009975d00).
+
+### §13.2 Gabarit struct OOL de `create_keybag` v1 (état=1) — VU
+En-tête IPC 0x50 o (via `__ipc_msg_process_extended_header`), puis corps :
+
+| off. struct | prim. | champ | valeur captée (compte neuf, trace §6.4-B) | statut |
+|---|---|---|---|---|
+| +0x50 | word | état/variante | **1** | VU |
+| +0x58 | lword | **handle `y`** (session/lot parent) | u64 session | VU champ |
+| +0x60 | word | **`type`** (= arg x2 de `create_keybag`) | **0** | VU champ + VU valeur (trace) |
+| +0x64 | word | **arg `last`** (= dernier int) | **-1** (= « alloue un handle neuf ») | VU champ + VU valeur |
+| +0x68/+0x70 | blob | **blob#1 {ptr,len}** | = **short name** du compte (ASCII, NON secret) | VU |
+| +0x78/+0x80 | blob | **blob#2 {ptr,len}** | **vide (len=0)** — aucun import, aucun secret | VU |
+| +0x84 | word | `*out` (handle rendu, côté réponse) | handle attribué (ex. -502) | VU |
+
+### §13.3 Table des `type` de `create_keybag` — VU / INCONNU (point dur)
+- **`type` est un SCALAIRE fourni par l'userland** (keystored/securityd), pas une constante du kext : au site d'appel
+  unique (dispatch userclient @0xfffffe000996a01c) `w2 = [sp+0xa0]`, lu des scalaires de la requête externe (VU). Le kext
+  **ne valide ni ne mappe** ce `type` (aucun `switch`, aucune borne) — il le recopie verbatim dans `+0x60` et le soumet
+  au SEP. **L'interprétation du `type` est donc 100 % SEP-interne.**
+- **Le binaire ne contient AUCUN énum nommé de type de keybag** (pas de `kAppleKeyStoreUserBag`/`…DeviceBag`/`…BackupBag`,
+  pas de `kb_type`/`bag_type` en chaîne). → **impossible d'établir VU la correspondance valeur↔classe** (system / device /
+  user / backup / recovery). **INCONNU** hors-ligne.
+- **Seule valeur VU** : `type = 0` est ce que macOS passe pour le **keybag du compte à l'ouverture de session** (existant
+  ET neuf — §6.4). Ce keybag est **ensuite** marqué « system » par un op SÉPARÉ `make_system_keybag` (TAG 0x0d) ; « system »
+  n'est donc **pas** une valeur de `type` à la création mais un **marquage a posteriori**. DÉDUIT : `type=0` = le keybag
+  « ordinaire » de session/compte ; les autres valeurs ne sont pas observées.
+- **Conséquence pour la question « quelle valeur = user porteur de passcode »** : **il n'y a pas de `type` qui, seul, crée
+  un keybag user AVEC passcode.** `create_keybag` (toute valeur de `type`) **ne pose JAMAIS de secret** : ses deux blobs
+  observés = short name + vide (§13.2). Le secret/credential entre par d'**autres** ops (0x07/0x21/0x41), jamais par 0x01.
+
+### §13.4 Q4 — re-balayage de la table d'ops : y a-t-il un « set initial secret » ? — VU : NON
+Liste complète des builders `__ipc_*` de `AppleSEPKeyStore` relevée (ksyms). Côté passcode/secret, il n'existe que :
+`create_keybag` v1/v2 (0x01, **pas de secret**), `change_secret_v1` (TAG fil **0x07**, submit `mov w1,#7` @0xfffffe000996e1bc),
+`verify_secret_v1` (TAG **0x21**, submit `mov w1,#0x21` @0xfffffe0009970d5c), `change_lock_state` (0x04),
+`device_state_transition` (0x18), `authentication_token_create/verify` (**TAG 0x1c / 0x1d** — VU, résout le point ouvert
+`acm_token.md` §6). **Aucun op « pose du secret initial » distinct de `change_secret` 0x07.** (Pour info : `kc_wrap`=0x08
+confirmé via submit, mais hors sujet secret.)
+
+### §13.5 `verify_secret` (0x21) — gabarit, et condition exacte de PARAM 0 — VU struct / DÉDUIT politique
+Builder `__ipc_verify_secret_v1` @0xfffffe0009970c7c (VU). Corps OOL (après en-tête 0x50) :
+
+| off. struct | prim. | champ | statut |
+|---|---|---|---|
+| +0x50 | word | état = **1** | VU |
+| +0x58 | lword | **handle keybag** | VU |
+| +0x60 | word | scalaire (option/flags) | VU |
+| +0x68/+0x70 | blob | **blob#1 = secret/passcode** {ptr,len} | VU |
+| +0x78/+0x80 | blob | **blob#2 = credential 16 o** {ptr,len} | VU |
+| +0x88 | lword | scalaire (u64) | VU |
+| +0x90 | — | `*out` (recopié en réponse) | VU |
+
+- **Le kext ne vérifie ni longueur ni format** des deux blobs : `verify_password`/`secretFromInput` recopient
+  `getBytesNoCopy`/`getLength` **verbatim** (VU, déjà établi `native_credential_blob.md` Q1). → **côté AP, nos octets bruts
+  de longueur libre sont acceptés** ; le 16 o n'est imposé que par la couche ACM, pas par le keystore.
+- **Condition de PARAM 0 (DÉDUIT, SEP/ACM-interne)** : blob#1 (secret) doit **valider contre le passcode DÉJÀ posé sur le
+  keybag** (comparaison/dérivation SEP) ; la credential blob#2 est **posée verbatim par l'AP** et **associée/enregistrée
+  SI le secret valide** — elle n'est **pas** confrontée à un objet SEP pré-scellé (aucun chemin AP-lisible ne la traite
+  comme MAC/sortie SEP ; cf. `native_credentialset.md` verdict B). Donc réponse à Q3 = **(b) enregistrée verbatim**, pas
+  (a) validée — **MAIS sous condition que le secret blob#1 valide**.
+- **Preuve du gate « passcode déjà posé »** — VU (chaînes `kernel.macho`, bundle ACM) :
+  `kACMCredentialTypePasscodeValidated ignored, passcode must be set.`,
+  `… keybag UUID does not match.`, `… kACMPasscodeValidatedFlagDeviceOrSessionKeybag not set.`,
+  `… passcode must not be set.` → une credential « passcode validé » est **IGNORÉE** si (i) aucun passcode n'est posé sur
+  le keybag, et (ii) l'UUID du keybag ne correspond pas. **VU strings / DÉDUIT politique.**
+- **Recoupement matériel (déjà acquis, non re-prouvé)** : sur notre keybag natif SYSTEM **sans passcode**, `verify_secret`
+  rend **-5** et `change_secret` rend **-13** (statuts firmware SEP dans le PARAM). Cohérent avec le gate ci-dessus
+  (« pas de secret valide » / « veut changer un secret existant »).
+
+### §13.6 VERDICT central (Q2) — secret user AP-fourni-en-clair : **INCERTAIN, penche IMPOSSIBLE sur les classes testées**
+**Le mur n'est PAS un escrow cryptographique exigé par le kext** (le kext transporte nos octets bruts, aucun wrap/format —
+VU §13.5 & `native_credential_blob.md`). **Le mur est une POLITIQUE SEPOS en œuf-et-poule** :
+
+1. Pour que `verify_secret` rende **PARAM 0**, il faut **un passcode DÉJÀ posé** sur le keybag (VU strings §13.5 ;
+   recoupé -5 matériel).
+2. `create_keybag` (0x01) **ne pose aucun secret** (blobs = short name + vide, quelle que soit la valeur de `type` — VU
+   trace §13.2/§13.3). Il n'existe **aucun op « créer keybag user + passcode » en une étape**.
+3. Le seul op qui pose un secret, `change_secret` (0x07), transporte bien **nos octets clairs choisis** (VU grille §7) —
+   mais **macOS ne l'emprunte JAMAIS** (0x07 absent de toute la capture) et il a rendu **-13** sur notre classe de keybag
+   (macOS pose l'autorité d'unlock via `fv_unwrap_vek` 0x41 = VEK/KEK FileVault **scellés, propres au volume APFS, lus du
+   disque** → secrets, absents sous Linux : mur dur §5/§6).
+
+→ **Donc** : un secret « en clair choisi par nous » est **structurellement accepté par le kext**, mais **faire que le SEP
+le POSE puis le RECONNAISSE** (acceptation de `change_secret` 0x07 sur la bonne classe de keybag, puis `verify_secret`
+PARAM 0) est **SEP-interne et, sur les classes qu'on sait fabriquer nativement, actuellement REFUSÉ (-13/-5)**. Ce n'est
+pas (A) acquis, ce n'est pas (C) un mur crypto escrow ; c'est **(B) une barrière de politique, non tranchable hors-ligne**.
+La surprise J24 (kc_wrap keyclass 7 accepté sans passcode) montre que ce type de gate **peut céder de façon imprévisible**
+→ **seul le matériel tranche** (classe neuve → go d'Albert).
+
+### §13.7 Si « possible » : séquence J27 à tester (NON codée) — pour trancher le point (B)
+Objectif : vérifier si `change_secret` 0x07 accepte un secret clair choisi sur un keybag `type=0`, puis si `verify_secret`
+0x21 rend PARAM 0 avec ce même secret. **1er run de classe neuve → go Albert ; fail-closed ; filet DFU + backup.**
+
+1. (acquis) `open 0x12` + `get_capabilities` 0x4d + `set_env` 0x2a.
+2. **`create_keybag` 0x01** (v1, état=1) : `+0x58`=handle session, `+0x60` **type=0**, `+0x64`=**-1** (alloue),
+   `+0x68/+0x70`=blob#1 = **un short name choisi** (ASCII, non secret), `+0x78/+0x80`=**vide**. Lire le handle rendu (`+0x84`).
+   → attendu : PARAM 0 + handle (ex. négatif).
+3. **`change_secret` 0x07** sur ce handle : poser **nos octets de secret CLAIR choisis** en blob (grille §7 : handle `+0x78`,
+   secret courant vide/len0, **nouveau secret** dans le couple blob approprié). → **test décisif n°1** : PARAM 0 (posé) vs
+   **-13** (refus de classe) comme sur le keybag SYSTEM.
+4. **`verify_secret` 0x21** sur ce handle : blob#1 = **le même secret clair**, blob#2 = **16 o choisis** (ou vides si on
+   teste d'abord sans credential). → **test décisif n°2** : PARAM 0 (reconnu, credential enregistrée) vs **-5**.
+5. Si 3 et 4 rendent PARAM 0 → le keybag porte un secret clair à nous ⇒ enchaîner `0x03 commandStartEnroll` (EP 0x08)
+   et observer si l'enroll-gate cède (J26 rendait TAG 0xff code=1 **sans** contexte credential).
+
+**Variante à tenter en parallèle** si 0x07 refuse (-13) : tester `create_keybag` avec un **`type` ≠ 0** (balayage de petites
+valeurs ± ; valeurs INCONNU, le kext ne borne pas) pour voir si une autre classe de keybag accepte `change_secret`.
+C'est de la **sonde de politique SEP**, à faire une valeur à la fois, fail-closed.
+
+### §13.8 Points ouverts (honnêtes)
+- Correspondance `type`↔classe de keybag (user/device/backup…) : **INCONNU** (aucun énum nommé dans le binaire ;
+  seule valeur VU = `type=0` du keybag de session).
+- `change_secret` 0x07 accepté sur un keybag `type=0` frais (sans FileVault) : **INCONNU** (jamais testé ; -13 sur SYSTEM).
+- `verify_secret` 0x21 PARAM 0 avec secret clair + credential 16 o choisis, hors ACM/FileVault : **INCONNU** (gate
+  « passcode must be set » + UUID-match = politique SEP/ACM).
+- La credential 16 o est enregistrée verbatim **à condition** que le secret valide (DÉDUIT) — l'acceptation finale reste SEP.
+
+*Reverseur, 2026-12-08. Protocole/forme uniquement ; aucun octet de secret/credential/clé/uuid extrait ; rien `vérifié`
+(seul le matériel tranche) ; aucun code Apple copié. Liens : §6 (séquences captées), §7 (grille 0x07), §11/§12 (J24/J25),
+`native_credential_blob.md`, `native_credentialset.md`, `native_passcode_fv.md`, `acm_token.md`.*

@@ -700,6 +700,12 @@ pub enum ChangeSecretVerdict {
 }
 
 pub fn change_secret_verdict(rec: &[u8]) -> Result<(ChangeSecretVerdict, u64, Vec<u8>), String> {
+    change_secret_verdict_txn(rec, sks_keybag::CS_TXN)
+}
+
+/// Like `change_secret_verdict` but pairs the reply on an explicit transaction counter. J27 (allow_sks=18) uses
+/// `CS_TXN_J27` (4, the minimal set-pass chain); the A2 levels use `CS_TXN` (6).
+pub fn change_secret_verdict_txn(rec: &[u8], txn: u8) -> Result<(ChangeSecretVerdict, u64, Vec<u8>), String> {
     let (kind, raw, snap) = sks_ipc::decode_outcome(rec).map_err(|e| format!("enregistrement change_secret illisible : {e}"))?;
     let snap = snap.to_vec();
     let v = match kind {
@@ -708,8 +714,8 @@ pub fn change_secret_verdict(rec: &[u8]) -> Result<(ChangeSecretVerdict, u64, Ve
         _ => {
             let w = Word::decode(raw);
             let rw = sks_keybag::reply_word(&w);
-            if !sks_keybag::is_change_secret_reply(&w) {
-                ChangeSecretVerdict::Refus(format!("mot {raw:#018x} non apparié (EP/TAG bit 7/TYPE 0x06)"))
+            if !sks_keybag::is_change_secret_reply_txn(&w, txn) {
+                ChangeSecretVerdict::Refus(format!("mot {raw:#018x} non apparié (EP/TAG bit 7/TYPE {txn:#04x})"))
             } else if rw.status == 0 {
                 ChangeSecretVerdict::SecretPosted
             } else {

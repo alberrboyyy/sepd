@@ -48,6 +48,12 @@
 //!   sks_setenv run … --enroll-probe (J26, allow_sks=17) = EXACTLY the --unlock A1 chain (identity + change_lock_state unlock,
 //!       NO change_secret) = the keystore HALF only (6 records, exit 0 iff keybag UNLOCKED). The faithful 0x03 commandStartEnroll
 //!       and its ack-0xfc / error-0xff read happen on EP 0x08, driven by `sbiod run --upto enroll-probe --uid N` in the same boot.
+//!   sks_setenv run … --enroll-setpass (J27, allow_sks=18) = the MINIMAL set-pass chain (sks_keybag_unlock.md §13.7):
+//!       create_keybag(type=0) then change_secret(OUR 6-byte clear secret) then (only if change_secret posted)
+//!       verify_secret(same 6-byte secret + a 16-byte probe credential), both ON THE HANDLE create_keybag returned (the
+//!       kernel plugs it, re-digests). NO copy_keybag, NO make_system_keybag, NO change_lock_state, NO sensor/0x08.
+//!       --secret (exactly 6 bytes), --cred16 / --token (16 bytes). 5 records. exit 0 iff BOTH verdicts were READ
+//!       (a change_secret −13 skips verify_secret and is a coherent stop); exit 1 on an incoherent/silent/not-sent word.
 //! LKB (the J12 load_keybag userland values): REQUIRED --uuid HEX32 and --uid N. NOTE: the real load_keybag blob is a
 //!     serialized keybag (~0x678 bytes, reverse 2026-12-06), not a 16-byte uuid — this J12 frame is the old skeleton.
 //! CHAMPS: --clock monotonic|boottime|realtime (default monotonic) | --ts-us N ; --uniqueid N (default 0) ;
@@ -69,7 +75,7 @@ use sep_proto::sks_keybag::{self as proto_kb, UUID_LEN};
 use sep_proto::sks_nulldkey as proto_nd;
 use sep_proto::sks_setenv as proto_se;
 use sks_setenv::{
-    change_lock_state_verdict, change_secret_verdict, copykeybag_verdict, createkeybag_sweep_verdict, createkeybag_verdict,
+    change_lock_state_verdict, change_secret_verdict, change_secret_verdict_txn, copykeybag_verdict, createkeybag_sweep_verdict, createkeybag_verdict,
     describe_change_lock_state, describe_change_lock_state_verdict, describe_change_secret, describe_change_secret_verdict,
     describe_copykeybag, describe_copykeybag_verdict, describe_createkeybag, describe_createkeybag_verdict, describe_getcap,
     describe_getcap_verdict, describe_loadkeybag, describe_loadkeybag_verdict, describe_mskb, describe_mskb_standalone,
@@ -77,7 +83,7 @@ use sks_setenv::{
     describe_kc_unwrap_verdict, describe_kc_wrap_verdict, describe_setenv, describe_setenv_verdict, describe_verify_secret_verdict, getcap_fields,
     getcap_verdict, kc_unwrap_verdict, kc_wrap_verdict, keybag_fields,
     loadkeybag_verdict, mskb_after_copy_verdict, mskb_std_verdict, mskb_verdict, nulldkey_fields, nulldkey_verdict,
-    scrd_context_verdict, setenv_fields, setenv_verdict, verify_secret_verdict, CdhashMode, ChangeLockStateVerdict,
+    scrd_context_verdict, setenv_fields, setenv_verdict, verify_secret_verdict, CdhashMode, ChangeLockStateVerdict, ChangeSecretVerdict,
     KcUnwrapVerdict, KcWrapVerdict, KeybagUserland, MskbVerdict, NulldkeyVerdict, ScrdContextVerdict, SetenvVerdict, VerifySecretVerdict,
 };
 use std::fs::{self, OpenOptions};
@@ -181,6 +187,13 @@ struct Opts {
     /// commandStartEnroll and its ack/error read happen on EP 0x08, driven by `sbiod run --upto enroll-probe` in the same
     /// boot (kernel allow_sks=17 + allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=2). 6 outcome records like --unlock.
     enroll_probe: bool,
+    /// J27 (allow_sks=18): the native "set a clear passcode on a FRESH type=0 keybag" probe (sks_keybag_unlock.md
+    /// §13.7). It runs the MINIMAL chain — create_keybag(type=0) then change_secret(OUR 6-byte clear secret) then (only
+    /// if change_secret posted) verify_secret(same secret + a 16-byte probe credential) — with NO copy_keybag, NO
+    /// make_system_keybag, NO change_lock_state, NO sensor/0x08/0x03/finger. change_secret and verify_secret run ON THE
+    /// HANDLE create_keybag returned (the kernel plugs it, re-digests). exit 0 iff BOTH verdicts were READ (a −13 on
+    /// change_secret skips verify_secret and is a coherent stop); exit 1 on an incoherent/silent/not-sent word.
+    enroll_setpass: bool,
     /// J21: the 16-byte credential/token presented in verify_secret (and, in phase 2, in 0x03/0x27). USERLAND, AP-chosen.
     /// Default = `DEFAULT_TOKEN` (fixed non-zero example, flagged). `--token HEX` (32 hex) overrides.
     token: Option<[u8; proto_kb::VS_CRED_LEN]>,
@@ -272,6 +285,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         enroll_kcwrap: false,
         enroll_roundtrip: false,
         enroll_probe: false,
+        enroll_setpass: false,
         token: None,
         bio: None,
         secret: None,
@@ -322,9 +336,10 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--enroll-kcwrap" => o.enroll_kcwrap = true,
             "--enroll-roundtrip" => o.enroll_roundtrip = true,
             "--enroll-probe" => o.enroll_probe = true,
-            "--token" => {
+            "--enroll-setpass" => o.enroll_setpass = true,
+            "--token" | "--cred16" => {
                 let v = parse_hex(&val()?)?;
-                let t: [u8; proto_kb::VS_CRED_LEN] = v.as_slice().try_into().map_err(|_| format!("--token : {} octets, veut {}", v.len(), proto_kb::VS_CRED_LEN))?;
+                let t: [u8; proto_kb::VS_CRED_LEN] = v.as_slice().try_into().map_err(|_| format!("--token/--cred16 : {} octets, veut {}", v.len(), proto_kb::VS_CRED_LEN))?;
                 o.token = Some(t);
             }
             "--bio" => {
@@ -490,7 +505,27 @@ fn unlock_handle(o: &Opts) -> u64 {
 /// New secret S (change_secret blob#2). `--secret HEX` overrides the flagged default example. For J21 (--enroll) the
 /// secret MUST be 6 bytes (verify_secret presents a fixed 6-byte secret), so the default is the 6-byte `DEFAULT_SECRET6`.
 fn unlock_secret_bytes(o: &Opts) -> Vec<u8> {
-    o.secret.clone().unwrap_or_else(|| if o.enroll || o.enroll_nocs { DEFAULT_SECRET6.to_vec() } else { DEFAULT_SECRET.to_vec() })
+    o.secret.clone().unwrap_or_else(|| if o.enroll || o.enroll_nocs || o.enroll_setpass { DEFAULT_SECRET6.to_vec() } else { DEFAULT_SECRET.to_vec() })
+}
+/// J27 (--enroll-setpass): change_secret on a FRESH create_keybag handle — blob#1 old secret EMPTY, blob#2 = OUR 6-byte
+/// PROBE clear secret (default `DEFAULT_SECRET6`, a MARKED example), blob#3/#4 EMPTY. The handle (wire 0x58) is a
+/// PLACEHOLDER 0: the KERNEL plugs the handle create_keybag returned and re-digests (sks_keybag_unlock.md §13.7).
+fn build_change_secret_setpass(o: &Opts) -> Result<Vec<u8>, String> {
+    let s = unlock_secret_bytes(o);
+    let blobs = proto_kb::ChangeSecretBlobs { old_secret: &[], new_secret: &s, aux3: &[], aux4: &[] };
+    let (b, n) = proto_kb::encode_change_secret(&keybag_fields(ts_us(o)?, o.uniqueid, identity_uid(o), o.cdhash), 0, &blobs)
+        .map_err(|e| format!("change_secret (setpass) : {e}"))?;
+    Ok(b[..n].to_vec())
+}
+/// J27 (--enroll-setpass): verify_secret on the SAME fresh keybag — secret 6 o = what change_secret posted, credential
+/// 16 o = OUR MARKED probe token. handle_y (0x58) and neg_uid (0x60) are PLACEHOLDERS 0: the KERNEL plugs the create
+/// handle into both and re-digests (§13.7 "SUR CE HANDLE").
+fn build_verify_secret_setpass(o: &Opts) -> Result<Vec<u8>, String> {
+    let s = unlock_secret_bytes(o);
+    let token = enroll_token(o);
+    let b = proto_kb::encode_verify_secret(&keybag_fields(ts_us(o)?, o.uniqueid, identity_uid(o), o.cdhash), 0, 0, &s, &token)
+        .map_err(|e| format!("verify_secret (setpass) : {e}"))?;
+    Ok(b.to_vec())
 }
 /// J21: the 16-byte credential/token (AP-chosen) presented in verify_secret. `--token HEX` overrides the flagged default.
 fn enroll_token(o: &Opts) -> [u8; proto_kb::VS_CRED_LEN] {
@@ -609,14 +644,14 @@ fn write_request(
 
 /// `run`: returns the exit code.
 fn run(o: &Opts) -> Result<i32, String> {
-    if [o.keybag, o.nulldkey, o.mskb, o.loadkeybag, o.sweep, o.identity, o.unlock, o.unlock_secret, o.acm_context, o.enroll, o.enroll_nocs, o.enroll_kcwrap, o.enroll_roundtrip, o.enroll_probe].iter().filter(|x| **x).count() > 1 {
-        return Err("--keybag, --nulldkey, --mskb, --loadkeybag, --sweep, --identity, --unlock, --unlock-secret, --acm-context, --enroll, --enroll-nocs, --enroll-kcwrap, --enroll-roundtrip et --enroll-probe sont exclusifs".into());
+    if [o.keybag, o.nulldkey, o.mskb, o.loadkeybag, o.sweep, o.identity, o.unlock, o.unlock_secret, o.acm_context, o.enroll, o.enroll_nocs, o.enroll_kcwrap, o.enroll_roundtrip, o.enroll_probe, o.enroll_setpass].iter().filter(|x| **x).count() > 1 {
+        return Err("--keybag, --nulldkey, --mskb, --loadkeybag, --sweep, --identity, --unlock, --unlock-secret, --acm-context, --enroll, --enroll-nocs, --enroll-kcwrap, --enroll-roundtrip, --enroll-probe et --enroll-setpass sont exclusifs".into());
     }
-    // J21 (--enroll) / J22 (--enroll-nocs) present a FIXED 6-byte secret in verify_secret, so a supplied --secret must be exactly 6 bytes.
-    if o.enroll || o.enroll_nocs {
+    // J21 (--enroll) / J22 (--enroll-nocs) / J27 (--enroll-setpass) present a FIXED 6-byte secret in verify_secret, so a supplied --secret must be exactly 6 bytes.
+    if o.enroll || o.enroll_nocs || o.enroll_setpass {
         if let Some(s) = &o.secret {
             if s.len() != proto_kb::VS_SECRET_LEN {
-                return Err(format!("--enroll/--enroll-nocs : --secret doit faire {} octets (verify_secret), pas {}", proto_kb::VS_SECRET_LEN, s.len()));
+                return Err(format!("--enroll/--enroll-nocs/--enroll-setpass : --secret doit faire {} octets (verify_secret), pas {}", proto_kb::VS_SECRET_LEN, s.len()));
             }
         }
     }
@@ -640,6 +675,17 @@ fn run(o: &Opts) -> Result<i32, String> {
         if o.unlock || o.unlock_secret || o.acm_context {
             build_change_lock_state(o)?;
         }
+    }
+    // J27 (--enroll-setpass): minimal set-pass chain (create_keybag type=0 → change_secret → verify_secret). NOT part of
+    // do_identity (it writes NO copy_keybag / make_system_keybag). Validate the account and build the bodies offline.
+    if o.enroll_setpass {
+        let a = identity_account(o);
+        if a.len() < proto_kb::CKB_ACCOUNT_MIN || a.len() > proto_kb::CKB_ACCOUNT_MAX {
+            return Err(format!("--account doit faire 5..=8 octets (reçu {}) : {USERLAND_HINT}", a.len()));
+        }
+        build_createkeybag_identity(o)?;
+        build_change_secret_setpass(o)?;
+        build_verify_secret_setpass(o)?;
     }
     if o.loadkeybag && o.uuid.is_none() {
         return Err(format!("--uuid manquant (load_keybag) : {USERLAND_HINT}"));
@@ -803,6 +849,42 @@ fn run(o: &Opts) -> Result<i32, String> {
         }
     }
 
+    // 3quinquies-bis) J27 (--enroll-setpass, allow_sks=18): the MINIMAL set-pass chain (sks_keybag_unlock.md §13.7).
+    //       Once set_env was ACCEPTÉ: create_keybag(type=0) → change_secret(OUR 6-byte clear secret) → verify_secret
+    //       (same secret + 16-byte probe credential). NO copy_keybag, NO make_system_keybag, NO change_lock_state, NO
+    //       sensor/0x08. The kernel plugs the handle create_keybag returned into change_secret and verify_secret and
+    //       re-digests, so the tool builds them with a PLACEHOLDER handle 0. verify_secret is written unconditionally; if
+    //       change_secret was refused (−13) the kernel skips it and answers EALREADY (Ok(false)) — a coherent stop.
+    if o.enroll_setpass && se_accepted {
+        let aname = String::from_utf8_lossy(&identity_account(o)).into_owned();
+        log(&format!(
+            "J27 set-pass : account « {aname} », uid {} ; create_keybag(type=0) → change_secret(secret clair 6 o) → verify_secret(secret 6 o + credential 16 o), sur le handle de create (branché par le noyau)",
+            identity_uid(o)
+        ));
+        let ckb_accepted = write_request(&mut f, &mut || build_createkeybag_identity(o).map(|b| b.to_vec()), deadline, "create_keybag")?;
+        if ckb_accepted {
+            let ckb = build_createkeybag_identity(o)?;
+            log(&describe_createkeybag(&ckb)?);
+            save(&o.out_dir, "sks_setpass_createkeybag_request.bin", &ckb);
+        }
+        let cs_accepted = write_request(&mut f, &mut || build_change_secret_setpass(o), deadline, "change_secret")?;
+        if cs_accepted {
+            let cs = build_change_secret_setpass(o)?;
+            log(&describe_change_secret(&cs)?);
+            save(&o.out_dir, "sks_setpass_change_secret_request.bin", &cs);
+        }
+        // verify_secret: written unconditionally. Ok(false) (EALREADY) means change_secret was refused and the kernel
+        // already closed the chain — NOT an error (the −13 verdict is read from the combined record below).
+        let vs_accepted = write_request(&mut f, &mut || build_verify_secret_setpass(o), deadline, "verify_secret")?;
+        if vs_accepted {
+            let vs = build_verify_secret_setpass(o)?;
+            log(&format!("verify_secret : secret {} o, credential 16 o {:02x}{:02x}..{:02x}{:02x} (0x8c o)", unlock_secret_bytes(o).len(), enroll_token(o)[0], enroll_token(o)[1], enroll_token(o)[14], enroll_token(o)[15]));
+            save(&o.out_dir, "sks_setpass_verify_secret_request.bin", &vs);
+        } else {
+            log("verify_secret non attendu par le noyau (change_secret refusé −13 ?) : arrêt propre, le verdict change_secret est lu ci-dessous");
+        }
+    }
+
     // 3sexies) J19 native unlock (--unlock A1, --unlock-secret A2): after the identity chain (only if make_system was
     //       marqué system, which the kernel enforces). A2 first posts a secret S (change_secret), then both A1/A2 emit a
     //       change_lock_state(target 0 = UNLOCK). Variable-length bodies written on the same /dev/sep_sks, lockstep.
@@ -862,7 +944,7 @@ fn run(o: &Opts) -> Result<i32, String> {
         7
     } else if o.unlock || o.enroll_probe {
         6
-    } else if o.identity {
+    } else if o.identity || o.enroll_setpass {
         5
     } else if o.keybag || o.loadkeybag {
         4
@@ -874,7 +956,9 @@ fn run(o: &Opts) -> Result<i32, String> {
     let need = sks_ipc::OUT_SIZE * records;
     let mut rec = vec![0u8; need];
     let n = f.read(&mut rec).map_err(|e| format!("lecture du verdict : {e}"))?;
-    let outname = if o.enroll || o.enroll_nocs {
+    let outname = if o.enroll_setpass {
+        "sks_setpass_outcome.bin"
+    } else if o.enroll || o.enroll_nocs {
         "sks_verify_secret_outcome.bin"
     } else if o.enroll_roundtrip {
         "sks_roundtrip_outcome.bin"
@@ -899,13 +983,38 @@ fn run(o: &Opts) -> Result<i32, String> {
     };
     save(&o.out_dir, outname, &rec[..n]);
     if n < need {
-        let mode = if o.enroll { 13 } else if o.enroll_nocs { 14 } else if o.enroll_kcwrap { 15 } else if o.enroll_roundtrip { 16 } else if o.enroll_probe { 17 } else if o.acm_context { 12 } else if o.unlock_secret { 11 } else if o.unlock { 10 } else if o.identity { 9 } else if o.keybag { 5 } else if o.loadkeybag { 7 } else if o.nulldkey { 4 } else if o.mskb { 6 } else { 3 };
+        let mode = if o.enroll_setpass { 18 } else if o.enroll { 13 } else if o.enroll_nocs { 14 } else if o.enroll_kcwrap { 15 } else if o.enroll_roundtrip { 16 } else if o.enroll_probe { 17 } else if o.acm_context { 12 } else if o.unlock_secret { 11 } else if o.unlock { 10 } else if o.identity { 9 } else if o.keybag { 5 } else if o.loadkeybag { 7 } else if o.nulldkey { 4 } else if o.mskb { 6 } else { 3 };
         return Err(format!("enregistrement trop court ({n} o < {need} o) : /dev/sep_sks n'est pas dans le bon mode (allow_sks={mode})"));
     }
     let (gcv, gcraw) = getcap_verdict(&rec[..sks_ipc::OUT_SIZE])?;
     let (sev, seraw, sesnap) = setenv_verdict(&rec[sks_ipc::OUT_SIZE..sks_ipc::OUT_SIZE * 2])?;
     print!("{}", describe_getcap_verdict(&gcv, gcraw));
     print!("{}", describe_setenv_verdict(&sev, seraw, &sesnap));
+    // J27 (--enroll-setpass): records 2..5 = create_keybag, change_secret (TYPE CS_TXN_J27=4), verify_secret (TYPE
+    // VS_TXN_J27=5). exit 0 iff BOTH verdicts were READ (a −13 on change_secret skips verify_secret and is a coherent
+    // stop: the create+change_secret verdicts are the decisive reading); exit 1 only on an incoherent/silent/not-sent word.
+    if o.enroll_setpass {
+        let (ckbv, craw, csnap) = createkeybag_verdict(&rec[sks_ipc::OUT_SIZE * 2..sks_ipc::OUT_SIZE * 3])?;
+        let (csv, csraw, cssnap) = change_secret_verdict_txn(&rec[sks_ipc::OUT_SIZE * 3..sks_ipc::OUT_SIZE * 4], proto_kb::CS_TXN_J27)?;
+        let (vsv, vsraw, vssnap) = verify_secret_verdict(&rec[sks_ipc::OUT_SIZE * 4..sks_ipc::OUT_SIZE * 5], proto_kb::VS_TXN_J27)?;
+        print!("{}", describe_createkeybag_verdict(&ckbv, craw, &csnap));
+        print!("{}", describe_change_secret_verdict(&csv, csraw, &cssnap));
+        print!("{}", describe_verify_secret_verdict(&vsv, vsraw, &vssnap));
+        // "verdict LU" = a reply word was paired (SecretPosted/Accepted or Refus), not Silence/NotSent.
+        let cs_read = matches!(csv, ChangeSecretVerdict::SecretPosted | ChangeSecretVerdict::Refus(_));
+        let cs_posted = matches!(csv, ChangeSecretVerdict::SecretPosted);
+        let vs_read = matches!(vsv, VerifySecretVerdict::Accepted | VerifySecretVerdict::Refus(_));
+        if cs_posted && matches!(vsv, VerifySecretVerdict::Accepted) {
+            log("J27 VERDICT : change_secret a POSÉ un secret clair (PARAM 0) ET verify_secret l'a RECONNU (PARAM 0) → la pose native d'un passcode clair sur un keybag frais type=0 est POSSIBLE (à confirmer : rien vérifié avant matériel)");
+        } else if cs_posted {
+            log("J27 VERDICT : change_secret a POSÉ un secret (PARAM 0) mais verify_secret ne l'a PAS reconnu (voir son PARAM) — lecture décisive obtenue");
+        } else {
+            log("J27 VERDICT : change_secret a REFUSÉ de poser le secret (PARAM ≠ 0, ex. −13) → verify_secret sans objet ; la pose native d'un passcode clair sur cette classe de keybag est REFUSÉE par le SEP (lecture décisive obtenue)");
+        }
+        // rc 0 = les verdicts décisifs ont été LUS (cs lu, et vs lu OU cs refusé → vs sans objet) ; rc 1 = mot incohérent/silence.
+        let ok = cs_read && (vs_read || !cs_posted);
+        return Ok(if ok { 0 } else { 1 });
+    }
     // J16/J19 identity chain (records 2..5): create_keybag, copy_keybag, make_system_keybag after copy.
     if do_identity {
         let (ckbv, craw, csnap) = createkeybag_verdict(&rec[sks_ipc::OUT_SIZE * 2..sks_ipc::OUT_SIZE * 3])?;

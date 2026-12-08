@@ -245,3 +245,58 @@ Séquence candidate (chaque **1er run = classe neuve → go d'Albert**) :
   explicites. Aucun octet de secret/clé/credential/image extrait.
 
 *Reverseur, 2026-12-07. Trace `20261206-012002`, kernel `macos/kernel.macho`. Protocole/forme uniquement.*
+
+---
+
+## 7. (2026-12-08) Que vaut l'erreur `code=1` du `0x03` (probe J26) — chaîne GenericTransfer décompilée
+
+2026-12-08 — reverseur (ALARM, Opus 4.8, hors-ligne, lecture seule). But borné : décoder l'erreur `code=0x00000001`
+renvoyée sur le probe J26 (`0x03 commandStartEnroll` natif, trace `logs/20261208-013915_j26-native-enroll-probe/`,
+réponse `TAG 0xff TYPE 0x03`, OOL B8 +0x10 = `01 00 00 00`). `source: kext` = `macos/kernel.macho`.
+
+### 7.1 D'où sort exactement le « 1 » — chaîne VU (décisive)
+La valeur `1` est le **champ status de l'en-tête `gt_packet`** de la trame d'erreur, **renvoyé VERBATIM** par la couche
+`AppleSEPGenericTransfer`, **sans aucun remappage par le kext**. Chaîne VU :
+- `commandStartEnroll` (0xfffffe0009790a30) : `cbnz w0, …d1c` — si `sepTransact` (slot vtable `+0x9e0`, disc. PAC
+  `0x3d75`) retourne ≠ 0, échec immédiat ; log `%s -> err:0x%x`, **retourne ce code tel quel**. **VU.**
+- `transact` (0xfffffe0009947410) : après envoi (tag attendu `0xfc`), attend la réponse (`0x9948b20`, timeout 0x2710) ;
+  son code retour vient du dispatch de trame. **VU.**
+- `sepMessageHandler`→`0x9945880` : **table de saut sur `(tag_bits8_15 - 0xfc)`** → `0xfc`=data, `0xfd`=fragment,
+  `0xfe`, **`0xff`=erreur → `0x99457cc`**. **VU.**
+- `0x99457cc` (handler trame erreur) : assert `oolBufferSize > 0x1c`, puis **`ldr w0, [oolBuffer, #0x10]` → return**.
+  C.-à-d. **le code = u32 lu à OOL+0x10**, inchangé. **VU.**
+
+→ **`code=1` est la valeur d'erreur brute du firmware SEP (SEPOS/Mesa)**, pas une constante du kext. Son **nom
+symbolique n'existe PAS dans `kernel.macho`** (le firmware SEP n'est pas dans ce binaire ; grep enum `kMesaError*`/
+`kBioErr*` = 0 résultat). Les codes `0xe00002xx` du kext sont des **asserts locaux AVANT envoi** (device absent,
+inLength>max…) — **autre espace** ; ici la trame `0xff` prouve que **le SEP a reçu le `0x03` et l'a REFUSÉ lui-même**.
+(Comparaison VU : §10.4, le `0x28 GetLoggingType` reçoit pareillement `TAG 0xff` code `0x16` à OOL+0x10, toléré.)
+
+### 7.2 `commandStartEnroll` ne teste PAS `usingAuthToken` — relais pur confirmé (VU)
+Décompilé (0x9790a30) : lit **seulement** le u32 flags `+0x00` (`ldr w8,[x20]`, garde `w8&1`), puis
+`sepTransact(op=3, in=struct, inLen=0x44, out=0, flag=1)`. **Aucune lecture de `+0x08 usingAuthToken` ni du token.**
+Le refus `code=1` est donc **100 % une décision de politique du SEP**, pas un gating kext. **VU.**
+Note format : les asserts `extEnroll->auth.tokenLength <= 32` et `!tokenLength || (tokenLength == 16)` (dans
+`commandStartMatch` 0x9790d8c, voie ForExtendEnroll) **VU** imposent `tokenLength ∈ {0,16}` ; notre probe (16) **passe
+la forme** → le refus n'est PAS un refus de longueur.
+
+### 7.3 Lecture de l'erreur (INTERPRÉTÉ, honnête)
+Notre probe différait de l'enroll macOS réel sur **deux** points, pas un : (i) **valeur** du CredentialSet bidon
+(`J26-PROBE-NOTACM`, pas une valeur ACM-validée) ; (ii) **aucun état d'autorisation côté SEP** (pas de `verify_secret`
+passcode seq~3319, pas de contexte ACM via `0x27`/`0x06` — le probe n'émet qu'un `0x03` après l'init capteur).
+→ **Interprétation la plus probable : `code=1` = refus de politique d'autorisation de l'enroll-gate** (« pas de session
+ACM/passcode-validée liée à cet userID pour entrer en mode enroll »), PAS un refus de forme (longueur/structure OK) ni
+un gating kext. Candidat alternatif non écarté hors-ligne : un refus d'**état bio** (bio bloqué, lockState boot `0x0015`).
+**Impossible de trancher `token requis` vs `token invalide` vs `état` depuis `kernel.macho` seul** : le sens de `1` est
+interne au firmware SEP. INTERPRÉTÉ.
+
+### 7.4 Conséquence pour la voie native
+Le mur confirmé = **l'autorisation côté SEP du `0x03`**, forgée dans macOS par la pile ACM/keystore
+(`verify_secret` passcode + contexte ACM), **absente de notre probe**. Le précédent J24 (kc_wrap keyclass 7 accepté
+sans passcode, EP 0x12) montre qu'un gate PEUT céder hors ACM, mais c'était EP 0x12, **pas** l'enroll-gate sbio `0x03` —
+qui, lui, a refusé (`code=1`). Prochain test utile (classe neuve → go Albert) : **re-tenter `0x03` APRÈS avoir établi un
+contexte ACM/`verify_secret` côté SEP** (voir `acm_token.md` §11-§12), pour voir si `0xff code=1` → `0xfc`. **Rien ici
+n'est `vérifié`.**
+
+*Reverseur, 2026-12-08. `source: kext` = `macos/kernel.macho` (chaîne GenericTransfer décompilée). Protocole
+uniquement, aucun octet de credential/secret extrait.*
