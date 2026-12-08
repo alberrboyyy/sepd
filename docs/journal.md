@@ -4202,3 +4202,10 @@ hypothèses du journal précédent.
 - **Innocuité (VU)** : **store inchangé** — **0 nouveau SAVE keystore** ; sbio **VIVANT** après le run. Rien de cassé.
 - **PORTÉE / NON PROUVÉ (en clair)** : kc_wrap à **n=2** (J24 + J25) ; round-trip kc_unwrap à **n=1**. Reste pour un vrai Touch ID : (1) **vrai gabarit capteur** (sbio `commandStartEnroll` 0x03, session doigt) à la place des 32 o constants 0x5a ; (2) **réutilisation au MATCH**. Rien `vérifié` (le sceptique tranche).
 - Docs mises à jour : `sks_keybag_unlock.md` §12 (wire kc_unwrap octet-près + round-trip + chaînage kernel-side), `verification_status.md` (kc_wrap n=2 ; round-trip kc_unwrap VU n=1). Reboot requis avant tout prochain run ; power-cycle = Albert.
+
+## 2026-12-08 — capture hv-13_7_8-reuse-enroll-fresh : ÉCHEC transport (relais 4G), macOS jamais démarré
+- Montage : MacBook en USB sur le Mac d'Erdem (pont `~/m1n1-bridge.sh`, ports 4000/4001) → `tunnel.py` sur le PC ; relais en **partage 4G**.
+- 3 tentatives (`traces/20261208-125749_…`, `…-130026_…`, `…-130118_…`, + `*_link_check`) : (1) et (3) l'envoi du noyau (`load_macho`, ~97 Mo) monte à 100 % puis **`UartTimeout`** sur la réponse MEMWRITE → m1n1 bloqué (reboot physique) ; (2) désync `0x01aa55ff` juste après le chainload (reconnexion USB via relais). Les petites lectures (`sep_peek`) passent.
+- VU : « HV: No ECV supported » présent aussi dans la capture OK du 2026-12-06 → sans rapport. Interprété : perte d'octets sur le relais 4G pendant les gros transferts.
+- **SEP non touché** (macOS jamais lancé, CPU_CONTROL RUN=0) → fraîcheur anti-rejeu intacte.
+- Suite : refaire la capture en **USB direct** (PC ou Mac hôte local), pas via relais 4G. Pont Erdem : une ancienne copie de socat occupait les ports (« Address already in use ») → `pkill socat` avant relance.
