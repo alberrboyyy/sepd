@@ -1306,3 +1306,159 @@ de secret/clé extrait. Faits VU : `load_keybag` 0x03 = import keybag 0x678 (str
 boot2≡boot3 (hors handle@0x58) ; `fv_unwrap_vek` 0x41 enreg. VEK/KEK byte-identiques sur 3 boots (hors handle@0x58 + en-tête
 IPC) ; A+B capturés 3 boots ; `create_keybag` 0x01 ≠ import (sans secret). Liens : §4, §6, §8, §11/§12, §14,
 `keybag_replay_analysis.md`, `native_passcode_fv.md`, `xart_native_policy.md`, `handler_0x13.md`.*
+
+---
+
+## §16 (2026-12-08) — ★ load_keybag 0x03 (import) = -11 : handler reversé + verdict ordre-natif vs mur xART/master
+
+Agent reverseur (ALARM, Opus 4.8, capstone, **hors-ligne, lecture seule**). **Déclencheur** : J29
+(`logs/20261208-040749_j29-native-import-keybag`) a rejoué VERBATIM le corps capturé de `load_keybag` (import,
+keystore TAG 0x03, 0x678 o, keybag disque macOS byte-stable 3 boots) en session native minimale (open 0x12 →
+getcap 0x4d → set_env 0x2a), handle d'import = 0, en-tête IPC v2 reconstruit (condensé accepté). Réponse :
+**reply TAG 0x83 TYPE 0x03 PARAM 0xf5 = -11** (mot `0x00000000f5038312`). SEP a apparié la réponse (forme OK) mais
+**refuse l'import avec -11**. `source: kext` = `macos/kernel.macho` (fileset 13.7.8 / kexts 27.2.1) + `source: trace`
+(octets des OOL 0x12). Convention **VU** / **DÉDUIT** / **INCONNU**. Rien `vérifié`, aucun octet de clé/secret extrait.
+
+### §16.0 VERDICT (en tête)
+- **-11 est renvoyé par SEPOS, PAS par l'AP** — exactement comme change_secret -13 et verify_secret -5. Le handler AP
+  de `load_keybag` (`AppleKeyStore::load_keybag` → `__ipc_load_keybag` → `_code_ipc_load_keybag`) est un **wrapper mince
+  sans AUCUNE pré-condition** : il remplit la struct, soumet le sélecteur 0x03 au SEP et **renvoie `w0` verbatim**
+  (aucun immédiat -0xb nulle part sur le chemin). **VU.**
+- **J29 a sauté/inversé DEUX prérequis natifs-réparables** : (1) l'**ORDRE** — macOS émet **`fv_unwrap_vek` (0x41)
+  AVANT** `load_keybag` (notif unlock volume d'abord) ; J29 a envoyé load_keybag **en premier** (fv_unwrap_vek était
+  mis en file APRÈS, jamais émis). (2) le **handle @+0x58** — macOS porte un **handle de session NON nul** ; J29 a mis
+  **0**. **VU trace.**
+- **MAIS le keybag importé est une structure SIGNÉE dont l'intégrité (HMCK/SIGN) est scellée sous la clé d'appareil/état
+  du SEP** (VU : le blob se termine par un bloc **`SIGN`** 20 o, et contient **`HMCK`** = clé HMAC **enveloppée**). Si
+  cette clé est liée au **master xART macOS** (différent de notre master natif `LINUX_OS_UUID`, cf. §15.6 + SAVE 0x01 à
+  la création de keybag, `handler_0x13.md`), la vérification d'intégrité **échoue en session native** → **-11**.
+  **DÉDUIT (fort).**
+- **→ -11 est PROBABLEMENT un mur (classe de binding qu'on ne reproduit pas nativement), pas un simple ordre manquant** —
+  mais l'ordre/handle inversés de J29 empêchent de l'affirmer proprement. **Un seul run J29b (ordre macOS correct +
+  handle de session) tranche.** Pronostic honnête : **penche Route B** pour CETTE piste. **Et surtout : la piste import
+  est REDONDANTE** (le chemin court natif — §8 unlock VÉRIFIÉ, §11/§12 kc_wrap keyclass 7 natif accepté — pose déjà le
+  secret keystore sans keybag macOS ; le vrai verrou est **sbio 0x03**, pas le keybag). L'import est un **repli lourd**.
+
+### §16.1 (a) Handler AP de load_keybag — thin wrapper, aucune pré-condition — VU
+Symboles (27.2.1, présents) :
+| rôle | symbole | adresse |
+|---|---|---|
+| métier | `AppleKeyStore::load_keybag(u64 handle, const void* data, uint len, int* out)` | 0xfffffe000995984c |
+| builder | `__ipc_load_keybag` | 0xfffffe000996dbbc |
+| codec | `_code_ipc_load_keybag` | 0xfffffe0009976030 |
+
+- **Métier** (VU) : décale les args (`x2..x5 ← handle,data,len,out`), charge l'objet-submit global `[[0xb8b5000+0x4d0]+0x148]`,
+  met le contexte IPC `x1=0`, et **saute direct** dans `__ipc_load_keybag`. **Zéro test d'état, de device_state, de VEK,
+  de keybag courant.** **VU.**
+- **Builder** (VU) : canari + un `__assert` de build (objet-submit non nul), zéroie la struct 0x70, remplit l'en-tête IPC
+  (`_gen_ipc_header` @0x9982cb0), puis **struct : +0x50 = 0 (état/disc), +0x58 = handle (u64), +0x60 = data ptr,
+  +0x68 = len, +0x6c = *out**, puis **submit sélecteur `w1=#3`** (= TAG fil 0x03) via `blraa`. **Au retour : `cbnz w0` —
+  si le statut SEP `w0 != 0`, saute l'écriture de *out et REND `w0` tel quel.** → **-11 = `w0` du SEP, verbatim.** **VU.**
+- **Scan immédiat** : aucun `#-0xb` / `0xfffffff5` sur le chemin load_keybag (métier/builder/codec) ni dans le dispatch
+  userclient autour du site d'appel. **VU : l'AP ne fabrique pas -11.**
+- **Dispatch userclient** (`0xfffffe000996544c`, site d'appel `0xfffffe0009965c10`) : passe le **handle (x21) DIRECTEMENT**
+  à load_keybag (x1), **sans** passer par le résolveur d'« effective handle » `0x9964288` (celui qui log `invalid handle`,
+  `Handle 0 used by pid`, `unexpected session`). → le handle de load_keybag **part brut au SEP** ; le cas « handle 0 »
+  n'est **pas** rattrapé côté AP (c'est le SEP qui décide). **VU.**
+
+### §16.2 (b) ORDRE macOS réel autour du 0x03 import — VU trace (recoupe §6.4)
+Login admin (keybag EXISTANT -501), même session, séquence EP 0x12 **VU** :
+`fv_unwrap_vek`(**0x41**, seq 547/274 selon boot) → **notif `< TAG 0x00`** (unlock volume) → **`load_keybag`(0x03, 0x678)**
+→ `make_system_keybag`(0x0d) → `unload_keybag`(0x05) → `change_lock_state`(0x04) → `device_state_transition`(0x18) →
+notif unlock utilisateur.
+→ **Le 0x03 est TOUJOURS précédé, dans la même session, de `fv_unwrap_vek`(0x41)** (qui déballe le VEK du volume et
+émet la notif unlock). **Aucun `change_lock_state`/`device_state_transition` AVANT le 0x03** (ils viennent après).
+**Prérequis que J29 a sautés/inversés** : (1) `fv_unwrap_vek`(0x41) **n'a PAS été émis avant** (J29 l'avait mis APRÈS
+load_keybag, puis a abandonné) ; (2) **handle @+0x58 = 0** chez nous vs **non nul** chez macOS. **VU.**
+
+### §16.3 (c) Handle @+0x58 — session, non nul chez macOS — VU trace
+Octets @wire +0x58 (en-tête IPC 0x50) du même boot2 (`20261206-015145_2nd-finger`) :
+- `fv_unwrap_vek` 000274 : `4a af ab 98 5f 06 88 dc` (u64 LE 0xdc88065f98abaf4a)
+- `fv_unwrap_vek` 000286 : idem `…af4a`
+- `load_keybag`  000665 : `65 b0 ab 98 5f 06 88 dc` (u64 LE 0xdc88065f98abb065)
+→ tous partagent la **base de session** `..98 5f 06 88 dc` (haut 48 bits), bas 16 bits variant par transaction. **Le
+handle n'est JAMAIS 0 chez macOS.** J29 a mis 0. **VU.** DÉDUIT : handle = identifiant de session/requête vivant assigné
+par le SEP ; 0 peut être refusé ou traité « sans session » par le SEP → candidat secondaire à -11 (le principal = §16.4).
+
+### §16.4 (d) Structure du keybag importé — bloc SIGN + HMCK enveloppé = intégrité liée à la clé d'appareil — VU
+Tags 4-car **VU** dans le corps 0x678 (format keybag Apple, **public**, aucun secret recopié — seuls offsets/tags) :
+`DATA`(+0x64) `VERS`(+0x6c) `TYPE`(+0x78) `UUID`(+0x84) **`HMCK`**(+0x9c) `WRAP` `SALT`(+0xd8) `ITER`(+0xf4) `GRCE` `CFGF`
+`TKMT` `GSWO/GSWR/GSWT` `USID` `GRID` puis **≈12 entrées de classe** `UUID/CLAS/WRAP/KTYP/WPKY` (clé de classe enveloppée)
+dont un `PBKY`, et **terminaison `SIGN`(+0x65c) = MAC 20 o**.
+- **`HMCK`** = clé HMAC du keybag, **enveloppée** (par la clé d'appareil du SEP). **`SIGN`** = MAC du keybag calculé avec
+  HMCK. → à l'import, le SEP **déballe HMCK avec sa clé d'appareil** puis **vérifie SIGN**. **VU (structure).**
+- **DÉDUIT (fort)** : si la clé qui a enveloppé HMCK / signé ce keybag est **liée à l'état d'appareil scellé xART**
+  (master macOS), notre session native (**master distinct `LINUX_OS_UUID`**, §15.6 ; création de keybag = SAVE 0x01 master,
+  `handler_0x13.md`) **ne peut pas déballer HMCK / valider SIGN** → **-11 = « keybag non vérifiable / mauvaise intégrité /
+  mauvais master »**. Le **nom exact** de -11 n'est **pas** un littéral de `kernel.macho` (code SEPOS) → **INCONNU**.
+- **Recoupe §8** : notre unlock natif a marché sur un keybag **créé par nous** (signé sous NOTRE master) ; le keybag
+  **macOS** est signé sous le master macOS → -11. Histoire **cohérente** : le SEP n'accepte en natif que les keybags que
+  **lui** a scellés dans l'état courant, pas ceux d'un autre OS. **DÉDUIT.**
+
+### §16.5 (e) Comparaison aux autres codes + y a-t-il un -11 réel dans les captures ?
+- macOS : **tous** les `load_keybag` capturés (3 boots) **RÉUSSISSENT (PARAM 0)**, précédés de `fv_unwrap_vek`(0x41) et
+  avec handle de session non nul (§16.2/§16.3). **Aucun -11 macOS** dans les captures (pas de load_keybag en échec à
+  comparer). **VU.**
+- -11 ≠ -5 (verify_secret, §9.5 « secret absent/incorrect ») ≠ -13 (change_secret, §9/§14 « pré-condition SEPOS »).
+  Trois codes distincts = trois refus SEPOS distincts. Le **nom** de chacun = **INCONNU** (SEPOS, non exposé AP).
+
+### §16.6 VERDICT — rattrapable par ordre/prérequis natif OU mur xART/master ?
+**(a) Pré-conditions de load_keybag + sens de -11.** Côté AP : **aucune** (wrapper mince, VU). Côté SEP : l'import
+**déballe HMCK (clé d'appareil) et vérifie SIGN**. **-11 = refus SEPOS**, le plus plausiblement une **vérification
+d'intégrité/binding d'appareil** (HMCK/SIGN liés au master sous lequel le keybag a été scellé). DÉDUIT (fort) ; nom exact
+INCONNU.
+
+**(b) Ordre macOS + prérequis sautés.** Ordre réel : **`fv_unwrap_vek`(0x41) → notif unlock → `load_keybag`(0x03)**.
+J29 a **inversé** (0x03 d'abord) et mis **handle 0**. Deux prérequis natifs-réparables sautés : l'**ordre** et le
+**handle de session non nul**. VU.
+
+**(c) Rattrapable ou mur ?** **Les deux causes coexistent et J29 ne les sépare pas.** Ordre/handle sont réparables
+nativement (cheap). Le binding HMCK/SIGN ↔ master xART **ne l'est PAS** (notre master natif ≠ master macOS). **Pronostic
+honnête : même avec l'ordre corrigé, -11 a de fortes chances de persister** parce que le keybag macOS est **signé sous un
+état d'appareil qu'on ne détient pas en natif** (c'est précisément le risque nommé §15.6). **DÉDUIT.**
+
+**(d) VERDICT.**
+- **« J29b jouable » — UNIQUEMENT comme test décisif (1 run), pas comme solution attendue.** Poser les prérequis exacts :
+  respecter l'ordre macOS et un handle de session non nul (séquence §16.7). Résultat **tranche** : PARAM 0 → import juste
+  ordre-gaté (piste rouverte) ; -11 persistant (ou fv_unwrap_vek lui-même négatif) → **import muré par le binding
+  d'appareil/master → Route B pour cette piste.**
+- **« Import muré » — PRONOSTIC le plus probable (FRANC).** Le keybag macOS porte `HMCK` enveloppé + `SIGN` : son
+  intégrité est **scellée à la clé/état d'appareil macOS**. Notre session native tourne sous un **master xART distinct**
+  (§15.6). → l'import d'un keybag **d'un autre OS** est, selon toute vraisemblance, **refusé par conception** → **Route B**
+  pour la piste « rejouer le keybag disque macOS ».
+- **ET — reframe décisif (honnête) :** cette piste est **redondante**. Le chemin court natif est **déjà VÉRIFIÉ** (§8
+  unlock natif sur NOTRE keybag ; §11/§12 kc_wrap keyclass 7 natif accepté + round-trip). On **n'a pas besoin** d'importer
+  le keybag macOS : on crée le nôtre, signé sous NOTRE master, que le SEP accepte. **Le vrai verrou restant = sbio 0x03**
+  (J26, TAG 0xff code=1), **pas** le keybag. **-11 confirme seulement qu'on ne peut pas réutiliser le keybag d'un autre
+  OS ; il ne ferme AUCUNE porte du chemin court.**
+
+### §16.7 Séquence J29b (NON codée ; 1er run de classe neuve → go d'Albert ; fail-closed ; filet DFU+backup)
+But : **séparer ordre/handle du binding master**. Un seul run, décisif.
+1. (acquis) open 0x12 → `get_capabilities` 0x4d → `set_env` 0x2a.
+2. **`fv_unwrap_vek` 0x41 D'ABORD** (ordre macOS) : rejouer un corps capturé (ex. `000274_12_A.bin`), en-tête v2
+   reconstruit, **handle @+0x58 = handle de session natif NON nul** (pas 0). **Lire le PARAM** :
+   - PARAM négatif → le SEP ne déballe pas le VEK/KEK scellé au volume/appareil macOS en natif → **binding d'appareil
+     confirmé → import muré → Route B** (STOP, lecture décisive).
+   - PARAM 0 + notif `< TAG 0x00` → le déballage d'escrow disque marche en natif → continuer.
+3. **`load_keybag` 0x03** : rejouer `000665_12_A.bin`, **même handle de session non nul @+0x58**, en-tête reconstruit.
+   - PARAM 0 → import **juste** ordre/handle-gaté → piste import rouverte (mais toujours redondante).
+   - **-11 persistant** → `HMCK`/`SIGN` liés au master macOS → **import muré → Route B** pour cette piste.
+4. Quoi qu'il arrive : **ne pas insister** ; le chemin court (§8/§11/§12 + sbio 0x03) reste la route principale.
+**Points de mort** : -11/négatif à l'étape 2 **ou** 3 → import-natif **mort** (binding d'appareil/master non reproductible
+hors-ligne) → Route B **pour la seule piste import**, sans impact sur le chemin court.
+
+### §16.8 Points ouverts (honnêtes)
+- Nom/sémantique exacte de -11 : **INCONNU** (code SEPOS, pas de littéral AP).
+- La clé qui enveloppe `HMCK` / signe `SIGN` est-elle le **UID matériel brut** (indépendant de l'OS) ou **scellée au
+  master xART** (par-OS) ? **INCONNU (SEPOS)** — c'est LE point qui décide « muré » vs « rejouable ». J29b ne le lit pas
+  directement mais son résultat le **déduit**.
+- `fv_unwrap_vek`(0x41) est-il un **prérequis dur** de load_keybag (cookie/mapping volume) ou indépendant ? **INCONNU** —
+  tranché par l'étape 2 de J29b.
+- Rien `vérifié` : tout est **`source: kext`** (wrapper mince, aucun -11 AP) + **`source: trace`** (ordre, handle,
+  structure SIGN/HMCK du keybag) + DÉDUIT/INCONNU explicites. Aucun octet de clé/secret extrait.
+
+*Reverseur, 2026-12-08. load_keybag 0x03 import = -11. Faits VU : handler AP = wrapper mince sans pré-condition, rend le
+statut SEP verbatim (aucun -11 AP) ; ordre macOS = fv_unwrap_vek(0x41)→load_keybag(0x03), J29 inversé + handle 0 ;
+keybag = struct signée (HMCK enveloppé + SIGN 20 o) → intégrité liée à la clé/état d'appareil. DÉDUIT : -11 = refus
+d'intégrité/binding master ; pronostic Route B pour la piste import (redondante avec le chemin court §8/§11/§12).
+Liens : §4, §6, §8, §11/§12, §14, §15, `handler_0x13.md`, `xart_native_policy.md`.*
