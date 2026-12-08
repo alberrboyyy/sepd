@@ -1153,3 +1153,156 @@ rien `vérifié` (seul le matériel tranche). Faits VU : `change_password` @0x99
 wrappers minces (sél. 0x07), **aucun -13 local** ; `generation_option` = fourni(0/4)/défaut(3)/généré(autre), PAS init/change ;
 `generation` @0x9959050 = rotation clé système (retours ≠ -13) ; **0 occurrence de 0x07 émis par macOS** sur 457 logs ;
 J21 (SYSTEM) et J27 (frais type=0) = -13 avec blob#1 vide / gen_opt=0 / arg1=0 (jamais variés). Liens : §7, §9, §13, §8/§11/§12.*
+
+---
+
+## §15 (2026-12-08) — ★ STABILITÉ CROSS-BOOT des blobs d'import keybag / FileVault : VU byte-exact sur 3 boots
+
+Agent reverseur (ALARM, Opus 4.8, **hors-ligne, lecture seule**). **Question décisive** (piste « rejouer depuis Linux
+l'import du VRAI keybag macOS + le vrai mot de passe ») : le blob d'entrée de `load_keybag` (0x03) et les enregistrements
+de clé de `fv_unwrap_vek` (0x41) sont-ils **constants d'un boot à l'autre** (escrow disque → rejouable) ou **liés à une
+session/nonce** (→ piste morte) ? **TRANCHÉ VU** grâce à **trois captures d'un boot distinct chacune** qui dumpent
+enfin l'OOL de l'EP 0x12 : `traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll`,
+`traces/20261206-015145_hv-13_7_8-2nd-finger`, `traces/20261206-021229_hv-13_7_8-delete-pwd` (3528 / 1589 / 1047
+fichiers `_12_`). **`source: trace`** (octets lus) **+ `source: kext`** (recoupe le reverse §4/§6). Convention VU /
+DÉDUIT / INCONNU. **Aucun octet de clé/wrapped/secret recopié ici** : seuls offsets, longueurs, structure DER et
+cartes de diff sont cités ; les enregistrements de clé enveloppés sont **rédigés**. Rien `vérifié`.
+
+### §15.1 Correction de prémisse — l'« import keybag » = `load_keybag` (0x03), PAS `create_keybag` (0x01) — VU
+La mission parlait d'un `create_keybag` en mode IMPORT. **FAUX sur ce matériel** (VU trace, recoupe `keybag_replay_analysis.md` §2) :
+- `create_keybag` (0x01) **n'importe JAMAIS de blob** : pour le compte neuf (−502, seq 1759) il porte disc=1 + `type=0`
+  + `last=-1` + **short name** + **blob#2 vide** (§13.2). **AUCUN secret, aucun keybag sérialisé.** C'est **exactement**
+  notre `create_keybag` natif `type=0` (§11/§12) → rien à importer là.
+- **Le VRAI import d'un keybag sérialisé = `load_keybag` (0x03)** : au login admin (keybag existant −501) chaque boot
+  émet **un** `load_keybag` de **0x678 o** (seq 592 boot1, 665 boot2, 670 boot3). Son corps est une **structure taguée**
+  `DATA/VERS/TYPE/UUID/…` (VU : à wire+0x60 `len=0x614`, puis `"DATA" len 0x5f0`, `"VERS"=5`, `"TYPE"`, `"UUID" 16 o`,
+  puis une suite d'entrées de clé enveloppées). → **c'est LUI le « keybag macOS » lu du disque APFS.** **VU.**
+- Ce qui porte le lien au passcode n'est donc **ni** dans `create_keybag` **ni** en clair dans `load_keybag`/`fv_unwrap_vek` :
+  c'est **fondu** dans les entrées enveloppées (dérivation code→clé faite **userland** par CoreStorage/APFS, hors 0x12,
+  déjà établi §6.3). **VU (absence de champ passcode) / DÉDUIT (dérivation userland).**
+
+### §15.2 `fv_unwrap_vek` (0x41) — forme entrée/sortie + où entre le mot de passe — VU
+Corps (variante 448 o = `DATA=0x01c00000`, la plus fréquente ; offsets **wire**, en-tête IPC 0x50 o) :
+
+| off. wire | contenu | statut |
+|---|---|---|
+| +0x00 | `50 00 00 00` = longueur en-tête 0x50 | VU |
+| +0x04 (16 o) | **cdhash/condensé du process appelant** (change à CHAQUE message) | VU (per-message) |
+| +0x14 | `02 00 00 00` = **version d'en-tête 2** | VU |
+| +0x18 (4 o) | **compteur/horodatage** (change à chaque message) | VU (per-message) |
+| +0x54 | `00 00 00 00` = état | VU |
+| +0x58 (8 o) | **handle u64 de session** (constant DANS un boot, change ENTRE boots) | VU |
+| +0x60 | DER `31 15 30 13 0c 07 "options" 04 08 <u64>` = param `{options: u64}` (ici 0) | VU |
+| +0x8d… | **enreg. clé enveloppé #1** `30 81 9e 80 01 00 81 20 <32 o rédigés> … 81 10 <16 o>` (VEK) | VU (structure) |
+| +0x130… | **enreg. clé enveloppé #2** `30 81 88 80 01 00 81 20 <32 o> … 81 10 <16 o>` (KEK) | VU (structure) |
+
+- **Sortie** : `aks_fv_key_s` (VEK déchiffré, **rédigé**) rendu en OOL B + **notif `< TAG 0x00`** (déverrouillage volume). **VU.**
+- **Le mot de passe n'apparaît PAS comme champ vivant dans le corps 0x41.** Sa contribution est **déjà figée** dans les
+  deux enregistrements enveloppés (sortie de l'étape userland CoreStorage/APFS qui a déchiffré l'enregistrement de
+  déverrouillage du keybag disque **avec** la clé dérivée du passcode). → 0x41 **reçoit l'escrow déjà déverrouillé**, pas
+  le passcode. **VU (absence) / DÉDUIT (rôle, recoupe §6.3).**
+
+### §15.3 LE résultat décisif — diff byte-exact CROSS-BOOT (VU)
+Diff des corps (zone utile, après troncature du padding `len=0x2000`), **3 boots séparés** :
+
+**(a) `fv_unwrap_vek` 0x41 (enregistrements de clé = escrow VEK/KEK du volume) :**
+pour un **même volume** (même jeu d'enreg. enveloppés), entre boots la **seule** différence de CORPS est **+0x58 (8 o
+= le handle de session)**. Tout le reste du corps — **DER param + les deux enreg. de clé enveloppés (0x90/0xc1/0xeb/0x119…)**
+— est **BYTE-IDENTIQUE sur les 3 boots** (ex. boot1 `000282` ≡ boot2 `000274` ≡ boot3 `000326`, diff corps = `{0x58}`
+seul ; un 2e volume boot2 `000286` ≡ boot3 `000299`). Diff HORS corps = en-tête IPC (`0x4` cdhash 16 o, `0x18` compteur
+4 o). **VU.** → **AUCUN nonce de session/boot dans les enreg. enveloppés.** L'escrow VEK/KEK est **STABLE entre boots**.
+
+**(b) `load_keybag` 0x03 (keybag sérialisé 0x678 o) :**
+boot2 `000665` ≡ boot3 `000670` **byte-identiques** sauf **+0x58 (handle)** → **0x678 o de keybag strictement stables
+entre 2 boots.** boot1 `000592` **diffère** (788 o de corps, entrées de clé réécrites) **uniquement parce que boot1 EST
+le boot d'enrôlement** (compte neuf + Touch ID enrôlé → la cérémonie modifie le keybag disque) ; une fois l'enrôlement
+figé, boot2 et boot3 rechargent **le même keybag octet-près**. **VU.** → le blob keybag est **stable tant que son contenu
+sur disque ne change pas** ; il **n'embarque aucun nonce par boot**.
+
+**Conclusion §15.3 (VU, byte-exact) :** les deux blobs d'import (keybag `load_keybag` et escrow VEK/KEK `fv_unwrap_vek`)
+sont **CONSTANTS d'un boot à l'autre**. Les **seuls** champs variables sont : (i) **le handle de session @+0x58**
+(valeur vivante assignée par le SEP dans la session, **non secret**) et (ii) **l'en-tête IPC** (cdhash @+0x4 + compteur
+@+0x18, **reconstructibles, non secrets**, §2/§6). → **Les blobs sont, au niveau transport, REJOUABLES entre boots.**
+Ceci **lève** l'`INCONNU « nonce/session-bound ? »` de `keybag_replay_analysis.md` §3-4 et des points ouverts §4/§5 :
+**VU = PAS liés à une session.**
+
+### §15.4 Est-ce déjà dans nos captures ? — VU : OUI (requête ET réponse, 3 boots)
+On possède **physiquement** les OOL A (requête AP→SEP) **et** B (réponse SEP) complets :
+- `load_keybag` 0x03 : `…/000592_12_A.bin`+`000593_12_B.bin` (boot1), `000665_12_A`/`_B` (boot2), `000670_12_A`/`_B` (boot3).
+- `fv_unwrap_vek` 0x41 : des dizaines par boot (ex. boot1 `000547/001704/003291/004253…_12_A.bin` + B appariés ;
+  boot2 `000274/000286…` ; boot3 `000299/000326…`).
+→ **On a le matériel d'import SANS toucher au disque APFS.** Un rejeu « captures seules » est **matériellement possible**
+pour le transport. (La lecture APFS resterait utile seulement pour un keybag/volume **non capturé**.) **VU.**
+
+### §15.5 Où entre vraiment le mot de passe — et ce que ça implique
+Puisque le passcode **n'est pas un champ vivant** de 0x41/0x03 (§15.2) mais **figé dans l'escrow stable** (§15.3), rejouer
+les **corps capturés** revient à rejouer **l'escrow DÉJÀ déverrouillé par le passcode** : la preuve-de-passcode a eu lieu
+**userland, avant** la capture, et son résultat est dans les octets qu'on détient. → **DÉDUIT** : rejouer ces corps
+pourrait faire déverrouiller le volume/charger le keybag **sans re-présenter le mot de passe** (si le SEP n'exige que sa
+clé d'appareil pour désenvelopper, ce que l'invariance cross-boot suggère). **Le mot de passe de session d'Albert n'est
+donc PAS nécessaire au niveau 0x12 si on rejoue l'escrow capturé** ; il ne le serait que pour **régénérer** l'escrow à
+partir du disque (lecture APFS + dérivation userland). **DÉDUIT (fort) / INCONNU (le SEP peut exiger un contexte de
+session en amont).**
+
+### §15.6 Risque xART / anti-rejeu — DÉDUIT
+- Les blobs 0x41/0x03 sont de l'**escrow DISQUE APFS** (callers `AppleAPFSContainer`/`CoreStorage`, §2/§4), **pas** le
+  store xART du SEP. L'anti-rejeu xART protège l'**état propre du SEP** (master 0x01 / lockers 0x06, `xart_native_policy.md`).
+- **Preuve VU contre un rejet par génération xART** : boot3 (boot **postérieur**) a rechargé le **même** keybag 0x678
+  octet-près que boot2 et **réussi** (PARAM 0). Si le SEP invalidait un blob disque « rejoué » dès que son xART a avancé,
+  boot3 aurait échoué. Il n'a pas échoué. → **DÉDUIT : le rejeu d'un blob disque inchangé entre boots n'est PAS xART-gaté**
+  (macOS fait exactement ça à chaque boot).
+- **MAIS couplage réel** (VU `handler_0x13.md` §145) : la **création de keybag / l'enrôlement produisent un SAVE 0x01
+  (master xART)**. Donc si, en **natif**, on présente un **vieux** keybag macOS alors que notre store xART natif
+  (`LINUX_OS_UUID`, master distinct) est **désynchronisé** de celui qui a scellé ce keybag, le SEP **peut** refuser.
+  **INCONNU (SEPOS)** — non tranchable hors-ligne ; c'est le vrai risque de la piste.
+
+### §15.7 VERDICT (mission)
+- **(a) forme 0x41** : en-tête IPC (per-message) + handle session + DER `{options}` + **2 enreg. de clé enveloppés** (VEK/KEK) ;
+  sortie = VEK déchiffré + notif unlock. **Le mot de passe n'y est PAS vivant** — il est figé userland dans l'escrow. **VU.**
+- **(b) import** : c'est **`load_keybag` 0x03** (0x678 o, structure `DATA/VERS/TYPE/UUID/entrées`), **pas** `create_keybag`.
+  Notre `create_keybag` natif `type=0` est **identique** au `create_keybag` macOS (tous deux sans secret) ; le secret vient
+  de l'import keybag + FileVault, jamais de `create_keybag`. **VU.**
+- **(c) STABILITÉ cross-boot = OUI, byte-exact (VU, 3 boots).** Keybag et escrow VEK/KEK **constants entre boots** ; seuls
+  varient le **handle de session** (vivant, non secret) et l'**en-tête IPC** (reconstructible). **Rejouable au transport.**
+- **(d) déjà dans nos captures = OUI** : A+B de `load_keybag` et `fv_unwrap_vek`, sur 3 boots (§15.4). Rejeu possible
+  **sans lire l'APFS**.
+- **(e) risque xART** : le rejeu d'un blob disque inchangé **n'est pas** auto-invalidé par l'avancée xART (VU boot2≡boot3
+  acceptés). **Mais** le keybag est couplé à un SAVE master xART (VU) → un rejeu **natif** avec un master xART désynchronisé
+  = **INCONNU**, c'est le vrai verrou.
+
+**→ Piste import-natif = JOUABLE au niveau TRANSPORT (avec les CAPTURES SEULES — on a A+B sur 3 boots, blobs stables
+byte-exact ; ni passcode ni lecture APFS requis pour le transport), SOUS DEUX RÉSERVES SEPOS non trancheables
+hors-ligne : (1) le SEP accepte-t-il ces blobs disque macOS dans une session NATIVE (hors cérémonie userland macOS) ?
+(2) couplage xART master (notre store natif ≠ celui qui a scellé le keybag). ** Et **surtout — reframe honnête** : la
+piste est **probablement REDONDANTE** : §8 (unlock natif, VÉRIFIÉ) + §11/§12 (kc_wrap keyclass 7 natif ACCEPTÉ sans
+passcode, round-trip octet-près) montrent que **l'unique écriture de secret keystore de l'enrôlement passe DÉJÀ sans
+passcode ni keybag importé**. Le vrai verrou restant est **sbio 0x03** (J26 = TAG 0xff code=1, §14.5), pas le keybag.
+L'import-natif est un **repli lourd**, pas le chemin court.
+
+### §15.8 Séquence d'un éventuel J29 (NON codée — 1er run de classe neuve → go d'Albert ; fail-closed ; filet DFU+backup)
+But : tester si le SEP, en session **native**, accepte le rejeu de l'escrow macOS capturé.
+1. (acquis) `open 0x12` → `get_capabilities` 0x4d → `set_env` 0x2a.
+2. **`load_keybag` 0x03** : rejouer le corps capturé `000665_12_A.bin` (keybag 0x678 macOS), avec **en-tête IPC reconstruit**
+   (version 2 ; cdhash+compteur frais) et **handle @+0x58 = le handle de session natif** (pas celui capturé). Attendu si
+   vivant : `< TAG 0x83 PARAM 0` + handle rendu en OOL B.
+3. **`fv_unwrap_vek` 0x41** : rejouer un corps capturé (ex. `000274_12_A.bin`), en-tête reconstruit, handle @+0x58 natif.
+   Attendu si vivant : `< TAG 0x00` (notif unlock) + VEK en OOL B, **sans** re-présenter de passcode.
+4. Sonder l'enroll-gate sbio **0x03** (EP 0x08) et voir s'il cède. Comparer à J26 (TAG 0xff code=1 sans contexte).
+**Points de mort de la piste** : si (2) ou (3) rend un code négatif → soit le SEP exige un contexte de session macOS
+(ACM/userland) absent en natif, soit le couplage xART master refuse → piste **morte** et retour au chemin court (§8/§11/§12
++ sbio 0x03). **INCONNU → matériel.**
+
+### §15.9 Points ouverts (honnêtes)
+- Le SEP accepte-t-il les blobs disque macOS dans une session **native** (hors userland macOS/ACM) ? **INCONNU (SEPOS)**.
+- Couplage keybag ↔ master xART : un rejeu natif avec master désynchronisé est-il refusé ? **INCONNU (SEPOS)**.
+- Le handle @+0x58 : la grandeur/valeur attendue par `load_keybag`/`fv_unwrap_vek` en natif (session vs keybag) — à relever
+  au 1er run. **INCONNU**.
+- Rejouer l'escrow = déverrouiller **sans** passcode (§15.5) : **DÉDUIT**, jamais testé natif.
+- Rien `vérifié` : tout est **`source: trace`** (diff byte-exact 3 boots) + **`source: kext`** (recoupe §4/§6) ; aucun octet
+  de clé/wrapped/secret recopié. La piste import reste un **repli** derrière le chemin court déjà VÉRIFIÉ (§8/§11/§12).
+
+*Reverseur, 2026-12-08. Stabilité cross-boot des blobs d'import keybag/FileVault. Protocole/forme uniquement ; aucun octet
+de secret/clé extrait. Faits VU : `load_keybag` 0x03 = import keybag 0x678 (structure DATA/VERS/TYPE/UUID), byte-identique
+boot2≡boot3 (hors handle@0x58) ; `fv_unwrap_vek` 0x41 enreg. VEK/KEK byte-identiques sur 3 boots (hors handle@0x58 + en-tête
+IPC) ; A+B capturés 3 boots ; `create_keybag` 0x01 ≠ import (sans secret). Liens : §4, §6, §8, §11/§12, §14,
+`keybag_replay_analysis.md`, `native_passcode_fv.md`, `xart_native_policy.md`, `handler_0x13.md`.*
