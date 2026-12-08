@@ -1,0 +1,1 @@
+J27 (allow_sks=18) : create_keybag(type=0, compte « albert » uid=1000 handle_y=1) PUIS change_secret(secret clair 6 o) PUIS verify_secret(secret 6 o + credential 16 o), sur le handle de create. SANS copy/make_system/unlock, SANS capteur, SANS doigt.
