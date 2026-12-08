@@ -1026,3 +1026,130 @@ C'est de la **sonde de politique SEP**, à faire une valeur à la fois, fail-clo
 *Reverseur, 2026-12-08. Protocole/forme uniquement ; aucun octet de secret/credential/clé/uuid extrait ; rien `vérifié`
 (seul le matériel tranche) ; aucun code Apple copié. Liens : §6 (séquences captées), §7 (grille 0x07), §11/§12 (J24/J25),
 `native_credential_blob.md`, `native_credentialset.md`, `native_passcode_fv.md`, `acm_token.md`.*
+
+---
+
+## §14 (2026-12-08) — change_secret 0x07 : init-vs-change tranché au désassemblage + verdict après J27
+
+Agent reverseur (ALARM, Opus 4.8, capstone, **hors-ligne, lecture seule**). **Déclencheur** : J27
+(`logs/20261208-025135_j27-native-setpass`) a rendu **-13** (reply `0x00000000f3048712`, TAG 0x87, PARAM octet[3]=0xf3)
+sur un keybag **FRAIS `type=0`** (create_keybag seul, **non** marqué system, handle=1), exactement comme J21 sur un keybag
+**SYSTEM**. → **frais-vs-system n'était PAS la cause.** `source: kext` = `macos/kernel.macho` (fileset 13.7.8 / kexts
+27.2.1). Convention **VU** (lu désassemblage/octet de trace) / **DÉDUIT** / **INCONNU**. Rien `vérifié`, aucun octet de
+secret extrait.
+
+### §14.1 (a) Sémantique EXACTE des blobs #1..#4 + generation_option — VU (désassemblage complet)
+Désassemblés À FOND : `change_password` @0xfffffe0009958ee4, `__ipc_change_secret_v1` @0xfffffe000996e098,
+`generation` @0xfffffe0009959050, le site d'appel unique (dispatch userclient @0xfffffe000996a958).
+
+**Grille struct confirmée octet-près** (re-tracé registre→struct dans `__ipc_change_secret_v1`, corrige l'ordre u8/gen_opt de §7.2) :
+
+| off. struct | champ | provenance (arg `change_password`) | rôle | statut |
+|---|---|---|---|---|
+| +0x50 | word disc = **1** | constante builder | discriminant (fixe) | VU |
+| +0x58 | lword | `handle` (x1) | **handle keybag** | VU |
+| +0x60 | word | `arg1` (int, x2) | **flag/sous-sélecteur** (= `w2` du pré-test) | VU type ; rôle INCONNU |
+| +0x68/+0x70 | blob | p1/l1 | **blob#1 = ancien/actuel secret** | VU emplacement ; rôle « old » INTERPRÉTÉ par le nom `change_password` |
+| +0x78/+0x80 | blob | p2/l2 | **blob#2 = nouveau secret S** | VU |
+| +0x88/+0x90 | blob | p3/l3 | **blob#3 = auxiliaire** | VU emplacement ; rôle INCONNU |
+| +0x98/+0xa0 | blob | p4/l4 | **blob#4 = auxiliaire** | VU emplacement ; rôle INCONNU |
+| +0xa4 | word | `u8` (arg) | flag | VU |
+| +0xa8 | word | `generation_option` | option de génération | VU |
+| +0xac | word | `*out` (in/out) | mot d'état | VU |
+
+- **Pas de strings "old"/"new"/"aux"/"recovery"/"escrow" côté blobs** : aucun nom symbolique n'attache un rôle aux
+  blobs #1..#4 dans `kernel.macho` (grep strrefs du bundle = rien). Le **seul** indice de rôle est le **nom démanglé
+  `change_password`** et l'ordre `{old, new}` classique → **blob#1 = ancien, blob#2 = nouveau : DÉDUIT du nom, pas VU
+  d'un commentaire.** blob#3/#4 = **INCONNU** (jamais tracés ; macOS n'émet jamais 0x07, §14.3).
+- **`generation_option` — rôle EXACT tranché (VU, logique de branchement de `change_password`)** :
+  `w25 = gen_opt & ~4` ; puis **(i)** si `arg1 != 0` **OU** `w25 == 0` (gen_opt ∈ {0,4}) → **chemin DIRECT : le secret
+  fourni (blob#2) est soumis tel quel** ; **(ii)** si `gen_opt == 3` → recharge un gen_opt par défaut depuis
+  `this+0x81e4` puis chemin direct ; **(iii)** sinon (gen_opt&~4 ≠ 0 et ≠ 3, p.ex. **1, 2, 5, 6…**) → appelle d'abord
+  `AppleKeyStore::generation` @0x9959050, **qui GÉNÈRE un secret côté SEP**, puis soumet. **VU.**
+- **Donc `generation_option` choisit « secret FOURNI (blob#2) » vs « secret GÉNÉRÉ par le SEP » — PAS « init vs
+  change ».** **Aucune valeur de `generation_option` ne signifie "pas d'ancien secret requis".** VU : la distinction
+  init/change n'existe **pas** au niveau AP ; blob#1 (ancien) est toujours transporté tel quel, vide ou non.
+- **`generation()` (VU)** opère sur `der_key_system_key_generation` / `…_state_generation_state` (compteur de
+  génération de la **clé système de l'appareil**) ; ses codes de retour sont **0** ou **0x0e0002d8 / 0x0e007c00a**
+  (**jamais -13**). → le chemin « généré » **rotationne la clé d'appareil**, ce n'est pas « poser un passcode utilisateur ».
+
+### §14.2 (b) -13 = SEPOS-opaque, PAS une pré-condition AP évitable — VU (confirmé, renforcé)
+- `change_password` et `__ipc_change_secret_v1` sont des **wrappers minces** : ils remplissent la struct (`secretFromInput`
+  recopie ptr/len **verbatim**, aucun digest/KDF/wrap), posent l'en-tête (`_gen_ipc_header` @0x9982cb0) et **soumettent au
+  SEP** (`blraa`, sélecteur `mov w1,#7` = TAG fil 0x07). **Scan VU : aucun immédiat `#-0xd`, aucune branche AP ne renvoie
+  -13.** Les seuls retours locaux sont : le code de `generation()` (jamais -13) ou le `w0` **renvoyé par le SEP**.
+- → **-13 vient du firmware SEP (SEPOS), dépend de l'état/classe du keybag.** Ce n'est **PAS** un champ AP qu'on
+  « remplirait » pour l'éviter de façon garantie. **VU (l'AP ne produit pas -13) / INCONNU (sens SEPOS exact ; aucun énum
+  nommé de valeur 13/0xd en chaîne dans le binaire).**
+- **Écarte deux causes** (VU) : (i) le **lock state** — J21 a reçu -13 **après** un unlock RÉUSSI (NOTIF TAG 0x00) ; le
+  keybag était déverrouillé → « keybag verrouillé » n'est pas la cause ; (ii) la **grandeur du handle** — le même handle
+  a été accepté par `change_lock_state`/kc_wrap. **Reste comme cause DÉDUITE : la POLITIQUE SEPOS sur l'état "secret" du
+  keybag** (absence d'un secret/structure préexistant à "changer", ou classe inadéquate).
+
+### §14.3 (c) Capture réelle de change_secret 0x07 ? — VU : **NON, 0 occurrence (re-balayage LARGE)**
+Re-grep **précis** (`^<ts> > EP=0x12 TAG=0x07`) sur **TOUS** les `*.log` de `traces/` **et** `logs/` (457 fichiers),
+toutes fenêtres (boot, login, création de compte **avec mot de passe**, enrôlement, déverrouillage) : **0 requête
+change_secret émise par macOS**, et **0 réponse TAG 0x87** (hors nos propres runs natifs J21/J27). Y compris la capture
+`20261206-012002` (création d'un **compte neuf AVEC mot de passe** + enrôlement Touch ID réussi). → **macOS n'utilise
+JAMAIS 0x07 pour poser un premier passcode.** Le secret d'un keybag de compte est établi par l'**import d'un blob keybag**
+(`create_keybag` avec données keybag) et la cérémonie **FileVault `fv_unwrap_vek` 0x41** (VEK/KEK scellés au volume APFS,
+dérivés userland du mot de passe) — **jamais** par `change_secret`. **VU (absence sur tout le fil).** → **aucune "forme
+qui marche" n'existe dans nos captures.**
+
+### §14.4 (d) Autre op posant un secret sur un keybag frais ? — VU : NON
+- Re-balayage de la table d'ops (§6.1, §13.4) + submits `__ipc_*` : **le seul op qui pose un secret est `change_secret`
+  0x07** ; `create_keybag` 0x01 ne pose **jamais** de secret (blobs = short name + vide, tout `type` — §13.2/§13.3) ;
+  `verify_secret` 0x21 **vérifie** (ne pose pas) ; `change_lock_state` 0x04 / `device_state_transition` 0x18 ne portent
+  qu'un credential de session. **Aucun op "set initial secret" distinct.** VU.
+- `fv_unwrap_vek` 0x41 : **non**, son entrée (VEK/KEK, enregistrement de déverrouillage) est **lue du volume APFS par
+  APFS/CoreStorage** (callers §2/§4), **pas** AP-fournie arbitrairement ; sous Linux (pas de volume FileVault) elle n'a
+  pas d'objet. **VU (callers) — réponse "non" confirmée.**
+
+### §14.5 VERDICT TRANCHANT (question unique du projet)
+**Poser un passcode natif via `change_secret` 0x07 : penche fortement vers IMPOSSIBLE sur les keybags fabricables
+nativement — l'op est, de fait, "change" (old→new), et l'init sur keybag vide est REFUSÉE (-13).** Arguments VU :
+1. Sémantique **`change_password(old, new, …)`** (nom démanglé, 4 blobs dont blob#1 = ancien). **DÉDUIT du nom.**
+2. **macOS ne pose JAMAIS un 1er passcode par 0x07** (0 occurrence sur tout le fil, §14.3) — il passe par l'import de
+   keybag + FileVault. **VU.**
+3. Les **deux** classes de keybag qu'on sait fabriquer nativement (SYSTEM J21, frais `type=0` J27), avec
+   **blob#1 vide, gen_opt=0, arg1=0**, sont **refusées (-13)** — et ce **indépendamment** du lock state et de la classe.
+   **VU (matériel J21/J27).**
+
+**MAIS c'est (B) une barrière de POLITIQUE SEPOS, pas un mur crypto du kext** (le kext transporte nos octets bruts) : non
+tranchable à 100 % hors-ligne. **Trois leviers n'ont JAMAIS été variés** (J21=J27 : `blob#1` vide, `generation_option=0`,
+`arg1=0`) — tant qu'ils ne le sont pas, « change-only » reste **DÉDUIT**, pas **prouvé**.
+
+**Reframe décisif (déjà acquis, à ne pas perdre de vue)** : §8 (unlock natif, VÉRIFIÉ) + §11/§12 (kc_wrap/kc_unwrap
+keyclass 7 natifs ACCEPTÉS, round-trip octet-près) ont montré que **l'unique écriture de secret keystore de l'enrôlement
+(kc_wrap) passe SANS passcode**. → **le passcode natif n'est probablement PAS nécessaire pour Touch ID** ; « Route B »
+(enrôler sous macOS) n'est à retenir **que si** un verrou passcode-gated apparaît **en aval**, côté **sbio** (le J26
+`commandStartEnroll` 0x03 a rendu TAG 0xff code=1 **sans** contexte credential — c'est LÀ que se joue le vrai gate, pas
+sur 0x07).
+
+### §14.6 J28 one-shot décisif — discriminer "change-only" vs "paramètre manquant" (NON codé)
+**But** : trancher `IMPOSSIBLE (change-only)` vs `param manquant`. **1er run de classe neuve → go d'Albert ; fail-closed ;
+filet DFU + backup.** Sur un keybag natif (chaîne identité acquise §8/§11), même handle, en **sondes séparées, une
+variable à la fois** :
+
+- **Sonde P1 — blob#1 NON vide (le discriminant le plus propre)** : `change_secret` avec **blob#1 = octets arbitraires
+  non vides** (6 o), blob#2 = S, gen_opt=0, arg1=0.
+  - Si la réponse **change** (p.ex. -5 « mauvais ancien secret » ≠ -13) → **le SEP CHERCHE un ancien secret → l'op est
+    change-only → init IMPOSSIBLE** → Route B (ou passcode inutile, §14.5).
+  - Si **toujours -13** → -13 **n'est pas** « old-secret manquant » mais **classe/politique** → P2/P3 ont un sens.
+- **Sonde P2 — chemin "généré"** : `change_secret` avec **generation_option = 1** (puis 2) → `change_password` prend le
+  chemin `generation()` (secret généré par le SEP, **sans** ancien fourni). PARAM 0 ⇒ **init possible via génération**
+  (mais secret = device-généré, pas un passcode AP-choisi).
+- **Sonde P3 — flag `arg1 = 1`** : force le chemin direct avec un sous-sélecteur non nul (sens SEPOS INCONNU) ; PARAM 0 ⇒
+  le flag était la clé.
+- **(Optionnel P4)** blob#3/#4 = short name / credential 16 o (rôle INCONNU) au cas où le SEP exige un auxiliaire.
+
+**Lecture** : P1 **seule** tranche la question du projet (change-only vs non). Si P1 garde -13 et P2/P3 passent → init
+possible par un autre levier (à documenter). Si **tout** reste -13 → `change_secret` est inutilisable pour poser un
+passcode natif **sur les classes fabricables** → la voie « passcode natif » est fermée, et l'effort retourne vers
+**(a)** confirmer que Touch ID n'a pas besoin de passcode (poursuivre kc_wrap→sbio enroll, le gate J26) ou **(b)** Route B.
+
+*Reverseur, 2026-12-08. Flux/forme uniquement ; aucun octet de secret/clé/credential extrait ; aucun code Apple copié ;
+rien `vérifié` (seul le matériel tranche). Faits VU : `change_password` @0x9958ee4 + `__ipc_change_secret_v1` @0x996e098 =
+wrappers minces (sél. 0x07), **aucun -13 local** ; `generation_option` = fourni(0/4)/défaut(3)/généré(autre), PAS init/change ;
+`generation` @0x9959050 = rotation clé système (retours ≠ -13) ; **0 occurrence de 0x07 émis par macOS** sur 457 logs ;
+J21 (SYSTEM) et J27 (frais type=0) = -13 avec blob#1 vide / gen_opt=0 / arg1=0 (jamais variés). Liens : §7, §9, §13, §8/§11/§12.*
