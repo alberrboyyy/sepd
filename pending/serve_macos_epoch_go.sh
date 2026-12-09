@@ -219,18 +219,21 @@ if [ "$NEED_SKS" = 1 ]; then
 fi
 
 for i in $(seq 1 1800); do
-    journalctl -k -b --no-pager | grep -qE "sep_native.*(table de découverte|HALTED)" && break
+    journalctl -k -b --no-pager | grep -qiE "sep_native.*(table de découverte|halted|arrêt \(fail-closed\))" && break
     sleep 0.1
 done
 sleep 2
 journalctl -k -b --no-pager | grep -E "sep_native" > "$LOG/kernel.log" 2>/dev/null || true
 [ -f "$STORE/sepd.log" ] && cp "$STORE/sepd.log" "$LOG/sepd-store.log" || true
+# sepd journalise à la fois sur stderr ($LOG/sepd.log) ET dans $STORE/sepd.log (main.rs:20-25) : on grep les DEUX
+# sources pour le discriminant SERVED (sinon un VRAI ACCEPTÉ pourrait être lu IGNORÉ — faux négatif, relecture pair).
+SEPD_LOGS=("$LOG/sepd.log"); [ -f "$LOG/sepd-store.log" ] && SEPD_LOGS+=("$LOG/sepd-store.log")
 
 # ---- verdict INDICATIF à 3 cas, centré EP 0x13 ------------------------------------------------------------------
 echo "--- lignes clés kernel ($LOG/kernel.log) ---"
 grep -E "découverte|table de découverte|SAVE|HALTED|Halted" "$LOG/kernel.log" || true
-echo "--- EP 0x13 : FETCH servis au SEP (sepd.log : master t.. / locker <uuid> SERVED|ABSENT) ---"
-grep -E "master t[0-9]+ (SERVED|ABSENT)|locker [0-9a-f]{32} (SERVED|ABSENT)" "$LOG/sepd.log" || true
+echo "--- EP 0x13 : FETCH servis au SEP (sepd : master t.. / locker <uuid> SERVED|ABSENT) ---"
+grep -hE "master t[0-9]+ (SERVED|ABSENT)|locker [0-9a-f]{32} (SERVED|ABSENT)" "${SEPD_LOGS[@]}" 2>/dev/null | sort -u || true
 
 SAVE_SEEN=0; HALT_SEEN=0; EP12=0; EP08=0; MASTER_SERVED=0
 # SAVE au save_ack=0 = chaîne FIXE de sep_native.rs:2175 (via halt()) ; l'état s'appelle "Halted" (casse mixte).
@@ -242,10 +245,10 @@ grep -qF "SAVE acquitté" "$LOG/kernel.log" && SAVE_SEEN=1
 grep -qiE "halted|arrêt \(fail-closed\)" "$LOG/kernel.log" && HALT_SEEN=1
 grep -q "découverte : EP 0x12" "$LOG/kernel.log" && EP12=1
 grep -q "découverte : EP 0x08" "$LOG/kernel.log" && EP08=1
-MASTER_SERVED=$(grep -cE "master t[0-9]+ SERVED" "$LOG/sepd.log" 2>/dev/null || true); MASTER_SERVED=${MASTER_SERVED:-0}
+MASTER_SERVED=$(grep -hE "master t[0-9]+ SERVED" "${SEPD_LOGS[@]}" 2>/dev/null | wc -l); MASTER_SERVED=${MASTER_SERVED:-0}
 
 # Lockers SERVED d'un UUID macOS-ONLY (seul discriminant ACCEPTÉ vs IGNORÉ ; les device-stables ne comptent pas).
-mapfile -t SERVED_UUIDS < <(grep -oE "locker [0-9a-f]{32} SERVED" "$LOG/sepd.log" 2>/dev/null | awk '{print $2}' | sort -u)
+mapfile -t SERVED_UUIDS < <(grep -hoE "locker [0-9a-f]{32} SERVED" "${SEPD_LOGS[@]}" 2>/dev/null | awk '{print $2}' | sort -u)
 MACOS_ONLY_SERVED=0; MATCHED=()
 for u in "${SERVED_UUIDS[@]:-}"; do
     [ -z "$u" ] && continue
@@ -265,7 +268,7 @@ if [ "$SAVE_SEEN" = 1 ]; then
     echo "octet-près) ou (b) d'un vrai refus de fraîcheur/origine macOS. On peut re-wrapper le store et relancer."
     echo "--- transaction de DIVERGENCE (la dernière avant le Halt, pour départager (a) vs (b)) ---"
     echo "  dernières ops servies avant le Halt (sepd.log) :"
-    grep -E "^[<>]|SERVED|ABSENT|ack|OS UUID" "$LOG/sepd.log" | tail -8 | sed 's/^/    /' || true
+    grep -hE "^[<>]|SERVED|ABSENT|ack|OS UUID" "${SEPD_LOGS[@]}" 2>/dev/null | tail -8 | sed 's/^/    /' || true
     echo "  ligne(s) Halted (kernel.log, contient le mot SAVE qui a divergé) :"
     grep -iE "halted|fail-closed|SAVE xART reçu" "$LOG/kernel.log" | sed 's/^/    /' || true
 elif [ "$HALT_SEEN" = 1 ]; then
