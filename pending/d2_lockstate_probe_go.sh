@@ -175,6 +175,14 @@ if [ ! -e /dev/sep_native ]; then
 fi
 "$D2/sepd" --store "$STORE" --os-uuid-file /etc/sepd/os_uuid --dev /dev/sep_native 2> "$LOG/sepd.log" &
 SEPD=$!
+# CORRECTIF (run 2026-12-09 15:47 : course perdue) : attendre que l'EP 0x12 (sks) soit DÉCOUVERT avant de lancer
+# sks_setenv. Sinon, si des SAVE xART retardent la découverte de l'EP 0x12 de quelques secondes, l'outil se connecte
+# trop tôt, voit « EP non ouverts » et abandonne (getcap NON ENVOYÉ, rc=2). On poll le journal jusqu'à 60 s.
+echo "attente de la découverte de l'EP 0x12 (sks) avant sks_setenv…"
+for i in $(seq 1 600); do journalctl -k -b --no-pager | grep -q "sep_native.*découverte : EP 0x12" && break; sleep 0.1; done
+journalctl -k -b --no-pager | grep -q "sep_native.*découverte : EP 0x12" \
+  || { echo "REFUS : EP 0x12 (sks) non découvert après 60 s — rien envoyé au SEP."; journalctl -k -b --no-pager | grep -E "sep_native" > "$LOG/kernel.log" || true; kill "$SEPD" 2>/dev/null || true; exit 1; }
+sleep 1
 set +e
 "$D2/sks_setenv" run --unlock --account "$ACCOUNT" --uid "$UID_VAL" --handle-y "$HANDLE_Y" \
     --dev /dev/sep_sks --wait-s 300 --cpx 2 --out-dir "$LOG" > "$LOG/sks_unlock.out" 2> "$LOG/sks_unlock.log"
