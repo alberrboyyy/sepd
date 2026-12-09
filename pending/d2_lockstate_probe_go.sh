@@ -63,11 +63,13 @@ REPO=/home/albert/Desktop/sep-touchid
 SERVICE_STORE=/var/lib/sepd
 # sha ÉPINGLÉS — À REMPLIR après le build ALARM du .ko allow_sks=10 (identité J16 + change_lock_state) et de sks_setenv
 # (run --unlock). Tant qu'ils valent REPLIR_APRES_BUILD_ALARM, le run réel REFUSE de démarrer (garde « go d'Albert »).
-WANT_KO=${D2_KO_SHA:-REMPLIR_APRES_BUILD_ALARM}
-WANT_TOOL=${D2_TOOL_SHA:-REMPLIR_APRES_BUILD_ALARM}
-WANT_SEPD=${D2_SEPD_SHA:-REMPLIR_APRES_BUILD_ALARM}
-WANT_OVL=${D2_OVL_SHA:-REMPLIR_APRES_BUILD_ALARM}
-WANT_DTBO=${D2_DTBO_SHA:-REMPLIR_APRES_BUILD_ALARM}
+# sha ÉPINGLÉS le 2026-12-09 — binaires peuplés dans ~/kbuild/d2 (sep_native.ko = le J5 allow_sks=10, SANS
+# allow_catacomb, sha 2d350fb5 = celui de J30 ; sks_setenv = release 2026-12-08 avec run --unlock ; overlay/sepd/dtbo = J5).
+WANT_KO=${D2_KO_SHA:-2d350fb5e411cb22f918caa407325308f9c79e27817df8bb4771514b9cf3f456}
+WANT_TOOL=${D2_TOOL_SHA:-829302e44bfaf637f39ada8e5cfc05643d80bbdcd6c4ffdce31d470851563288}
+WANT_SEPD=${D2_SEPD_SHA:-ee31e4202f515179dd51635dbd4fc1a9a6abeab7d2cc87532e218ad9f1ee4c8d}
+WANT_OVL=${D2_OVL_SHA:-c6e39be2a04028bc8eb5aa2175ae7ce5052c961ee42a6040d378a6d435010309}
+WANT_DTBO=${D2_DTBO_SHA:-8adbcb089a430fa63718c90a43dd5423afe0d52c8bfd0dc7eab0d60c51119771}
 
 ACCOUNT=${ACCOUNT:-albert}
 UID_VAL=${UID_VAL:-1000}
