@@ -193,6 +193,11 @@ pub enum Upto {
     /// probe CredentialSet), read its reply (ack 0xfc vs error 0xff + code), and STOP — NO finger, NO pose loop. The
     /// u32 is the account uid put at `enroll_indata_v2_t +0x04`.
     EnrollProbe(u32),
+    /// J31 (kernel `allow_catacomb=1`): then push the macOS biometric catacomb back into the SEP — the two 0x6d
+    /// LoadCatacomb (uid 0xffffffff then the user uid, daemon::import_order), each a sha-validated LTFC blob of the
+    /// store, fragmented AP -> SEP exactly like 0x5b. STOP after the empty `< fc TYPE 0x6d` ack of both — NO finger,
+    /// NO match, no other opcode. Needs --calib (for the 2 passes) and --catacomb DIR (the store).
+    ImportCatacomb,
 }
 
 /// Final result of a run.
@@ -219,6 +224,10 @@ pub enum Verdict {
     /// code / silence / non-conforming), `decided` = a definite ack-or-error was read (not silence/halted). The run
     /// STOPS right after: no listening, no finger.
     EnrollProbe { answer: String, decided: bool },
+    /// `Upto::ImportCatacomb`: the `n` catacomb blobs were pushed as 0x6d LoadCatacomb and each got the empty
+    /// `< fc TYPE 0x6d` ack. The surrounding macOS boot queries are NOT emitted (framing not VU): the SEP's
+    /// acceptance of a standalone import is still an open question (docs/catacombe_0x6c_0x6d.md §8).
+    CatacombImported { n: usize },
     /// Stopped (fail-closed) before or during the push, with the reason.
     Stopped(String),
 }
@@ -252,6 +261,9 @@ impl Verdict {
             Verdict::EnrollProbe { answer, decided } => format!(
                 "VERDICT : J26 sonde d'enrôlement : réponse au 0x03 FIDÈLE = {answer} ; {} (AUCUN doigt, arrêt immédiat après lecture)",
                 if *decided { "verdict LU (ack 0xfc ou erreur 0xff + code)" } else { "AUCUN verdict ferme (silence / non conforme)" }
+            ),
+            Verdict::CatacombImported { n } => format!(
+                "VERDICT : catacombe importée : {n} blob(s) 0x6d LoadCatacomb acquittés (< fc TYPE 0x6d vide). Les requêtes de boot macOS (0x7c/0x6b/0x79/0x54/…) ne sont PAS émises : l'acceptation d'un import isolé reste à juger (le 0x54 topologie confirmerait l'intégration mais exige l'identifiant de gabarit, non VU)"
             ),
             Verdict::Stopped(why) => format!("VERDICT : arrêt (fail-closed) : {why}"),
         }
@@ -921,14 +933,92 @@ pub fn enroll_probe<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>, uid: u32)
     Verdict::EnrollProbe { answer, decided }
 }
 
+/// Loads the catacomb store DIR into the import order of `daemon::init_plan`: reads every `*.bin`, validates each as
+/// an LTFC container (magic + container version + uid, via `BlobStore::on_export`), and returns the 0x6d payloads in
+/// the order the import plays them (uid 0xffffffff first, then the user uids — `daemon::import_order`). The per-uid
+/// body is NEVER interpreted. The caller still checks each file against the store's SHA256SUMS before this.
+pub fn load_catacomb_store(dir: &std::path::Path) -> Result<Vec<Vec<u8>>, String> {
+    use sep_proto::daemon::{init_plan, BlobStore, T_IMPORT};
+    let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
+        .map_err(|e| format!("{} : {e}", dir.display()))?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "bin"))
+        .collect();
+    files.sort();
+    if files.is_empty() {
+        return Err(format!("{} : aucun fichier .bin", dir.display()));
+    }
+    let mut store = BlobStore::new();
+    for p in &files {
+        let b = std::fs::read(p).map_err(|e| format!("{} : {e}", p.display()))?;
+        store.on_export(&b).map_err(|e| format!("{} : pas un blob LTFC valide ({e})", p.display()))?;
+    }
+    init_plan(&store)
+        .into_iter()
+        .filter(|(op, _)| *op == T_IMPORT)
+        .map(|(_, p)| p.map(<[u8]>::to_vec).ok_or_else(|| "init_plan : un import 0x6d sans charge (store incomplet)".to_string()))
+        .collect()
+}
+
+/// J31 catacomb import (kernel `allow_catacomb=1`), after a 2nd pass with the macOS 0x63 twice. Pushes each LTFC blob
+/// of `imports` (uid 0xffffffff first, then the user uid — `daemon::import_order`) as ONE 0x6d LoadCatacomb; the
+/// kernel fragments it AP -> SEP by 0x3fe4, exactly like 0x5b, and the gate pins order + structure (magic/version/
+/// uid/size). Each import REQUIRES the empty `< fc TYPE 0x6d` ack. The surrounding boot queries are NOT emitted
+/// (their framing is not VU): whether the SEP accepts a standalone import is what the run measures. Fail-closed.
+pub fn import_catacomb(sep: &mut dyn Sep, log: &mut dyn FnMut(&str), imports: &[Vec<u8>]) -> Verdict {
+    if imports.len() != sbio_gate::CATACOMB_IMPORTS {
+        return Verdict::Stopped(format!(
+            "catacombe : {} blob(s), {} attendus (uid 0xffffffff puis uid utilisateur)",
+            imports.len(),
+            sbio_gate::CATACOMB_IMPORTS
+        ));
+    }
+    // Same order the kernel gate enforces (fail-closed BEFORE anything is sent): uid -1 first, user uid second.
+    let mut uids = Vec::with_capacity(imports.len());
+    for (k, blob) in imports.iter().enumerate() {
+        let uid = match sbio_gate::catacomb_uid(blob) {
+            Ok(u) => u,
+            Err(e) => return Verdict::Stopped(format!("catacombe blob #{k} : {e}")),
+        };
+        if k == 0 && uid != sbio_gate::CATACOMB_UID_NONE {
+            return Verdict::Stopped("catacombe : le 1er blob doit être uid 0xffffffff (système)".into());
+        }
+        if k == 1 && uid == sbio_gate::CATACOMB_UID_NONE {
+            return Verdict::Stopped("catacombe : le 2e blob doit être un uid utilisateur".into());
+        }
+        uids.push(uid);
+    }
+    for (k, blob) in imports.iter().enumerate() {
+        log(&format!(
+            "catacombe : import #{k} 0x6d LoadCatacomb uid {:#010x} ({:#x} o, LTFC, corps NON interprété)",
+            uids[k],
+            blob.len()
+        ));
+        let r = match sep.cmd(sbio_gate::OP_LOAD_CATACOMB, blob) {
+            Ok(r) => r,
+            Err(e) => return Verdict::Stopped(format!("catacombe import #{k} (0x6d) : {e}")),
+        };
+        if !r.is_empty() {
+            return Verdict::Stopped(format!(
+                "catacombe import #{k} : ack 0x6d de {} o (attendu < fc TYPE 0x6d vide)",
+                r.len()
+            ));
+        }
+        log(&format!("catacombe : import #{k} ACQUITTÉ (< fc TYPE 0x6d vide)"));
+    }
+    Verdict::CatacombImported { n: imports.len() }
+}
+
 /// Whole J5 run (the caller powers the sensor on before and off after, in every path). `calib` is required (and
-/// checked first) for `Upto::Calib`; the later steps run only after a loaded patch.
-pub fn run<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>, upto: Upto, calib: Option<&[u8]>) -> Verdict {
-    if matches!(upto, Upto::Calib | Upto::Pass2 | Upto::EnrollStart | Upto::EnrollProbe(_)) {
+/// checked first) for `Upto::Calib`; the later steps run only after a loaded patch. `imports` holds the catacomb
+/// blobs for `Upto::ImportCatacomb` (empty otherwise).
+pub fn run<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>, upto: Upto, calib: Option<&[u8]>, imports: &[Vec<u8>]) -> Verdict {
+    if matches!(upto, Upto::Calib | Upto::Pass2 | Upto::EnrollStart | Upto::EnrollProbe(_) | Upto::ImportCatacomb) {
         match calib.map(check_calib) {
             Some(Ok(())) => {}
             Some(Err(e)) => return Verdict::Stopped(e),
-            None => return Verdict::Stopped("--upto calib|pass2|enroll-start|enroll-probe sans fichier de calibration".into()),
+            None => return Verdict::Stopped("--upto calib|pass2|enroll-start|enroll-probe|import-catacomb sans fichier de calibration".into()),
         }
     }
     let calib = if upto == Upto::Patch { None } else { calib };
@@ -962,6 +1052,9 @@ pub fn run<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>, upto: Upto, calib:
         return v;
     }
     (m.log)(&v.line());
+    if upto == Upto::ImportCatacomb {
+        return import_catacomb(sep, m.log, imports);
+    }
     if let Upto::EnrollProbe(uid) = upto {
         return enroll_probe(sep, m, uid);
     }
@@ -979,8 +1072,85 @@ pub fn success(upto: Upto, v: &Verdict) -> bool {
         Upto::EnrollStart => matches!(v, Verdict::EnrollStart { halted: None, .. }),
         // J26 success = a definite verdict was read (ack 0xfc OR error 0xff + code). We WANT to see the refusal too.
         Upto::EnrollProbe(_) => matches!(v, Verdict::EnrollProbe { decided: true, .. }),
+        // Both catacomb blobs pushed and acked.
+        Upto::ImportCatacomb => matches!(v, Verdict::CatacombImported { n } if *n == sbio_gate::CATACOMB_IMPORTS),
     }
 }
 
 /// Number of steps of the kernel whitelist (sanity for the tests: the daemon uses all of them, in order).
 pub const STEPS: usize = sbio_gate::RELAY_SEQUENCE.len();
+
+#[cfg(test)]
+mod catacomb_tests {
+    use super::*;
+
+    /// A Sep that records the (op, payload) pushed and replies with an empty ack to every 0x6d (the SEP's `< fc`).
+    #[derive(Default)]
+    struct AckSep {
+        sent: Vec<(u8, Vec<u8>)>,
+    }
+    impl Sep for AckSep {
+        fn cmd(&mut self, op: u8, payload: &[u8]) -> Result<Vec<u8>, String> {
+            self.sent.push((op, payload.to_vec()));
+            Ok(Vec::new()) // empty < fc TYPE op ack
+        }
+    }
+
+    fn ltfc(uid: u32, len: usize) -> Vec<u8> {
+        let mut b = vec![0u8; len];
+        b[..4].copy_from_slice(&sbio_gate::CATACOMB_MAGIC);
+        b[4..8].copy_from_slice(&sbio_gate::CATACOMB_VERSION.to_le_bytes());
+        b[8..12].copy_from_slice(&uid.to_le_bytes());
+        b
+    }
+
+    #[test]
+    fn import_pushes_two_0x6d_in_order_and_requires_the_ack() {
+        let small = ltfc(sbio_gate::CATACOMB_UID_NONE, 0xf4);
+        let big = ltfc(0x1f5, 0x9317);
+        let mut log = |_: &str| {};
+        // Happy path: uid -1 then 501, both acked.
+        let mut sep = AckSep::default();
+        let v = import_catacomb(&mut sep, &mut log, &[small.clone(), big.clone()]);
+        assert_eq!(v, Verdict::CatacombImported { n: 2 });
+        assert!(success(Upto::ImportCatacomb, &v));
+        assert_eq!(sep.sent.len(), 2);
+        assert!(sep.sent.iter().all(|(op, _)| *op == sbio_gate::OP_LOAD_CATACOMB));
+        assert_eq!(sbio_gate::catacomb_uid(&sep.sent[0].1).unwrap(), sbio_gate::CATACOMB_UID_NONE);
+        assert_eq!(sbio_gate::catacomb_uid(&sep.sent[1].1).unwrap(), 0x1f5);
+
+        // Wrong order (user uid first) is refused BEFORE anything is sent.
+        let mut sep = AckSep::default();
+        assert!(matches!(import_catacomb(&mut sep, &mut log, &[big.clone(), small.clone()]), Verdict::Stopped(_)));
+        assert!(sep.sent.is_empty());
+
+        // Wrong count is refused before anything is sent.
+        let mut sep = AckSep::default();
+        assert!(matches!(import_catacomb(&mut sep, &mut log, &[small.clone()]), Verdict::Stopped(_)));
+        assert!(sep.sent.is_empty());
+
+        // A non-empty ack to 0x6d fails closed.
+        struct NoisySep;
+        impl Sep for NoisySep {
+            fn cmd(&mut self, _op: u8, _p: &[u8]) -> Result<Vec<u8>, String> {
+                Ok(vec![1, 2, 3]) // not the empty < fc ack
+            }
+        }
+        assert!(matches!(import_catacomb(&mut NoisySep, &mut log, &[small, big]), Verdict::Stopped(_)));
+    }
+
+    #[test]
+    fn load_store_orders_uid_none_first() {
+        let dir = std::env::temp_dir().join(format!("cat-store-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // Written user-uid-first on disk; load_catacomb_store must still return uid -1 first (daemon::import_order).
+        std::fs::write(dir.join("catacomb_uid_501.bin"), ltfc(0x1f5, 0x9317)).unwrap();
+        std::fs::write(dir.join("catacomb_uid_none.bin"), ltfc(sbio_gate::CATACOMB_UID_NONE, 0xf4)).unwrap();
+        let imports = load_catacomb_store(&dir).unwrap();
+        assert_eq!(imports.len(), 2);
+        assert_eq!(sbio_gate::catacomb_uid(&imports[0]).unwrap(), sbio_gate::CATACOMB_UID_NONE);
+        assert_eq!(sbio_gate::catacomb_uid(&imports[1]).unwrap(), 0x1f5);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

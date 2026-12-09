@@ -204,6 +204,10 @@ kernel::module_platform_driver! {
             default: 0,
             description: "E-ENROLL-START (needs allow_sbio_params=3): 0 (default) = nothing; 1 = after the 2nd 0x63 of the 2nd pass, ONE 0x03 commandStartEnroll with a FIXED 68-byte all-zero enroll_indata_v2_t (content unknown: hypothesis), then listen only: every later sbio word is handed raw to /dev/sep_sbio, never answered, no other command ever (no 0x06/0x23/0x09/0x65, never EP 0x12); 2 (J26, needs allow_sks=17) = after the 2nd pass, ONE 0x03 with a FAITHFUL enroll_indata_v2_t (VU capture 003329_08_A.bin: usingAuthToken 0, uid free @+0x04, tokenLength 0x10, 16-byte CredentialSet @+0x10 = a MARKED PROBE value 'J26-PROBE-NOTACM', tail zero; gated by sbio_gate::check_enroll_probe), its reply decoded as ack 0xfc (SEP enters enroll under the native unlocked keybag) vs GT error 0xff + the u32 code at OOL +0x10 (authorisation gate), then listen only, NO finger, no other command ever",
         },
+        allow_catacomb: u32 {
+            default: 0,
+            description: "J31 LoadCatacomb import (needs allow_sbio_params=3, allow_sbio_relay=1, allow_sbio_bio=0, allow_sks=0): 0 (default) = nothing; 1 = once the 2nd pass is finished (relay.next >= LIMIT_PASS2), admit up to two 0x6d LoadCatacomb commands written by userspace (AP->SEP, fragmented like 0x5b), in order (uid 0xffffffff then the user uid), each a structurally valid LTFC blob (magic/version 0x0a/uid/size checked by sbio_gate::check_catacomb; body NEVER interpreted), reply = the SEP's empty < fc TYPE 0x6d ack; NO other opcode is EVER admitted (the surrounding macOS boot queries 0x7c/0x6b/0x79/0x54/... are not emitted: their framing is not VU), never EP 0x12, no finger. WRITE CLASS NEVER TESTED ON HARDWARE: 1st run = go Albert, power-cycle = Albert",
+        },
         scrd_acm_uid: u32 {
             default: 0,
             description: "J20-A (allow_sks=12) scrd ContextCreate session UID put in the 12-byte frame (VU acm_token.md §13: CreateCredentialSet reads uid = *(u32 LE); the 8-byte no-UID frame returned SEP error 94). 0 (default) = reuse the uid of the get_capabilities request (our account, e.g. 1000); non-zero = override (e.g. 502 to try the captured-macOS session uid). Only consulted at allow_sks=12.",
@@ -415,6 +419,11 @@ mod drv {
     /// Niveau bio (E-ENROLL-START) : 0 ou 1 (autre valeur refusée au probe ; exige allow_sbio_params=3).
     fn param_sbio_bio() -> u32 {
         *crate::module_parameters::allow_sbio_bio.value_ref()
+    }
+    /// Niveau catacombe (import LoadCatacomb 0x6d, J31) : 0 ou 1 ; exige allow_sbio_params=3, allow_sbio_relay=1,
+    /// allow_sbio_bio=0, allow_sks=0 (vérifié au probe).
+    fn param_allow_catacomb() -> u32 {
+        *crate::module_parameters::allow_catacomb.value_ref()
     }
 
     /// J7a : 0, 1 ou 2 (J9a) ; autre valeur refusée au probe ; ≥ 1 exige allow_sbio=1, sbio_open=1, allow_sbio_relay=0.
@@ -840,6 +849,9 @@ mod drv {
     struct Relay {
         /// Indice de la prochaine étape admise dans `RELAY_SEQUENCE`.
         next: usize,
+        /// J31 (allow_catacomb=1) : imports LoadCatacomb 0x6d déjà acquittés (0, 1 ou 2). Gouverne `check_catacomb`
+        /// une fois la 2e passe finie (`next >= LIMIT_PASS2`) ; reste 0 sans allow_catacomb.
+        cat_done: usize,
         txn: Option<Txn>,
         counter: CounterChecker,
         /// Réponse réassemblée (préallouée à MAX_REPLY au probe) ; `reply` = mot final, en attente de lecture.
@@ -1300,6 +1312,7 @@ mod drv {
                 scrd_out: [0; sks_ipc::OUT_SIZE],
                 relay: Relay {
                     next: 0,
+                    cat_done: 0,
                     txn: None,
                     counter: CounterChecker::new(),
                     buf: relay_buf,
@@ -5728,10 +5741,19 @@ mod drv {
                 dev_err!(self.dev, "sbio écoute : commande {:#04x} refusée (plus aucun envoi après le 0x03)\n", op);
                 return Err(EPERM);
             }
-            let step = match sbio_gate::check_next(core.relay.next, relay_limit(), param_sbio_bio(), op, payload) {
+            // J31 : une fois la 2e passe finie (next >= LIMIT_PASS2) et allow_catacomb=1, la porte catacombe admet
+            // UNIQUEMENT les 0x6d LoadCatacomb (frag_in), dans l'ordre, structure LTFC pinée ; tout le reste est
+            // refusé (fail-closed). Sinon, la porte habituelle (relais capteur / bio).
+            let catacomb = param_allow_catacomb() != 0 && core.relay.next >= sbio_gate::LIMIT_PASS2;
+            let gated = if catacomb {
+                sbio_gate::check_catacomb(core.relay.cat_done, op, payload)
+            } else {
+                sbio_gate::check_next(core.relay.next, relay_limit(), param_sbio_bio(), op, payload)
+            };
+            let step = match gated {
                 Ok(s) => s,
                 Err(e) => {
-                    dev_err!(self.dev, "sbio relais : commande {:#04x} ({} o) refusée à l'étape {}\n", op, payload.len(), core.relay.next);
+                    dev_err!(self.dev, "sbio relais : commande {:#04x} ({} o) refusée à l'étape {} (catacombe={})\n", op, payload.len(), core.relay.next, catacomb as u32);
                     self.halt(&mut core, why(&e), None);
                     return Err(EINVAL);
                 }
@@ -5833,6 +5855,10 @@ mod drv {
             }
             let Some(t) = core.relay.txn.take() else { return Err(EIO) };
             core.relay.next += 1;
+            // J31 : un import catacombe acquitté avance le compteur d'imports (borne la porte à deux 0x6d).
+            if core::ptr::eq(step, &sbio_gate::LOAD_CATACOMB) {
+                core.relay.cat_done += 1;
+            }
             core.relay.reply = Some(t.last);
             core.relay.reply_kind = if t.bio { KIND_BIO_REPLY } else { KIND_REPLY };
             dev_info!(
@@ -7020,10 +7046,13 @@ mod drv {
                 || param_sbio_open() > 1
                 || param_sbio_bio() > sbio_gate::BIO_LEVEL_MAX
                 || (param_sbio_bio() != 0 && param_sbio_params() != 3)
+                || param_allow_catacomb() > 1
+                || (param_allow_catacomb() != 0
+                    && (param_sbio_params() != 3 || !param_allow_relay() || param_sbio_bio() != 0 || param_allow_sks() != 0))
             {
                 dev_err!(
                     pdev,
-                    "allow_xart exige allow_boot=1, allow_xart_save_ack et allow_sbio exigent allow_xart=1, allow_sbio_relay exige allow_sbio=1, allow_sbio_params (0 à 3) exige allow_sbio_relay=1, sbio_open vaut 0 ou 1, allow_sbio_bio (0 ou 1) exige allow_sbio_params=3 : refus\n"
+                    "allow_xart exige allow_boot=1, allow_xart_save_ack et allow_sbio exigent allow_xart=1, allow_sbio_relay exige allow_sbio=1, allow_sbio_params (0 à 3) exige allow_sbio_relay=1, sbio_open vaut 0 ou 1, allow_sbio_bio (0 ou 1) exige allow_sbio_params=3, allow_catacomb (0 ou 1) exige allow_sbio_params=3 allow_sbio_relay=1 allow_sbio_bio=0 allow_sks=0 : refus\n"
                 );
                 return Err(EINVAL);
             }
