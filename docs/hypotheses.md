@@ -1654,6 +1654,14 @@ J15/J16) à l'état **déverrouillé** depuis Linux, sans passer par `fv_unwrap_
   dans le rapport de l'agent à l'orchestrateur (marqués VU/hypothèse, `source: userland`).
 - À reprendre dans une session neuve, de préférence sous **Opus 4.8** (cf. mémoire `cyber-filter-by-model`).
 
+## ⚠️ MISE À JOUR 2026-12-09 (soir) — l'expérience ci-dessous est LARGEMENT RÉPONDUE : enrôlement natif = NON token-less
+Le reverse byte-confirmé de l'enrôlement (journal 2026-12-09) montre que l'ARM `0x03 commandStartEnroll` EXIGE un
+CredentialSet 16 o dans une session keystore passcode-validée (prérequis `verify_secret` EP 0x12). Appui matériel :
+J26 (0x03 nul → TAG 0xff code=1) + les 3 voies natives de contexte passcode refusées (J20 err94, J27/J28 -13, J29 -11).
+⇒ Lancer tel quel un enrôlement natif SANS ce contexte heurterait le mur `0x03` (comme J26). Ne pas coder/lancer le
+driver d'enrôlement natif en l'état. La voie réaliste est Route B (réutiliser le credential/enrôlement macOS). Garder
+l'expérience ci-dessous seulement si une voie NEUVE de contexte passcode natif apparaît.
+
 ## EXPÉRIENCE HUMAINE (préparée 2026-12-09) — Enrôlement bio NATIF token-less → entrée dans le domaine bio du SEP
 BUT : trancher le crux unique de la route native (cf. `d2_gating_verdict.md` SYNTHÈSE 2026-12-09) — le SEP enrôle-t-il un gabarit capteur et le lie-t-il à l'uid du keybag NATIF SANS jeton ACM macOS ? C'est ce qui débloque (ou mure) tout : match, bit 2 bio, offre Touch ID.
 SIGNAL DÉCISIF (VU côté AP, à provoquer côté SEP) : après un enrôlement natif (session doigt réelle), voir apparaître une notif **`< EP=0x08 TAG=0x02` (nb gabarits) puis `TAG=0x01` (lockState) pour l'uid du keybag natif**. Aujourd'hui (run passif 20261209-195444) le keybag natif n'en reçoit AUCUNE → gabarits=0, hors domaine bio.
