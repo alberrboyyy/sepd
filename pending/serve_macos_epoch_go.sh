@@ -58,7 +58,10 @@
 set -euo pipefail
 
 J5=${J5:-/home/albert/kbuild/j5}
-WANT_KO_SHA=${J5_KO_SHA:-ff799c113945ee18bc511dfd567e6b40ced12f36400a75249702b15f13dcfe55}
+# sha du .ko assemblé dans $J5 le 2026-12-09 depuis la source courante (sep_native.rs, vermagic 7.3.7-1-1-ARCH =
+# noyau courant), strings-check OK (chaînes "SAVE xART reçu et allow_xart_save_ack=0" / "HALTED :" présentes).
+# Build plus récent que l'ancien binaire relu j7a (ff799c11…) : niveaux allow_sks jusqu'à 18, non exercés en run pur.
+WANT_KO_SHA=${J5_KO_SHA:-2d350fb5e411cb22f918caa407325308f9c79e27817df8bb4771514b9cf3f456}
 STORE=/home/albert/mac-store-K
 OS_UUID_FILE="$STORE/os_uuid"
 LINUX_SERVICE_UUID=4c494e55580000000000000000000000   # /etc/sepd/os_uuid : NE doit PAS être l'UUID servi ici
