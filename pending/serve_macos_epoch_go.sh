@@ -222,7 +222,7 @@ if [ "$NEED_SKS" = 1 ]; then
 fi
 
 for i in $(seq 1 1800); do
-    journalctl -k -b --no-pager | grep -qiE "sep_native.*(table de découverte|halted|arrêt \(fail-closed\))" && break
+    journalctl -k -b --no-pager | grep -qE "sep_native.*(table de découverte|HALTED :)" && break
     sleep 0.1
 done
 sleep 2
@@ -245,7 +245,9 @@ SAVE_SEEN=0; HALT_SEEN=0; EP12=0; EP08=0; MASTER_SERVED=0
 # ces motifs s'ils diffèrent (le .ko j7a/j9b peut avoir des libellés un peu différents de la source actuelle).
 grep -qF "SAVE xART reçu et allow_xart_save_ack=0" "$LOG/kernel.log" && SAVE_SEEN=1
 grep -qF "SAVE acquitté" "$LOG/kernel.log" && SAVE_SEEN=1
-grep -qiE "halted|arrêt \(fail-closed\)" "$LOG/kernel.log" && HALT_SEEN=1
+# vrai halt = dev_err "HALTED : …" (maj + deux-points) ; NE PAS matcher la ligne descriptive de démarrage
+# "/dev/sep_native prêt … ACK des SAVE : refusé (un SAVE → Halted)" qui contient "Halted" mais n'est PAS un halt.
+grep -qF "HALTED :" "$LOG/kernel.log" && HALT_SEEN=1
 grep -q "découverte : EP 0x12" "$LOG/kernel.log" && EP12=1
 grep -q "découverte : EP 0x08" "$LOG/kernel.log" && EP08=1
 MASTER_SERVED=$(grep -hE "master t[0-9]+ SERVED" "${SEPD_LOGS[@]}" 2>/dev/null | wc -l); MASTER_SERVED=${MASTER_SERVED:-0}
@@ -263,7 +265,7 @@ done
 echo "========================================================"
 echo "signaux EP 0x13 : SAVE=$SAVE_SEEN HALT=$HALT_SEEN master_SERVED=$MASTER_SERVED locker_macOS-only_SERVED=$MACOS_ONLY_SERVED | annonces EP0x12=$EP12 EP0x08=$EP08"
 [ "$MACOS_ONLY_SERVED" -gt 0 ] && echo "lockers macOS-only fetchés (SERVED, PREUVE de chargement de l'époque macOS) : ${MATCHED[*]}"
-[ "${#SERVED_UUIDS[@]:-0}" -gt 0 ] && echo "(tous lockers SERVED, pour info : ${SERVED_UUIDS[*]})"
+[ "${#SERVED_UUIDS[@]}" -gt 0 ] && echo "(tous lockers SERVED, pour info : ${SERVED_UUIDS[*]})"
 if [ "$SAVE_SEEN" = 1 ]; then
     echo "VERDICT : REFUSÉ (re-seal) — un SAVE xART reçu. save_ack=0 a PRÉSERVÉ l'époque K (aucun ACK, compteur scellé"
     echo "inchangé). ⚠️ REFUSÉ N'EST PAS TERMINAL : vérifier l'emballage octet-près AVANT de conclure au mur — le refus"
