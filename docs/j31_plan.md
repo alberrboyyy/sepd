@@ -99,3 +99,7 @@ Bloqueurs propres à la passe :
   montrer à Albert.
 - Ouvert non tranchable hors-ligne : cohérence catacombe↔xART (§1), SEP 13.7.8 ⟵ catacombe 13.5 (§1),
   bit 2 effacé par notre unlock sans code (§1 route native / `d2_gating_verdict.md`), D6 (§4).
+
+---
+## MàJ 2026-12-09 (soir) — crux unique identifié (3 reverses A/B/C)
+Le fork Route B vs native se ramène à UNE question : le SEP enrôle-t-il un gabarit capteur + le lie-t-il à l'uid du keybag natif SANS jeton ACM macOS ? Détail dans `d2_gating_verdict.md` (SYNTHÈSE 2026-12-09) et `messages.md` (EP 0x08 TAG-map + champs 0x06). D2 recadré : le vrai verrou natif = l'absence d'enrôlement lié (gate = bit2=0 ET gabarits>0), pas le bit 2. Prochaine action = EXPÉRIENCE HUMAINE « enrôlement natif token-less » dans `docs/hypotheses.md` (classe écriture sbio neuve → driver à coder + go Albert + doigt + power-cycle).

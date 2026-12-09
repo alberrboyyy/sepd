@@ -1653,3 +1653,13 @@ J15/J16) à l'état **déverrouillé** depuis Linux, sans passer par `fv_unwrap_
 - Le livrable `docs/biometrickit_protocol.md` n'a **pas** été écrit. Les résultats partiels obtenus avant la coupure sont
   dans le rapport de l'agent à l'orchestrateur (marqués VU/hypothèse, `source: userland`).
 - À reprendre dans une session neuve, de préférence sous **Opus 4.8** (cf. mémoire `cyber-filter-by-model`).
+
+## EXPÉRIENCE HUMAINE (préparée 2026-12-09) — Enrôlement bio NATIF token-less → entrée dans le domaine bio du SEP
+BUT : trancher le crux unique de la route native (cf. `d2_gating_verdict.md` SYNTHÈSE 2026-12-09) — le SEP enrôle-t-il un gabarit capteur et le lie-t-il à l'uid du keybag NATIF SANS jeton ACM macOS ? C'est ce qui débloque (ou mure) tout : match, bit 2 bio, offre Touch ID.
+SIGNAL DÉCISIF (VU côté AP, à provoquer côté SEP) : après un enrôlement natif (session doigt réelle), voir apparaître une notif **`< EP=0x08 TAG=0x02` (nb gabarits) puis `TAG=0x01` (lockState) pour l'uid du keybag natif**. Aujourd'hui (run passif 20261209-195444) le keybag natif n'en reçoit AUCUNE → gabarits=0, hors domaine bio.
+PROTOCOLE (à affiner avec l'étape doigt) :
+  1. Boot SEPOS natif + ouverture keystore + keybag natif déverrouillé (chaîne déjà éprouvée, J19-A1/D2 run 195444).
+  2. Enrôlement bio : séquence sbio d'enrôlement (`handleEnrollment` 0x03/0x08) avec gabarit capteur VIVANT (DOIGT, plusieurs poses) lié à l'uid natif, puis persistance `PrepareSaveCatacomb` 0x6c/`ConfirmSaveCatacomb` 0x37. SANS jeton ACM (matchFlags bit3=0), pour tester la voie token-less.
+  3. Observer EP 0x08 : TAG 0x02 pour l'uid natif = ENTRÉE dans le domaine bio = route native viable. Aucune notif = mur (le SEP exige le jeton/une liaison qu'on ne produit pas).
+CLASSES & FILET : classe ÉCRITURE SBIO NEUVE (enrôlement) → `pending/` + GO ALBERT + power-cycle Albert ; DOIGT = Albert (EXPÉRIENCE HUMAINE) ; fail-closed ; filet alarm_p5.img + backup + DFU (macOS Touch ID + FileVault sacrifiables, acceptés). Driver : niveau d'enrôlement sbio à coder/builder (classe neuve) AVANT le run — PAS encore écrit.
+EXPÉRIENCE SECONDAIRE (seulement APRÈS un enrôlement natif réussi, ou pour isoler le mur SEP) : injecter un `0x09` NU à l'état 0x0015 et lire `match_info_t+0x00` (uid vs 0xffffffff) → distingue refus-SEP de abstention-AP (reverse B). Sans gabarit enrôlé, répondrait 0xffffffff de toute façon → faire l'enrôlement D'ABORD.
