@@ -168,3 +168,15 @@ Tentative : trancher D2 par une interrogation active `get_device_state` (SKS, EP
 - **Bit 2 du sls ≠ bit 2 du u16 Mesa EP 0x08** : 19/223 désaccords simultanés (enroll), cas décisif `Mesa=0x45 (bio-lockout, bit2=1) ⇄ sls=1 (bit2=0)` à ts 1796517797.2. Le gate `isAtLeastOneWithoutBioLockout` (§5) lit le u16 Mesa, pas le dict keystore ; la famille `der_key_state` n'a aucun champ bio.
 - **Conséquence** : `pending/d2_getlockstate_probe_go.sh` est INVALIDÉ (lirait la mauvaise valeur). Le format de requête byte-confirmé est conservé dans `sks_protocol.md`.
 - **D2 reste INCONNU** : les captures (unlock par passcode) ne contiennent aucun unlock natif ; elles ne peuvent pas dire si un unlock natif efface le bit 2 bio. Le seul signal décisif reste la **notif Mesa EP 0x08 TAG 0x01 (bit 2)** pour l'uid du keybag natif, après unlock natif + match — classe neuve, run matériel + doigt + go Albert. Indice ouvert : le keybag natif n'émet aucune notif lockState EP 0x08 (run passif 20261209-195444) → peut-être non câblé au domaine bio.
+
+---
+## SYNTHÈSE 2026-12-09 — 3 reverses (A câblage bio / B gate match / C D6) : D2 recadré
+`source: kext` (macos/kernel.macho 13.7.8) sauf mention. Rien `vérifié` matériel.
+
+**Recadrage majeur (A)** : le gate bio exige DEUX conditions VU octet-près — `[ctx+0x18] bit2 = 0` **ET** `[ctx+0x10] (nb gabarits) > 0` (`isAtLeastOneWithoutBioLockout@0xa4496f4` + `isAtLeastOneWithTemplates@0xa449814`). Le u16 Mesa d'un uid n'existe que si le SEP pousse `< EP=0x08 TAG=0x02` (gabarits) puis `TAG=0x01` (lockState) pour lui, ce qu'il ne fait QUE pour un uid ayant un gabarit enrôlé lié dans un catacomb chargé. **Le keybag natif a gabarits=0 et aucune notif → inéligible indépendamment du bit 2.** Donc D2 (« le bit 2 est-il un mur ») est en grande partie un FAUX problème pour la route native : le vrai verrou est l'ABSENCE D'ENRÔLEMENT CAPTEUR lié à l'uid natif côté SEP. Même en injectant une fausse notif bit2=0+gabarits>0 depuis notre driver, le `0x09` partirait au SEP qui, sans gabarit lié, répond `match_info_t=0xffffffff`.
+
+**Gate match (B)** : garde AP PROUVÉ (`checkAutoMatchConditions@0x979221c`, 0 sepTransact ; `0x09`@0x97a2c40 = requête nue). Mur SEP PROBABLE ~70 % (SEPOS illisible) ; indice = token noLockout 16 o transmis au SEP dans 0x25/0x27.
+
+**D6 / 0x06 (C)** : fabricable natif SAUF 16 o de jeton ACM @+0x97 (si `matchFlags bit3=1`), d'origine macOS (pas SEP). Variante auto-match (matchFlags=0, 0x06 de 0x97 o SANS jeton) existe → fabricable natif SI le SEP l'accepte.
+
+**Verdict consolidé** : les trois murs candidats (bit2 bio, token de match, token de 0x06) se ramènent à UNE question matérielle unique — **le SEP accepte-t-il d'enrôler un gabarit capteur + de le lier à l'uid du keybag natif SANS jeton ACM macOS ?** Si oui (cohérent avec `native-kcwrap-enroll-open`, kc_wrap keyclass 7 token-less), la route native est viable et le bit 2 se résout tout seul (le SEP poussera TAG 0x02/0x01 pour l'uid natif). Si non, mur confirmé. Non tranchable hors-ligne. Expérience : `docs/hypotheses.md` (EXPÉRIENCE HUMAINE enrôlement natif).

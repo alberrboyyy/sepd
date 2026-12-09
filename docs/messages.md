@@ -1080,3 +1080,14 @@ et parfois le short name. Intercalées : notifications SEP non sollicitées `< T
 
 **Points ouverts** : (a) sens exact de classe=-1 vs field2 (INTERPRÉTÉ) ; (b) le SEP lie-t-il l'enrôlement au short
 name / à -uid (politique, matériel, INCONNU) ; (c) ops 0x04/0x24/0x05/0x06/0x27/0x28 non décodées octet-à-octet.
+
+---
+## AJOUT 2026-12-09 — EP 0x08 TAG 1-4 (notifs SEP→AP, côté Mesa) et champs du 0x06 (`source: kext`, 13.7.8)
+Reverse statique `AppleMesaSEPDriver::handleSEPMessage@0xfffffe000979723c`, table de saut base `0x97972ec` sur TAG∈[1..4] (hors plage → assert). Ces notifs sont ÉMISES PAR LE SEP ; l'AP les reçoit.
+- `< EP=0x08 TAG=0x01` lockState : construit `lock_state_data_v1_t{ +0x00 u32 userID=DATA, +0x04 u16 lockState=bits16-31 }` → `sksQueue*` → `strh lockState,[ctx+0x18]` (`@0xa4552fc`). **bit 2 du u16 = blocage bio** (testé `tbnz #2`). Ré-émis aux clients via vtable Mesa (`sendLockStateToClients@0x97a56c0`).
+- `< EP=0x08 TAG=0x02` nb gabarits : `getCachedContextForUser(uid,create=1)` → `strh u16,[ctx+0x10]`. = **nombre de gabarits bio de l'uid** (hypothèse de sens ; VU = écriture à +0x10).
+- `< EP=0x08 TAG=0x03` : pose `[this+0x1e4c]=1` + event-source (template-list-updated, lié opcode 0x21). VU flot / hypothèse rôle.
+- `< EP=0x08 TAG=0x04` : branche notifier interne. hypothèse.
+- Contexte user bio (`CachedUserContext`, array 20 slots `this+0xb0..0x150`) : `+0x14 userID`, `+0x10 u16 gabarits`, `+0x18 u16 lockState`. Gate éligibilité = bit2(+0x18)=0 ET (+0x10)>0.
+
+Champs du message `> EP=0x08 … 0x06` (`_lastImageProcessingParams`, construit par capture dans `asyncCaptureHandler@0x9785f10`) : +0x00 u32 matchFlags (0x89 en trace unlock) ; +0x04 postpone ; +0x05 chargerOn ; +0x07 firstImage ; +0x08 lastImageEnroll ; +0x09 lastImageMatch ; +0x40 u64 handle ; +0x48 assessment ; +0x93 u32 longueur ACM ; **+0x97 16 o jeton ACM** (présent ssi matchFlags bit3=1 → taille 0xa7, sinon 0x97 sans jeton). Le jeton vient de `matchInit->data.acmContext` (macOS), jamais d'une réponse SEP (VU sur tous les référenceurs de `this+0x1d70/0x1d8c/0x1dac`). Token match noLockout 16 o : armement `0x25`(inLen 0x44)/`0x27`(0x3c) via `commandStartMatch@0x9790d8c` ; auto-match = `commandStartMatch(NULL,0)` → matchFlags=0, pas de jeton.
