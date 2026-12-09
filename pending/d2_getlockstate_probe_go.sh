@@ -1,4 +1,16 @@
 #!/usr/bin/env bash
+# ##########################################################################################################
+# ⛔ INVALIDÉ 2026-12-09 — NE PAS LANCER, NE PAS CONSTRUIRE. Cette sonde NE TRANCHE PAS D2.
+#    Preuve (hors-ligne, source: trace + source: kext, 554+272 get_device_state des captures 13.7.8) :
+#    le `sls` (state_lock_state) rendu par get_device_state 0x19 vaut {0,1,2,7} = état de verrou du KEYBAG,
+#    PAS un masque de bits. Son bit 2 NE COÏNCIDE PAS avec le bit 2 du u16 Mesa EP 0x08 (qui, lui, gate la bio) :
+#    19/223 désaccords simultanés, dont le cas décisif Mesa=0x45 (blocage bio, bit2=1) ⇄ sls bit2=0. Le gate bio
+#    `isAtLeastOneWithoutBioLockout` lit le u16 Mesa, jamais le dict keystore (aucun champ bio dans la famille
+#    der_key_state). Lire le bit 2 du sls répondrait donc à la MAUVAISE question. Voir docs/d2_gating_verdict.md
+#    (MàJ 2026-12-09) et journal. La vraie sonde D2 = OBSERVER la notif Mesa EP 0x08 TAG 0x01 (bit 2) pour l'uid
+#    du keybag NATIF autour d'un unlock natif + tentative de match (classe neuve → pending/ + go Albert).
+#    Script conservé pour la trace du raisonnement et pour le format byte-confirmé de get_device_state (cf. sks_protocol.md).
+# ##########################################################################################################
 # ⚠️ CE RUN (sonde D2 "get_lock_state ACTIF") = INTERROGATION ACTIVE de l'état de verrou du keystore (SKS, EP 0x12)
 #       APRÈS un déverrouillage natif DÉJÀ ÉPROUVÉ. OFFLINE, SANS FileVault, SANS DOIGT, SANS 0x09, SANS image,
 #       SANS enrôlement. LECTURE SEULE côté SEP : on INTERROGE l'état, on n'écrit RIEN de plus que l'unlock A1 déjà

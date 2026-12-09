@@ -158,3 +158,13 @@ pas** — seul un run tranche.
    `source: trace` (VU octets) + hypothèse/INCONNU explicites. Aucun octet de secret extrait.
 </content>
 </invoke>
+
+---
+## MISE À JOUR 2026-12-09 — get_device_state (sls) RÉFUTÉ comme signal du blocage bio (hors-ligne, source: trace + kext)
+Tentative : trancher D2 par une interrogation active `get_device_state` (SKS, EP 0x12 TAG 0x19) lisant le bit 2 du champ `sls`.
+**Résultat : réfuté. `sls` n'est PAS le blocage bio.**
+- `get_device_state` est abondamment capturée (13455×) ; réponse normale = state dict DER 216 o (`PARAM=0x00 DATA=0x00d8`). OOL 0x12 présents dans les 3 captures HV 13.7.8 (enroll / 2nd-finger / delete-pwd).
+- Champ `sls` (state_lock_state, symbole `___der_key_state_lock_state`) = DER `0c 03 "sls" 02 01 <val>`, **valeurs {0,1,2,7}** = état de verrou du KEYBAG (0 ouvert, 1/2 verrouillé, 7 transitoire). Ce n'est pas un masque de bits.
+- **Bit 2 du sls ≠ bit 2 du u16 Mesa EP 0x08** : 19/223 désaccords simultanés (enroll), cas décisif `Mesa=0x45 (bio-lockout, bit2=1) ⇄ sls=1 (bit2=0)` à ts 1796517797.2. Le gate `isAtLeastOneWithoutBioLockout` (§5) lit le u16 Mesa, pas le dict keystore ; la famille `der_key_state` n'a aucun champ bio.
+- **Conséquence** : `pending/d2_getlockstate_probe_go.sh` est INVALIDÉ (lirait la mauvaise valeur). Le format de requête byte-confirmé est conservé dans `sks_protocol.md`.
+- **D2 reste INCONNU** : les captures (unlock par passcode) ne contiennent aucun unlock natif ; elles ne peuvent pas dire si un unlock natif efface le bit 2 bio. Le seul signal décisif reste la **notif Mesa EP 0x08 TAG 0x01 (bit 2)** pour l'uid du keybag natif, après unlock natif + match — classe neuve, run matériel + doigt + go Albert. Indice ouvert : le keybag natif n'émet aucune notif lockState EP 0x08 (run passif 20261209-195444) → peut-être non câblé au domaine bio.
