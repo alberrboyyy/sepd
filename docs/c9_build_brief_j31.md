@@ -17,14 +17,25 @@ par c9 (`workflow-alarm-lead`). Source de référence : branche `master`, dernie
   J24/J25 (noyau 7.2.x) recevaient l'annonce 0x1d et marchaient (« annonce 0x1d 'sbio' acquittée → ouverture
   précoce → VERDICT sks getcap RÉPONDU »).
 - `sbio_open=0` (open tardif via calme xART) : **refusé au probe** (`allow_sks>=1 exige sbio_open=1`).
-**À faire (c9)** : diagnostiquer pourquoi l'annonce 0x1d 'sbio' sur EP 0x13 n'arrive pas sur 7.3.7 (régression
-noyau/DART/timing ? dépend-elle d'un état xART particulier ?). Deux pistes de fix, au choix :
-  (a) fiabiliser l'early-open (obtenir/acker l'annonce 0x1d sur 7.3.7), OU
-  (b) autoriser l'open **tardif** (`sbio_open=0`) AVEC `allow_sks>=1` (relâcher la contrainte de probe) — la voie
-      « calme xART » n'a pas besoin de l'annonce 0x1d.
-Puis builder `sep_native.ko` (+ overlay, dtbo) noyau 7.3.7. Config D2 inchangée : `allow_boot=1 allow_xart=1
-allow_xart_save_ack=1 allow_sbio=1 allow_sbio_relay=0 sbio_open=1 allow_sks=10` (ou `sbio_open=0` si piste (b)).
-Lanceur prêt : `pending/d2_lockstate_probe_go.sh` (épingler le sha du nouveau `.ko` dans `WANT_KO`/`D2_KO_SHA`).
+**DIAGNOSTIC FAIT (`docs/sbio_7_3_7_diag.md`)** : sur le sepfw 7.3.7, le SEP n'émet plus l'annonce 0x1d (EP 0x13) ;
+les EP tardifs (sbio 0x08, sks 0x12…) ne sont annoncés que par la découverte passive 0xFD (EP 0x00, AVEC tailles).
+Le driver conditionnait l'ouverture à l'ACK du 0x1d (`sbio_ack_sent`, `ks_acked[i]`) → timeout 120 s, keystore
+jamais ouvert. Preuve : 3 runs 7.3.7 = 0× "TYPE 0x1d" ; 2 runs 7.2.x l'ont. Hypothèse (c), (a)/(b) réfutées.
+
+**FIX DÉJÀ CODÉ** (commit master, `sep_native.rs`, 3 hunks ; fail-closed préservé, probe inchangé, catacombe/RELAY
+non touchés) : 0xFD+tailles (validées par `check_pages`) déclenche la dispo, ACK 0x1d rendu OPTIONNEL —
+  1. `ks_wait` (~l.2623) : `Ok(true)` dès 0xFD nom@EP + tailles OK, sans exiger `ks_acked[i]` (OBLIGATOIRE).
+  2. `sbio_wait` (~l.2436, branche `!quiet`) : réveil sur `sbio_ack_sent` OU sbio en 0xFD à EP 0x08 avec `sizes_raw`.
+  3. `notify_all` ajouté à la réception 0xFD+tailles (~l.1532).
+**À faire (c9) : BUILDER** `sep_native.ko` (+ overlay, dtbo) pour le noyau 7.3.7 avec ce fix (NON compile-checkable
+hors arbre noyau rust : relire les 3 hunks puis builder). Config D2 inchangée : `allow_boot=1 allow_xart=1
+allow_xart_save_ack=1 allow_sbio=1 allow_sbio_relay=0 sbio_open=1 allow_sks=10`. Lanceur prêt :
+`pending/d2_lockstate_probe_go.sh` (épingler le sha du nouveau `.ko` dans `WANT_KO`/`D2_KO_SHA`).
+NB (diag §6) : pour une sonde D2 interprétable, servir un store COHÉRENT (comme J30, 0 SAVE), pas le master natif
+437 o qui est rejeté (mur dual-boot) — à décider au moment du run.
+TOOLCHAIN PRÊTE SUR ALARM : rustc 1.99.1 (58cf8f9c3) + cible aarch64-unknown-none-softfloat + rust-src installés
+(`~/.rustup`), matchent le noyau. MANQUE seulement un arbre source linux-asahi 7.3.7.asahi1 COMPLET préparé
+(`make modules_prepare` : l'arbre Arch `/lib/modules/.../build` est élagué, syncconfig échoue). c9 a cet arbre.
 
 ## BUILD 2 — Route B (import catacombe 0x6d)
 Code déjà écrit et committé (branche master, « J31 : 2 pending prets… »), tests userspace OK (sep-proto 107,

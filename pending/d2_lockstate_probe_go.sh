@@ -63,9 +63,10 @@ REPO=/home/albert/Desktop/sep-touchid
 SERVICE_STORE=/var/lib/sepd
 # sha ÉPINGLÉS — À REMPLIR après le build ALARM du .ko allow_sks=10 (identité J16 + change_lock_state) et de sks_setenv
 # (run --unlock). Tant qu'ils valent REPLIR_APRES_BUILD_ALARM, le run réel REFUSE de démarrer (garde « go d'Albert »).
-# sha ÉPINGLÉS le 2026-12-09 — binaires peuplés dans ~/kbuild/d2 (sep_native.ko = le J5 allow_sks=10, SANS
-# allow_catacomb, sha 2d350fb5 = celui de J30 ; sks_setenv = release 2026-12-08 avec run --unlock ; overlay/sepd/dtbo = J5).
-WANT_KO=${D2_KO_SHA:-2d350fb5e411cb22f918caa407325308f9c79e27817df8bb4771514b9cf3f456}
+# sha ÉPINGLÉS le 2026-12-09 — binaires dans ~/kbuild/d2. sep_native.ko = build LOCAL ALARM (arbre source
+# linux-asahi 7.3.7 complet), sha 41bbfe34, AVEC le fix sbio 7.3.7 (0xFD+tailles, ACK 0x1d optionnel) + allow_catacomb
+# (inutilisé ici, défaut 0). sks_setenv = release 2026-12-08 (run --unlock) ; overlay/sepd/dtbo = J5 (vermagic 7.3.7 OK).
+WANT_KO=${D2_KO_SHA:-41bbfe349e1cb0f3b19ea8b3f7d08aaded5291629e308e38479cc36230b087c7}
 WANT_TOOL=${D2_TOOL_SHA:-829302e44bfaf637f39ada8e5cfc05643d80bbdcd6c4ffdce31d470851563288}
 WANT_SEPD=${D2_SEPD_SHA:-ee31e4202f515179dd51635dbd4fc1a9a6abeab7d2cc87532e218ad9f1ee4c8d}
 WANT_OVL=${D2_OVL_SHA:-c6e39be2a04028bc8eb5aa2175ae7ce5052c961ee42a6040d378a6d435010309}
@@ -165,12 +166,10 @@ cp "$D2/sep-native.dtbo" /lib/firmware/sep-native.dtbo
 insmod "$D2/sep_native_ovl.ko"
 # allow_sks=10 (J19-A1, ÉPROUVÉ) : identité J16 + change_lock_state cible 0 SANS secret. EP 0x08 ouvert
 # (allow_sbio=1) UNIQUEMENT pour recevoir/journaliser les notifications lockState. PAS de relais (allow_sbio_relay=0).
-# NOTE BLOCAGE (runs 15:47, 16:06, 16:21 du 2026-12-09, noyau 7.3.7) : sbio_open=1 (early open, déclenché par l'ack de
-# l'annonce 0x1d 'sbio' SEP→AP sur EP 0x13) TIMEOUTE car cette annonce N'ARRIVE PAS sur ce noyau/état SEP (J24/J25 en
-# 7.2.x l'avaient). Essai sbio_open=0 (open tardif via calme xART) : REFUSÉ au probe (allow_sks>=1 exige sbio_open=1).
-# => AUCUN contournement par paramètre avec CE .ko. Débloquer D2 exige une modif driver + rebuild (c9) :
-#    soit fiabiliser l'early-open sbio sur 7.3.7 (annonce 0x1d), soit autoriser l'open tardif avec allow_sks.
-#    Voir docs/c9_build_brief_j31.md. Le script reste en sbio_open=1 (config valide) pour le .ko corrigé à venir.
+# FIX APPLIQUÉ (.ko 41bbfe34, build local ALARM) : l'early-open sbio reposait sur l'ack de l'annonce 0x1d 'sbio'
+# (SEP→AP sur EP 0x13), qui N'ARRIVE PAS sur le sepfw 7.3.7 (runs 15:47/16:06/16:21 : 0× TYPE 0x1d) → timeout 120 s.
+# Le fix (docs/sbio_7_3_7_diag.md) fait déclencher la dispo sbio ET keystore sur la découverte passive 0xFD+tailles,
+# l'ack 0x1d devenant optionnel ; fail-closed préservé. sbio_open=1 reste le défaut (marche en 7.2.x ET 7.3.7).
 insmod "$D2/sep_native.ko" allow_boot=1 allow_xart=1 allow_xart_save_ack=1 allow_sbio=1 allow_sbio_relay=0 \
     sbio_open=1 allow_sks=10 &
 for i in $(seq 1 300); do [ -e /dev/sep_native ] && break; sleep 0.1; done

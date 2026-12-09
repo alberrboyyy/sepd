@@ -54,10 +54,10 @@
 #   RÉEL (root, APRÈS go Albert + build) : J5_KO_SHA=<sha du .ko buildé> pending/import_catacomb_135_go.sh
 set -euo pipefail
 
-J5=${J5:-/home/albert/kbuild/j5}
-# TODO (PAS DE BUILD DANS CETTE PRÉPA) : épingler le sha256 du sep_native.ko APRÈS l'avoir buildé (tools/build_kernel.sh)
-# avec le support allow_catacomb, puis le passer en J5_KO_SHA=… au run (ou remplacer ce TODO). Fail-closed tant que non épinglé.
-WANT_KO_SHA=${J5_KO_SHA:-TODO-epingler-apres-build}
+J5=${J5:-/home/albert/kbuild/routeb}
+# sep_native.ko = build LOCAL ALARM (arbre source linux-asahi 7.3.7 complet, 2026-12-09), AVEC allow_catacomb + le
+# fix sbio 7.3.7 (0xFD+tailles déclenche la dispo, ack 0x1d optionnel). overlay/sepd/dtbo = J5 (vermagic 7.3.7 OK).
+WANT_KO_SHA=${J5_KO_SHA:-41bbfe349e1cb0f3b19ea8b3f7d08aaded5291629e308e38479cc36230b087c7}
 STORE=/home/albert/mac-store-K                 # époque xART macOS 13.5 (servie VERBATIM par sepd, EP 0x13)
 STORE_CAT=/home/albert/mac-catacomb-135         # catacombe LTFC 13.5 (importée par sbiod, EP 0x08, 0x6d)
 CALIB=${CALIB:-$J5/calib_c12.bin}               # calibration capteur (sha vérifié par sbiod : CALIB_SHA256 d5a6117d…)
