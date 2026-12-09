@@ -232,6 +232,12 @@ Chaque pose, répétée 13× dans cette trace, est **exactement** (une transacti
 C'est la **même micro-séquence que le match** (sbio_sequence §3) **plus un `0x28`** inséré entre 0x07 et 0x08.
 Le `0x1e` du match est **absent** des passes d'enroll (remplacé par 0x28). **VU.**
 
+> **CORRECTION 2026-12-09 (byte-confirmée, trace `…newacct-keybag-enroll` uid 502).** Les « 13 poses » ne sont PAS
+> identiques : ce sont **DEUX sous-phases**, articulées par l'**unique `0x27`** (commandStartMatch extend-enroll, t=…271.07).
+> - **Phase A — 7 poses** (construction du gabarit) : `0x23→0x06 (tot 0x97, SANS credential)→0x65×2→0x07→0x28(bénin)→`**`0x08 handleEnrollment`**`→0x22`. Le `0x08` rend un compteur de progression 0000→0500. À la 7e pose, 1er sous-gabarit complet → le SEP pousse `< 0x02 (nb gabarits=1)` + `< 0x01 (lockState 0x0208)` pour uid 502.
+> - **Phase B — 6 poses** (vérification extend-enroll) : `0x23→0x06 (tot 0xa7, AVEC 16 o credential à +0x97)→0x65×2→0x07→0x28→`**`0x09 handleMatch`**`→0x1f→0x22→0x70`. Le `0x09` rend un `match_info_t` (verdict uid 0x1f6, id gabarit stable).
+> Donc la micro-séquence ci-dessus (finissant en `0x08`) ne vaut QUE pour la phase A. Détail et liaison uid dans le journal 2026-12-09 (synthèse enrôlement).
+
 ### 10.2 CE QUI ARME l'enroll = `0x03` (commandStartEnroll), BIEN émis sur le fil — VU (corrige une hypothèse)
 
 **Correction d'une crainte de la mission** (« le 0x03 n'est pas émis par macOS ») : il **l'EST**. Un **unique** `0x03`
