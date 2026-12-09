@@ -479,7 +479,7 @@ fn run_with(upto: Upto, limit: usize, s: FakeSensor, patch: Option<(usize, Vec<u
     let mut s = s;
     let cal = calib()?;
     let mut log = |l: &str| eprintln!("{l}");
-    let v = run(&mut sep, &mut Mesa { s: &mut s, log: &mut log }, upto, Some(&cal));
+    let v = run(&mut sep, &mut Mesa { s: &mut s, log: &mut log }, upto, Some(&cal), &[]);
     Some((v, sep, s))
 }
 
@@ -621,10 +621,10 @@ fn j5c_wrong_calibration_file_sends_nothing() {
     let mut sep = fake_sep(LIMIT_CALIB, None).unwrap();
     let mut s = ok_sensor();
     let mut log = |l: &str| eprintln!("{l}");
-    let v = run(&mut sep, &mut Mesa { s: &mut s, log: &mut log }, Upto::Calib, Some(&cal));
+    let v = run(&mut sep, &mut Mesa { s: &mut s, log: &mut log }, Upto::Calib, Some(&cal), &[]);
     assert!(matches!(v, Verdict::Stopped(ref e) if e.contains("sha256")), "{v:?}");
     assert!(sep.sent.is_empty() && s.frames.is_empty());
-    let v = run(&mut sep, &mut Mesa { s: &mut s, log: &mut log }, Upto::Calib, None);
+    let v = run(&mut sep, &mut Mesa { s: &mut s, log: &mut log }, Upto::Calib, None, &[]);
     assert!(matches!(v, Verdict::Stopped(_)));
     assert!(sep.sent.is_empty());
 }
@@ -764,7 +764,7 @@ fn pass2_needs_the_calibration_file() {
     }) };
     let mut s = ok_sensor();
     let mut log = |l: &str| eprintln!("{l}");
-    let v = run(&mut sep, &mut Mesa { s: &mut s, log: &mut log }, Upto::Pass2, None);
+    let v = run(&mut sep, &mut Mesa { s: &mut s, log: &mut log }, Upto::Pass2, None, &[]);
     assert!(matches!(v, Verdict::Stopped(_)));
     assert!(sep.sent.is_empty() && s.frames.is_empty());
 }
@@ -811,7 +811,7 @@ fn run_enroll(
             eprintln!("{l}")
         }
     };
-    let v = run(&mut sep, &mut Mesa { s: &mut s, log: &mut log }, Upto::EnrollStart, Some(&cal));
+    let v = run(&mut sep, &mut Mesa { s: &mut s, log: &mut log }, Upto::EnrollStart, Some(&cal), &[]);
     Some((v, sep, s))
 }
 

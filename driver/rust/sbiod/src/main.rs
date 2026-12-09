@@ -81,9 +81,10 @@ fn main() {
     let (mut dev, mut logf) = (PathBuf::from("/dev/sep_sbio"), None::<PathBuf>);
     let (mut upto, mut calibf, mut from, mut out) = (Upto::Patch, None::<PathBuf>, None::<PathBuf>, None::<PathBuf>);
     let mut enroll_uid: Option<u32> = None;
+    let mut catacombdir: Option<PathBuf> = None;
     let usage = || -> ! {
         eprintln!(
-            "usage: sbiod preflight|run|power-off [--dev /dev/sep_sbio] [--log FILE] [--upto patch|params|calib|pass2|enroll-start|enroll-probe] [--uid N] [--calib FILE]\n       sbiod calib-prepare --from DIR --out FILE"
+            "usage: sbiod preflight|run|power-off [--dev /dev/sep_sbio] [--log FILE] [--upto patch|params|calib|pass2|enroll-start|enroll-probe|import-catacomb] [--uid N] [--calib FILE] [--catacomb DIR]\n       sbiod calib-prepare --from DIR --out FILE"
         );
         exit(64)
     };
@@ -92,6 +93,7 @@ fn main() {
             ("--dev", Some(v)) => dev = v.into(),
             ("--log", Some(v)) => logf = Some(v.into()),
             ("--calib", Some(v)) => calibf = Some(v.into()),
+            ("--catacomb", Some(v)) => catacombdir = Some(v.into()),
             ("--from", Some(v)) => from = Some(v.into()),
             ("--out", Some(v)) => out = Some(v.into()),
             ("--uid", Some(v)) => enroll_uid = Some(v.parse().unwrap_or_else(|_| usage())),
@@ -104,6 +106,7 @@ fn main() {
                     "enroll-start" => Upto::EnrollStart,
                     // uid filled in after the loop (--uid may come in any order; required for enroll-probe).
                     "enroll-probe" => Upto::EnrollProbe(0),
+                    "import-catacomb" => Upto::ImportCatacomb,
                     _ => usage(),
                 }
             }
@@ -136,7 +139,7 @@ fn main() {
         "run" => {
             // Calibration file checked before anything is opened (nothing sent on error).
             let calib = match (upto, &calibf) {
-                (Upto::Calib | Upto::Pass2 | Upto::EnrollStart | Upto::EnrollProbe(_), None) => die(2, "--upto calib|pass2|enroll-start|enroll-probe exige --calib FILE"),
+                (Upto::Calib | Upto::Pass2 | Upto::EnrollStart | Upto::EnrollProbe(_) | Upto::ImportCatacomb, None) => die(2, "--upto calib|pass2|enroll-start|enroll-probe|import-catacomb exige --calib FILE"),
                 (_, Some(f)) => {
                     let b = std::fs::read(f).unwrap_or_else(|e| die(2, &format!("{} : {e}", f.display())));
                     check_calib(&b).unwrap_or_else(|e| die(2, &e));
@@ -144,6 +147,15 @@ fn main() {
                     Some(b)
                 }
                 (_, None) => None,
+            };
+            // Catacomb store loaded and LTFC-validated before anything is opened (import-catacomb only).
+            let imports = if upto == Upto::ImportCatacomb {
+                let d = catacombdir.as_deref().unwrap_or_else(|| die(2, "--upto import-catacomb exige --catacomb DIR"));
+                let v = sbiod::load_catacomb_store(d).unwrap_or_else(|e| die(2, &e));
+                log.line(&format!("catacombe : {} blob(s) LTFC chargés depuis {} (ordre d'import)", v.len(), d.display()));
+                v
+            } else {
+                Vec::new()
             };
             log.line(&format!("cible : {upto:?}"));
             let p = preflight(Some(&dev), &log).unwrap_or_else(|e| die(2, &e));
@@ -166,7 +178,7 @@ fn main() {
             let (mut l1, mut l2) = (|s: &str| log.line(s), |s: &str| log.line(s));
             let mut sep = SepDev { f, log: &mut l1, rx: None };
             let mut m = Mesa { s: &mut sensor, log: &mut l2 };
-            let v = run(&mut sep, &mut m, upto, calib.as_deref());
+            let v = run(&mut sep, &mut m, upto, calib.as_deref(), &imports);
             drop(sensor);
             drop(power);
             log.line(&v.line());

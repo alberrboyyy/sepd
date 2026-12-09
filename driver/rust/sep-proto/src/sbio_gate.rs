@@ -464,6 +464,106 @@ pub fn check_fragment(step: &Step, hdr: &[u8], got: usize, total: Option<usize>,
     Ok(Fragment { total: t, offset: off, len })
 }
 
+// --- Catacomb import 0x6d (LoadCatacomb), docs/catacombe_0x6c_0x6d.md (kernel parameter allow_catacomb=1) --------
+// After the 2nd pass, the macOS boot pushes the biometric catacomb back into the SEP with 0x6d LoadCatacomb
+// (AP -> SEP, fragmented EXACTLY like the 0x5b calibration): the OOL carries a gt_packet (0x1c header) whose payload
+// is the `LTFC` container (magic +0x00, container version 0x0a +0x04, account uid +0x08; the per-uid body is
+// encrypted and NEVER interpreted). The SEP acks the complete transfer with an empty `< fc TYPE 0x6d`.
+//
+// Status: the 0x6c (export) -> 0x6d (import) round-trip is `verified (macOS)` (daemon.rs); the gt_packet layout is
+// VÉRIFIÉ (messages.md §13b); the frag_in machinery is hardware-proven on 0x5b. Unlike the calibration (a machine
+// constant pinned by CRC-32), the catacomb blob is EPOCH-specific, so the kernel pins it STRUCTURALLY (magic,
+// version, uid, a size that fits the fragment path) and by ORDER, and trusts the sha-validated store the reviewed
+// userspace loads — the same trust boundary sepd uses to serve the xART store verbatim.
+//
+// The FULL macOS import sub-sequence is `daemon::INIT_SEQUENCE[35..57]` (`IMPORT_SUBSEQUENCE_OPS`). Only the two
+// `0x6d` are EMITTED by this driver (their framing is VU byte-near). The surrounding opcodes are catacomb / identity
+// STATE QUERIES (0x6b GetCatacombState, 0x79 GetCatacombGroupState, 0x7c GetBioDeviceList, 0x54
+// RequestTopologyOfTemplate, 0x39/0x2b/0x33/0x36/0x6e/0x7a/0x71/0x28) whose exact payloads and reply bounds are NOT
+// VU for the served epoch (several carry template/config-specific bytes, e.g. 0x54 carries a 16-byte template id and
+// returns 0xbf4 bytes): emitting them would require invented data, so the gate REFUSES every opcode but the two
+// ordered 0x6d (fail-closed). Whether the SEP accepts a standalone import without those queries is the open question
+// the run measures (docs/catacombe_0x6c_0x6d.md §8).
+
+/// The macOS boot import sub-sequence (`daemon::INIT_SEQUENCE[35..57]`), documented IN ORDER. Load-bearing opcodes =
+/// the two `0x6d` (LoadCatacomb, ranks 3 and 9); the rest are state queries NOT emitted natively (framing not VU).
+pub const IMPORT_SUBSEQUENCE_OPS: [u8; 22] = [
+    0x7c, 0x6b, 0x79, 0x6d, 0x39, 0x6b, 0x79, 0x6b, 0x79, 0x6d, 0x2b, 0x6b, 0x79, 0x54, 0x2b, 0x33, 0x36, 0x6e, 0x7a,
+    0x71, 0x28, 0x7c,
+];
+
+/// LoadCatacomb opcode (`source: kext`).
+pub const OP_LOAD_CATACOMB: u8 = 0x6D;
+/// `LTFC` container header (payload at OOL +0x1c): magic +0x00, container version +0x04 (= 0x0a, identical on 13.5
+/// and 13.7.8), account uid +0x08. Only these three structure words are read; the body is NEVER decoded.
+pub const CATACOMB_MAGIC: [u8; 4] = *b"LTFC";
+pub const CATACOMB_VERSION_OFF: usize = 0x04;
+pub const CATACOMB_VERSION: u32 = 0x0A;
+pub const CATACOMB_UID_OFF: usize = 0x08;
+pub const CATACOMB_HDR_MIN: usize = 0x0C;
+/// uid of the small "system" blob imported first (daemon::UID_NONE).
+pub const CATACOMB_UID_NONE: u32 = 0xFFFF_FFFF;
+/// Number of blobs the driver imports, in order: uid 0xffffffff first, then the user uid (daemon::import_order).
+pub const CATACOMB_IMPORTS: usize = 2;
+
+/// Reads the LTFC account uid (payload +0x08) after checking the magic (+0x00) and container version (+0x04 = 0x0a).
+/// Protocol only: no secret / body byte is interpreted. Error = not a LoadCatacomb payload.
+pub fn catacomb_uid(blob: &[u8]) -> Result<u32> {
+    if blob.len() < CATACOMB_HDR_MIN {
+        return Err(Error::Short);
+    }
+    if blob[..4] != CATACOMB_MAGIC {
+        return Err(Error::BadMagic);
+    }
+    let rd = |o: usize| u32::from_le_bytes([blob[o], blob[o + 1], blob[o + 2], blob[o + 3]]);
+    if rd(CATACOMB_VERSION_OFF) != CATACOMB_VERSION {
+        return Err(Error::Unexpected("catacomb: container version (+0x04) != 0x0a"));
+    }
+    Ok(rd(CATACOMB_UID_OFF))
+}
+
+/// The LoadCatacomb relay step: `frag_in` like 0x5b (the kernel fragments AP -> SEP by 0x3fe4, reusing the proven
+/// path), reply = the SEP's empty `< fc TYPE 0x6d` ack (bounds (0, 0)). `cmd_len` is unused: the payload length is
+/// the blob's own (epoch-specific, not a fixed length) and is validated by `check_catacomb`.
+pub static LOAD_CATACOMB: Step = Step {
+    op: OP_LOAD_CATACOMB,
+    name: "loadCatacomb",
+    cmd_len: 0,
+    cmd_fixed: None,
+    frag_in: true,
+    reply_min: 0,
+    reply_max: 0,
+};
+
+/// Gate of a catacomb-import command (kernel parameter `allow_catacomb=1`, only once the 2nd pass is finished).
+/// `done` = imports already accepted (0 then 1). Admits ONLY `0x6d` LoadCatacomb, in order, at most
+/// `CATACOMB_IMPORTS`, with a STRUCTURALLY valid LTFC payload (magic, version 0x0a, uid readable, a size that fits
+/// the fragment path: `<= MAX_CMD_IN` and `<= CALIB_FRAGS` fragments) and the observed import order (uid 0xffffffff
+/// first, then the user uid). Every other opcode — including the surrounding boot queries, whose framing is not VU —
+/// is refused BEFORE anything is sent (fail-closed).
+pub fn check_catacomb(done: usize, op: u8, payload: &[u8]) -> Result<&'static Step> {
+    if done >= CATACOMB_IMPORTS {
+        return Err(Error::Unexpected("catacomb import: both blobs already pushed, nothing more admitted"));
+    }
+    if op != OP_LOAD_CATACOMB {
+        return Err(Error::Unexpected("catacomb import: only 0x6d LoadCatacomb is admitted (boot queries not emitted)"));
+    }
+    let uid = catacomb_uid(payload)?;
+    if payload.len() > MAX_CMD_IN {
+        return Err(Error::Unexpected("catacomb import: blob longer than MAX_CMD_IN"));
+    }
+    if payload.len().div_ceil(OOL_MAX_CHUNK) > CALIB_FRAGS {
+        return Err(Error::Unexpected("catacomb import: blob needs more than the maximum number of fragments"));
+    }
+    if done == 0 && uid != CATACOMB_UID_NONE {
+        return Err(Error::Unexpected("catacomb import: first blob must be uid 0xffffffff (system)"));
+    }
+    if done == 1 && uid == CATACOMB_UID_NONE {
+        return Err(Error::Unexpected("catacomb import: second blob must be a user uid, not 0xffffffff"));
+    }
+    Ok(&LOAD_CATACOMB)
+}
+
 // --- records of /dev/sep_sbio (little-endian) -----------------------------------------------------------------
 /// "SBR1".
 pub const MAGIC: u32 = 0x3152_4253;
@@ -754,6 +854,63 @@ mod tests {
         let mut r = e.encode().to_vec();
         r.extend_from_slice(&[9, 9]);
         assert_eq!(EvtHdr::decode(&r).unwrap(), (e, &[9u8, 9][..]));
+    }
+
+    fn ltfc(uid: u32, len: usize) -> Vec<u8> {
+        let mut b = vec![0u8; len];
+        b[..4].copy_from_slice(&CATACOMB_MAGIC);
+        b[4..8].copy_from_slice(&CATACOMB_VERSION.to_le_bytes());
+        b[8..12].copy_from_slice(&uid.to_le_bytes());
+        b
+    }
+
+    #[test]
+    fn catacomb_import_gate() {
+        // The documented sub-sequence is exactly daemon::INIT_SEQUENCE[35..57], with the two 0x6d at ranks 3 and 9.
+        assert_eq!(IMPORT_SUBSEQUENCE_OPS[..], crate::daemon::INIT_SEQUENCE[35..57]);
+        assert_eq!(IMPORT_SUBSEQUENCE_OPS.iter().filter(|&&o| o == OP_LOAD_CATACOMB).count(), CATACOMB_IMPORTS);
+        assert_eq!((IMPORT_SUBSEQUENCE_OPS[3], IMPORT_SUBSEQUENCE_OPS[9]), (OP_LOAD_CATACOMB, OP_LOAD_CATACOMB));
+
+        // LTFC header read: magic, version 0x0a, uid @+0x08.
+        let small = ltfc(CATACOMB_UID_NONE, 0xf4); // uid -1, 1 fragment (c11 000417_08_A)
+        let big = ltfc(0x1f5, 0x9317); // uid 501, 3 fragments (c11 000431/433/435_08_A)
+        assert_eq!(catacomb_uid(&small).unwrap(), CATACOMB_UID_NONE);
+        assert_eq!(catacomb_uid(&big).unwrap(), 0x1f5);
+        assert!(catacomb_uid(b"XXXX....uid.").is_err()); // bad magic
+        let mut badver = small.clone();
+        badver[4] = 0x0b;
+        assert!(catacomb_uid(&badver).is_err()); // version != 0x0a
+        assert!(catacomb_uid(&small[..8]).is_err()); // too short
+
+        // Order enforced: uid -1 first (done 0), then the user uid (done 1); only 0x6d; at most two.
+        assert!(core::ptr::eq(check_catacomb(0, OP_LOAD_CATACOMB, &small).unwrap(), &LOAD_CATACOMB));
+        assert!(check_catacomb(1, OP_LOAD_CATACOMB, &big).is_ok());
+        assert!(check_catacomb(0, OP_LOAD_CATACOMB, &big).is_err()); // first must be uid -1
+        assert!(check_catacomb(1, OP_LOAD_CATACOMB, &small).is_err()); // second must be a user uid
+        assert!(check_catacomb(2, OP_LOAD_CATACOMB, &big).is_err()); // both already pushed
+        for op in [0x7cu8, 0x6b, 0x79, 0x54, 0x39, 0x2b, 0x33, 0x36, 0x6e, 0x7a, 0x71, 0x28, 0x5b] {
+            assert!(check_catacomb(0, op, &small).is_err(), "query {op:#x} must be refused"); // only 0x6d
+        }
+        // A blob too big for the fragment path is refused (fail-closed), not truncated.
+        let huge = ltfc(0x1f5, MAX_CMD_IN + 1);
+        assert!(check_catacomb(1, OP_LOAD_CATACOMB, &huge).is_err());
+
+        // The LoadCatacomb step fragments AP -> SEP exactly like 0x5b: small = 1 chunk, big = 3 chunks of 0x3fe4.
+        assert!(LOAD_CATACOMB.frag_in);
+        assert_eq!(cmd_frags(&LOAD_CATACOMB, small.len()), 1);
+        assert_eq!(cmd_frags(&LOAD_CATACOMB, big.len()), 3);
+        let want = [(0usize, 0x3fe4usize), (0x3fe4, 0x3fe4), (0x7fc8, 0x9317 - 0x7fc8)];
+        for (k, (off, len)) in want.iter().enumerate() {
+            let (h, r) = fragment_header(OP_LOAD_CATACOMB, big.len(), k).unwrap();
+            let p = OolHeader::parse(&h).unwrap();
+            assert_eq!((p.valid, p.total as usize, p.offset as usize, p.ty, p.len as usize), (1, 0x9317, *off, 0x6d, *len));
+            assert_eq!(r, *off..off + len);
+        }
+        // The empty final ack passes check_fragment (reply bounds (0, 0)).
+        let ack = OolHeader { valid: 1, total: 0, offset: 0, ty: u32::from(OP_LOAD_CATACOMB), len: 0 }.to_bytes();
+        assert!(check_fragment(&LOAD_CATACOMB, &ack, 0, None, 0).is_ok());
+        let nonempty = OolHeader { valid: 1, total: 4, offset: 0, ty: u32::from(OP_LOAD_CATACOMB), len: 4 }.to_bytes();
+        assert!(check_fragment(&LOAD_CATACOMB, &nonempty, 0, None, 0).is_err()); // ack must be empty
     }
 
     #[test]
