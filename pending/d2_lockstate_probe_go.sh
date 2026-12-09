@@ -165,12 +165,14 @@ cp "$D2/sep-native.dtbo" /lib/firmware/sep-native.dtbo
 insmod "$D2/sep_native_ovl.ko"
 # allow_sks=10 (J19-A1, ÉPROUVÉ) : identité J16 + change_lock_state cible 0 SANS secret. EP 0x08 ouvert
 # (allow_sbio=1) UNIQUEMENT pour recevoir/journaliser les notifications lockState. PAS de relais (allow_sbio_relay=0).
-# CORRECTIF (runs 15:47 et 16:06 du 2026-12-09, noyau 7.3.7) : sbio_open=0 (ouverture TARDIVE, après 2 s de calme
-# xART) au lieu de 1 (précoce, déclenchée par l'ack de l'annonce 0x1d 'sbio'). Sur ce noyau/état SEP, l'annonce 0x1d
-# 'sbio' (SEP→AP sur EP 0x13) N'ARRIVE PAS → sbio_open=1 timeoutait (ETIMEDOUT) et bloquait tout le keystore. La voie
-# "calme xART" ne dépend PAS de cette annonce. J24/J25 (noyau 7.2.x) avaient l'annonce 0x1d et marchaient en précoce.
+# NOTE BLOCAGE (runs 15:47, 16:06, 16:21 du 2026-12-09, noyau 7.3.7) : sbio_open=1 (early open, déclenché par l'ack de
+# l'annonce 0x1d 'sbio' SEP→AP sur EP 0x13) TIMEOUTE car cette annonce N'ARRIVE PAS sur ce noyau/état SEP (J24/J25 en
+# 7.2.x l'avaient). Essai sbio_open=0 (open tardif via calme xART) : REFUSÉ au probe (allow_sks>=1 exige sbio_open=1).
+# => AUCUN contournement par paramètre avec CE .ko. Débloquer D2 exige une modif driver + rebuild (c9) :
+#    soit fiabiliser l'early-open sbio sur 7.3.7 (annonce 0x1d), soit autoriser l'open tardif avec allow_sks.
+#    Voir docs/c9_build_brief_j31.md. Le script reste en sbio_open=1 (config valide) pour le .ko corrigé à venir.
 insmod "$D2/sep_native.ko" allow_boot=1 allow_xart=1 allow_xart_save_ack=1 allow_sbio=1 allow_sbio_relay=0 \
-    sbio_open=0 allow_sks=10 &
+    sbio_open=1 allow_sks=10 &
 for i in $(seq 1 300); do [ -e /dev/sep_native ] && break; sleep 0.1; done
 if [ ! -e /dev/sep_native ]; then
     echo "/dev/sep_native absent après 30 s"
