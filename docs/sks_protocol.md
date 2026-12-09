@@ -627,3 +627,11 @@ vers un EP keystore** → classe la plus prudente possible.
 **Classe** : écriture SEP (ouverture CNTL d'EP keystore) = **classe neuve → « go » d'Albert requis** (1er run) ;
 fail-closed ; filet `alarm_p5.img` + DFU ; power-cycle = Albert. (Le `get_capabilities` reste l'exp. suivante, une
 fois son en-tête confirmé octet par octet.)
+
+---
+## get_device_state (TAG 0x19 / réponse 0x99) — format byte-confirmé (2026-12-09, source: trace + kext)
+Op SKS de poll la plus fréquente (EP 0x12). `source: kext` : userclient `get_device_state_gated` @0xfffffe0009962c20 → `get_device_state` @0xfffffe00099542e4 → `__ipc_get_device_state` @0xfffffe000996ff50 (`mov w1,#0x19`) → codec `_code_ipc_get_device_state` @0xfffffe0009979da8.
+- **Requête** : `> EP=0x12 TAG=0x19 TYPE=seq PARAM=0 DATA=(0x68<<16)`. OOL A = 104 o : en-tête IPC 0x50 o, puis struct device-state. Champs utiles (`source: trace`) : `+0x60 u32 = handle keybag = -(uid)` (ex. 0xfffffe0b pour uid 0x1f5) ; `+0x64 u32 = 0x01` drapeau. **Aucun secret/passcode/credential** — purement un handle + un flag.
+- **Réponse OK** : `< EP=0x12 TAG=0x99 TYPE=seq PARAM=0x00 DATA=(0xd8<<16)`. OOL B = 216 o : en-tête IPC, `+0x58 u32 = longueur (0x79)`, puis dict DER à `+0x5c` = `SET{ SEQUENCE{ UTF8String clé ; INTEGER|OCTET STRING valeur } }`. Clés (`___der_key_state_*`) : `sgs`=generation_state, `sfa`=failed_attempts, `sb`=backoff, `srcd`=recovery_countdown, `ss`=state, **`sls`=lock_state** (`0c 03 "sls" 02 01 <val>`, valeurs {0,1,2,7} = verrou keybag). Champs device-level : `bh`=keybag-handle, `uuuid`=UUID keybag, `sms`, `mua`.
+- **Réponse vide** : `PARAM=0xfd DATA=0`. Rien rendu (erreur/rien à signaler).
+- **NB** : le dict keystore n'expose AUCUN état de blocage biométrique — celui-ci vit dans le u16 Mesa EP 0x08 TAG 0x01 (IOBiometric), encodage différent. Cf. `d2_gating_verdict.md` MàJ 2026-12-09.
