@@ -1527,6 +1527,9 @@ mod drv {
                             e.sizes_raw = Some(w.data);
                         }
                         dev_info!(self.dev, "découverte : EP {:#04x} tailles {:#010x}\n", w.param, w.data);
+                        // J31 fix sbio 7.3.7 : 0xFD+tailles déclenche la dispo, ACK 0x1d optionnel (docs/sbio_7_3_7_diag.md)
+                        // Réveille ks_wait/sbio_wait dès l'arrivée des tailles (sans attendre un poll de 250 ms).
+                        self.cv.notify_all();
                     }
                     None if core.xart_open => self.ignore(core, "0xFD TYPE 1 avant TYPE 0", raw),
                     None => self.halt(core, "FD TYPE 1 avant TYPE 0", Some(raw)),
@@ -2430,7 +2433,21 @@ mod drv {
                     return Err(EIO);
                 }
                 match core.ep_by_name(b"sbio") {
-                    Some(EP_SBIO) if (quiet && core.xart_quiet()) || (!quiet && core.sbio_ack_sent) => return Ok(()),
+                    // J31 fix sbio 7.3.7 : 0xFD+tailles déclenche la dispo, ACK 0x1d optionnel (docs/sbio_7_3_7_diag.md)
+                    // Ouverture précoce (!quiet) : réveil sur l'ack 0x1d (7.2.x) OU, à défaut (7.3.7), dès que sbio est
+                    // découvert en 0xFD à l'EP 0x08 avec ses tailles présentes. Le nom@EP (Some(EP_SBIO)) reste exigé.
+                    Some(EP_SBIO)
+                        if (quiet && core.xart_quiet())
+                            || (!quiet
+                                && (core.sbio_ack_sent
+                                    || core
+                                        .ep_index(EP_SBIO)
+                                        .and_then(|k| core.eps[k].as_ref())
+                                        .and_then(|x| x.sizes_raw)
+                                        .is_some())) =>
+                    {
+                        return Ok(())
+                    }
                     Some(EP_SBIO) | None => {}
                     Some(ep) => {
                         dev_err!(self.dev, "sbio annoncé en {:#04x} et non en 0x08 : rien envoyé à sbio\n", ep);
@@ -2607,9 +2624,10 @@ mod drv {
                                 dev_err!(self.dev, "keystore : '{}' tailles 0xFD {:#010x} ≠ attendues {:?} : arrêt (rien envoyé)\n", e.name_str(), raw, e.pages);
                                 return Err(EINVAL);
                             }
-                            if core.ks_acked[i] {
-                                return Ok(true);
-                            }
+                            // J31 fix sbio 7.3.7 : 0xFD+tailles déclenche la dispo, ACK 0x1d optionnel (docs/sbio_7_3_7_diag.md)
+                            // Le nom@EP (ci-dessus) et check_pages restent la garde fail-closed ; ks_acked[i]
+                            // n'est plus qu'un accélérateur de réveil (7.2.x), plus une condition obligatoire.
+                            return Ok(true);
                         }
                     }
                     None => {}
