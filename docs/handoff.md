@@ -592,3 +592,33 @@ Légende : [ ] à faire, [x] fait, [!] bloqué (dire pourquoi).
 ### Décisions qui appartiennent à Albert
 - [ ] Faut-il s'inscrire au programme de vérification d'Anthropic pour débloquer l'étude du « coffre » ?
 - [ ] Jusqu'où aller : s'arrêter au « Linux parle au capteur », ou viser un Touch ID complet (dépend du « coffre », risque pour macOS à évaluer).
+
+## Mémo : snapshot btrfs d'ALARM vers le PC (2026-12-10)
+
+Protège les **fichiers** d'ALARM, PAS un brick SEP ou boot (filet pour ça = DFU + `alarm_p5.img`).
+
+**État au 2026-12-10 :** snapshots en lecture seule créés sur le Mac : `/root.snap` (de `/`) et `/home.snap` (de `/home`).
+Dossier de réception prêt sur le PC : `~/snapshots`. Sur le PC, `sshd` est arrêté par défaut ; le PC ne joint pas le Mac
+sur 10.0.200.4 (« No route to host »). L'envoi se fait donc du Mac vers le PC.
+
+1. **Créer** (Mac) : `-r` obligatoire pour `send` ; `/home` est un sous-volume séparé, non inclus dans le snapshot de `/`.
+   ```
+   sudo btrfs subvolume snapshot -r /     /root.snap
+   sudo btrfs subvolume snapshot -r /home /home.snap
+   ```
+2. **Ouvrir SSH sur le PC** : `sudo systemctl start sshd`
+3. **Envoyer les deux en un seul flux** (Mac ; seul `btrfs send` passe par sudo, `ssh` tourne en albert avec ses clés) :
+   ```
+   sudo btrfs send /root.snap /home.snap | zstd -T0 | ssh albert@10.0.200.3 'cat > ~/snapshots/mac.snaps.btrfs.zst'
+   ```
+   PC = `10.0.200.3` (WireGuard `wg10`) ; à défaut `10.67.0.82` (Wi-Fi, même réseau seulement).
+   Variante en parallèle (deux fichiers) : `sudo -v` d'abord, puis les deux `send` avec `&`, puis `wait`.
+4. **Refermer** : `sudo systemctl stop sshd` sur le PC. **Garder** `/root.snap` et `/home.snap` sur le Mac : ils servent de parents.
+5. **Incrémental** (les fois suivantes) :
+   ```
+   sudo btrfs subvolume snapshot -r / /root.snap2
+   sudo btrfs send -p /root.snap /root.snap2 | zstd -T0 | ssh albert@10.0.200.3 'cat > ~/snapshots/root.snap2.inc.btrfs.zst'
+   ```
+   En fichiers, garder toute la chaîne (complet + incréments) pour pouvoir restaurer.
+6. **Restaurer** : `zstd -d < mac.snaps.btrfs.zst | sudo btrfs receive <dossier sur un btrfs>` recrée les sous-volumes
+   (en lecture seule ; `btrfs subvolume snapshot` sans `-r` pour en faire une copie modifiable).
