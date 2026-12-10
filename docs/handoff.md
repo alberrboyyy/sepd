@@ -668,3 +668,20 @@ chaque incrément dans l'ordre.)
 
 **C. Plus rien ne marche (partition détruite, pas de Linux de secours)** : l'image disque `alarm_p5.img` et la
 DFU restent le filet (restauration par Albert). Le snapshot ne couvre pas ce cas.
+
+### Sauvegarde réelle avant effacement du Mac (2026-12-10) — VÉRIFIÉE
+
+- Fichier : `~/mac-dfu/10.12.snap.btrfs.zst` sur la machine **archlinux (10.0.0.123)**, flux unique `root.snap` + `home.snap`
+  (~56,8 Go décompressé). Reçu aussi en sous-volumes dans `~/mac-dfu/recu/{root.snap,home.snap}`.
+- Vérifications passées : `zstd -t` OK (sortie = taille décompressée, pas « OK ») ; `btrfs receive` réel → `0 0`, les 2
+  sous-volumes présents ; **sha256 de chaque fichier identique Mac ↔ copie reçue** (listes triées `LC_ALL=C`, `diff` vide
+  pour root et home).
+- Pièges vus : `btrfs receive --dump` ne lit que le 1er snapshot d'un flux multiple (zstd sort en 141/SIGPIPE) → ne
+  valide pas le 2e ; l'empreinte globale des listes diffère d'une machine à l'autre à cause du tri (locale) → toujours
+  comparer avec `LC_ALL=C sort` + `diff`.
+- **Pas dans ce snapshot** : `/boot/efi` (vfat) et `/boot` s'il est séparé, sous-volumes imbriqués, autres partitions.
+
+**Restaurer après effacement** (disque neuf, cas B adapté) : réinstaller ALARM, puis depuis ALARM fraîchement installé,
+monter le sommet du btrfs (`subvolid=5`), `ssh albert@10.0.0.123 'cat ~/mac-dfu/10.12.snap.btrfs.zst' | zstd -d | sudo btrfs receive /mnt/recu`,
+faire des copies modifiables (`btrfs subvolume snapshot` sans `-r`) aux noms des sous-volumes racine/home de la nouvelle
+install, **corriger `/etc/fstab` de la copie** (les UUID changent), garder `/boot/efi` de la nouvelle install, reboot.
