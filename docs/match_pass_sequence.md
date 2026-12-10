@@ -152,9 +152,15 @@ acmContext) — le match d'unlock est le chemin **auto-match**, **sans acmContex
    **Non tranché** : le SEP accepterait-il un `0x09` injecté nativement **sans** gabarit lié / keybag ? Le gating macOS
    est côté AP (`checkAutoMatchConditions`, `sbio_match.md` §3), mais un éventuel refus **côté SEP** n'est pas lisible.
    Tranchable seulement par écriture EP 0x08/0x12 (`pending/` + go d'Albert).
-4. **Prérequis gabarit** : un match suppose un gabarit chargé (`0x6d LoadCatacomb`) ⇒ un **enrôlement** préalable. Les
-   gabarits macOS sont scellés à l'état macOS (xART macOS) et **ne se chargent pas** sur un xART frais Linux ⇒ le 1er
-   match natif suppose un enrôlement natif (autre chantier, `j6…md` §4/§6). `0x27`/acmContext = le mur d'enrôlement.
+4. **Prérequis gabarit — le gabarit vient de la CATACOMBE (`0x6d`), PAS du master xART** (ajout 2026-12-10,
+   `match_template_source.md`). VU trace (`…2nd-finger` boot) : le FETCH xART (EP 0x13, masters+lockers) ne déclenche
+   **aucune** notif gabarit ; c'est l'import catacombe `0x6d` (EP 0x08, blob `LTFC`) qui, 21 s plus tard, fait émettre
+   au SEP `< TAG=0x02` (gabarits uid) + `< TAG=0x01` (lockState uid). VU kext : conteneur catacombe distinct de xART
+   (`_catacombData` à `[driver+0x1ce8/+0x1cf0]`, poussé par `sepTransact(0x6d)` @`0x978d92c`, log « Catacomb Restore
+   Complete » ; famille `cmd_*_catacomb`), master trop petit pour un gabarit image. ⇒ **servir master+lockers SANS la
+   catacombe LTFC ne suffit PAS pour un match** (verdict = catacombe-requise, VU non `vérifié`). Les gabarits macOS sont
+   scellés à l'état macOS et **ne se chargent pas** sur un xART frais Linux ⇒ 1er match natif = enrôlement natif (autre
+   chantier, `j6…md` §4/§6) ; `0x27`/acmContext = le mur d'enrôlement.
 5. **Détail du `match_info_t`** (~3200 o après `+0x00`/`+0x04`) : non décodé et **à ne pas** décoder (métadonnées
    d'image). Seuls le verdict `+0x00` (uid / `0xffffffff`) et l'id gabarit `+0x04` sont utiles au driver.
 6. **`0x28` réponse `TAG=0xff`** : la réponse du SEP au `0x28` porte `TAG=0xff` (cas GT « à part », non élucidé,
