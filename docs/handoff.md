@@ -598,26 +598,25 @@ Légende : [ ] à faire, [x] fait, [!] bloqué (dire pourquoi).
 Protège les **fichiers** d'ALARM, PAS un brick SEP ou boot (filet pour ça = DFU + `alarm_p5.img`).
 
 **État au 2026-12-10 :** snapshots en lecture seule créés sur le Mac : `/root.snap` (de `/`) et `/home.snap` (de `/home`).
-Dossier de réception prêt sur le PC : `~/snapshots`. Sur le PC, `sshd` est arrêté par défaut ; le PC ne joint pas le Mac
-sur 10.0.200.4 (« No route to host »). L'envoi se fait donc du Mac vers le PC.
+PC de sauvegarde = **archlinux, `10.0.0.123`**, dossier `~/mac-dfu/` (SSH y tourne). NB : `10.0.200.3` (wg10) et
+`10.67.0.82` (wlan0) sont les adresses **du Mac lui-même**, pas du PC (erreur corrigée le 2026-12-10).
 
 1. **Créer** (Mac) : `-r` obligatoire pour `send` ; `/home` est un sous-volume séparé, non inclus dans le snapshot de `/`.
    ```
    sudo btrfs subvolume snapshot -r /     /root.snap
    sudo btrfs subvolume snapshot -r /home /home.snap
    ```
-2. **Ouvrir SSH sur le PC** : `sudo systemctl start sshd`
+2. **SSH doit tourner sur le PC** (déjà le cas sur archlinux).
 3. **Envoyer les deux en un seul flux** (Mac ; seul `btrfs send` passe par sudo, `ssh` tourne en albert avec ses clés) :
    ```
-   sudo btrfs send /root.snap /home.snap | zstd -T0 | ssh albert@10.0.200.3 'cat > ~/snapshots/mac.snaps.btrfs.zst'
+   sudo btrfs send /root.snap /home.snap | zstd -T0 | ssh albert@10.0.0.123 'cat > ~/mac-dfu/mac.snaps.btrfs.zst'
    ```
-   PC = `10.0.200.3` (WireGuard `wg10`) ; à défaut `10.67.0.82` (Wi-Fi, même réseau seulement).
    Variante en parallèle (deux fichiers) : `sudo -v` d'abord, puis les deux `send` avec `&`, puis `wait`.
-4. **Refermer** : `sudo systemctl stop sshd` sur le PC. **Garder** `/root.snap` et `/home.snap` sur le Mac : ils servent de parents.
+4. **Garder** `/root.snap` et `/home.snap` sur le Mac : ils servent de parents.
 5. **Incrémental** (les fois suivantes) :
    ```
    sudo btrfs subvolume snapshot -r / /root.snap2
-   sudo btrfs send -p /root.snap /root.snap2 | zstd -T0 | ssh albert@10.0.200.3 'cat > ~/snapshots/root.snap2.inc.btrfs.zst'
+   sudo btrfs send -p /root.snap /root.snap2 | zstd -T0 | ssh albert@10.0.0.123 'cat > ~/mac-dfu/root.snap2.inc.btrfs.zst'
    ```
    En fichiers, garder toute la chaîne (complet + incréments) pour pouvoir restaurer.
 ### Revenir en arrière (remettre ALARM dans l'état du snapshot)
@@ -659,11 +658,11 @@ lui-même s'il démarre, sinon un Linux de secours (ex. clé USB) — à prévoi
 DEV=…                                            # partition btrfs d'ALARM (cf. étape 0)
 sudo mount -o subvolid=5 "$DEV" /mnt
 sudo mkdir /mnt/recu
-ssh albert@10.0.200.3 'cat ~/snapshots/mac.snaps.btrfs.zst' | zstd -d | sudo btrfs receive /mnt/recu
+ssh albert@10.0.0.123 'cat ~/mac-dfu/10.12.snap.btrfs.zst' | zstd -d | sudo btrfs receive /mnt/recu
 #   -> /mnt/recu/root.snap et /mnt/recu/home.snap (lecture seule)
 ```
 Puis comme A.2–A.4 en prenant `/mnt/recu/root.snap` et `/mnt/recu/home.snap` comme sources.
-(Le PC doit avoir `sshd` démarré, cf. étape 2. Si l'envoi a été fait en incrémental, recevoir le complet PUIS
+(Si l'envoi a été fait en incrémental, recevoir le complet PUIS
 chaque incrément dans l'ordre.)
 
 **C. Plus rien ne marche (partition détruite, pas de Linux de secours)** : l'image disque `alarm_p5.img` et la
@@ -679,9 +678,16 @@ DFU restent le filet (restauration par Albert). Le snapshot ne couvre pas ce cas
 - Pièges vus : `btrfs receive --dump` ne lit que le 1er snapshot d'un flux multiple (zstd sort en 141/SIGPIPE) → ne
   valide pas le 2e ; l'empreinte globale des listes diffère d'une machine à l'autre à cause du tri (locale) → toujours
   comparer avec `LC_ALL=C sort` + `diff`.
-- **Pas dans ce snapshot** : `/boot/efi` (vfat) et `/boot` s'il est séparé, sous-volumes imbriqués, autres partitions.
+- **Disposition réelle d'ALARM (vue 2026-12-10)** : `nvme0n1p5` = LUKS → btrfs `alarm`, sous-volumes `@` (/), `@home`,
+  `@snapshots` (/.snapshots), `@var_log` (/var/log) ; montage par `subvol=` (nom, pas id) ; `/boot` est DANS `@` (donc
+  dans `root.snap`). ESP = `nvme0n1p4` monté sur **`/efi`** (m1n1 `boot.bin` avec le DTB alias `sep`, u-boot, `vendorfw/`).
+- **Pas dans ce snapshot** : `@var_log` (/var/log) et `@snapshots`, l'ESP `/efi`, les partitions macOS.
+  `/efi` archivé à part : `~/mac-dfu/efi.tgz` sur archlinux (sha256 `791dea80…287564d6e`, identique des deux côtés).
+- ⚠️ La copie est **en clair** (déchiffrée depuis LUKS), y compris `/cryptkey.bin` et tout `/home` : à garder privée.
 
 **Restaurer après effacement** (disque neuf, cas B adapté) : réinstaller ALARM, puis depuis ALARM fraîchement installé,
 monter le sommet du btrfs (`subvolid=5`), `ssh albert@10.0.0.123 'cat ~/mac-dfu/10.12.snap.btrfs.zst' | zstd -d | sudo btrfs receive /mnt/recu`,
 faire des copies modifiables (`btrfs subvolume snapshot` sans `-r`) aux noms des sous-volumes racine/home de la nouvelle
-install, **corriger `/etc/fstab` de la copie** (les UUID changent), garder `/boot/efi` de la nouvelle install, reboot.
+install, **corriger dans la copie** `/etc/fstab`, la ligne de commande GRUB (`root=UUID`, `rd.luks.name=`) et la clé LUKS
+(`/cryptkey.bin`, initramfs à régénérer) car les UUID et le conteneur LUKS changent ; garder `/efi` de la nouvelle
+install puis refaire `update-m1n1` avec `~/kbuild/j2/t6001-j314c-sep.dtb` (alias `sep`) ; reboot.
