@@ -620,5 +620,51 @@ sur 10.0.200.4 (« No route to host »). L'envoi se fait donc du Mac vers le PC.
    sudo btrfs send -p /root.snap /root.snap2 | zstd -T0 | ssh albert@10.0.200.3 'cat > ~/snapshots/root.snap2.inc.btrfs.zst'
    ```
    En fichiers, garder toute la chaîne (complet + incréments) pour pouvoir restaurer.
-6. **Restaurer** : `zstd -d < mac.snaps.btrfs.zst | sudo btrfs receive <dossier sur un btrfs>` recrée les sous-volumes
-   (en lecture seule ; `btrfs subvolume snapshot` sans `-r` pour en faire une copie modifiable).
+### Revenir en arrière (remettre ALARM dans l'état du snapshot)
+
+Principe : on ne copie rien par-dessus le système en marche. On **renomme** le sous-volume actuel (gardé de côté,
+rien n'est effacé), on met à sa place une **copie modifiable** du snapshot, puis on redémarre.
+
+**0. À vérifier UNE fois, tant que tout marche** (sur le Mac) : la procédure en dépend.
+```
+findmnt -no SOURCE / /home      # ex. /dev/nvme0n1p5[/@] et /dev/nvme0n1p5[/@home] -> noms des sous-volumes
+grep btrfs /etc/fstab           # monté par subvol=NOM (OK) ou par subvolid=NUMÉRO (voir piège)
+cat /proc/cmdline               # idem pour rootflags=
+sudo btrfs subvolume list /
+```
+- **Piège subvolid** : si fstab ou `rootflags` désignent la racine par `subvolid=NUMÉRO`, la copie restaurée aura un
+  AUTRE numéro et le boot échouera. Il faut alors corriger fstab dans la copie (étape A.3) ou passer en `subvol=NOM`.
+- Si `/` n'a **pas** de `[/NOM]` (racine = sommet du btrfs, id 5), le renommage ci-dessous ne marche pas pour `/` :
+  on ne peut pas remplacer le sommet. Il faut alors une procédure à part (non écrite ici).
+
+Dans la suite, `@` et `@home` sont des noms d'exemple : remplace-les par ceux vus à l'étape 0.
+
+**A. ALARM démarre encore et les snapshots sont toujours sur le Mac** (cas normal) :
+```
+DEV=$(findmnt -no SOURCE / | sed 's/\[.*//')
+sudo mount -o subvolid=5 "$DEV" /mnt            # 1. monter le sommet du btrfs (on y voit @, @home…)
+sudo mv /mnt/@     /mnt/@.casse                 # 2. mettre l'actuel de côté (possible même s'il est monté)
+sudo mv /mnt/@home /mnt/@home.casse
+sudo btrfs subvolume snapshot /mnt/@.casse/root.snap /mnt/@       # 3. copies MODIFIABLES (sans -r)
+sudo btrfs subvolume snapshot /mnt/@.casse/home.snap /mnt/@home   #    (les snapshots ont suivi @ dans @.casse)
+sudo umount /mnt
+sudo reboot                                     # 4. Albert
+```
+Après le reboot, si tout va bien, on efface les `.casse` plus tard (`sudo btrfs subvolume delete`, d'abord les
+sous-volumes imbriqués). Si ça va mal, on refait l'inverse (re-`mv` des `.casse` à leur nom).
+
+**B. Les snapshots du Mac sont perdus : on reprend la copie du PC.** Il faut qu'un Linux tourne sur le Mac : ALARM
+lui-même s'il démarre, sinon un Linux de secours (ex. clé USB) — à prévoir AVANT d'en avoir besoin.
+```
+DEV=…                                            # partition btrfs d'ALARM (cf. étape 0)
+sudo mount -o subvolid=5 "$DEV" /mnt
+sudo mkdir /mnt/recu
+ssh albert@10.0.200.3 'cat ~/snapshots/mac.snaps.btrfs.zst' | zstd -d | sudo btrfs receive /mnt/recu
+#   -> /mnt/recu/root.snap et /mnt/recu/home.snap (lecture seule)
+```
+Puis comme A.2–A.4 en prenant `/mnt/recu/root.snap` et `/mnt/recu/home.snap` comme sources.
+(Le PC doit avoir `sshd` démarré, cf. étape 2. Si l'envoi a été fait en incrémental, recevoir le complet PUIS
+chaque incrément dans l'ordre.)
+
+**C. Plus rien ne marche (partition détruite, pas de Linux de secours)** : l'image disque `alarm_p5.img` et la
+DFU restent le filet (restauration par Albert). Le snapshot ne couvre pas ce cas.
