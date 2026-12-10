@@ -1,0 +1,6 @@
+sks_setenv: cpx-encryption-mode = 2 (--cpx 2)
+sks_setenv: /dev/sep_sks ouvert
+sks_setenv: le noyau n'attend plus get_capabilities (déjà fait, délai dépassé, EP non ouverts, ou getcap non RÉPONDU)
+sks_setenv: écrit /home/albert/Desktop/sep-touchid/logs/20261209-154749_d2-lockstate-probe/sks_unlock_outcome.bin
+sks_setenv: enregistrement copy_keybag illisible : bad magic
+sks_setenv rc=2 (0 = keybag DÉVERROUILLÉ [NOTIF < TAG 0x00])

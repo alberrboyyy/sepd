@@ -145,5 +145,14 @@ echo "lines: $(wc -l < "$OUT/trace.log")" >> "$OUT/meta.txt"
 echo "live_eps: ${LIVE_EPS:-none}" >> "$OUT/meta.txt"
 [ -f "$OUT/marks.txt" ] && echo "marks: $(grep -vc '^#' "$OUT/marks.txt")" >> "$OUT/meta.txt"
 echo "sep_eps: ${SEP_EPS:-all}" >> "$OUT/meta.txt"
+# Réglages OOL (hérités de l'environnement par run_guest.py -> trace_sep_filtered.py).
+# Consignés ici pour que la capture soit auto-documentée et que le contrôle de troncature soit direct.
+echo "sep_ool_eps: ${SEP_OOL_EPS:-none}" >> "$OUT/meta.txt"
+if [ -n "${SEP_OOL_EPS:-}" ]; then
+  echo "sep_ool_bytes: ${SEP_OOL_BYTES:-0x400}" >> "$OUT/meta.txt"
+  [ -f "$OUT/sep.log" ] && echo "ool_lines: $(grep -c '^# ool ' "$OUT/sep.log" || true)" >> "$OUT/meta.txt"
+  [ -f "$OUT/sep.log" ] && echo "ool_trunc_lines: $(grep -c 'trunc=1' "$OUT/sep.log" || true)" >> "$OUT/meta.txt"
+  [ -d "$OUT/sep.log.ool" ] && echo "ool_bins: $(find "$OUT/sep.log.ool" -type f | wc -l)" >> "$OUT/meta.txt"
+fi
 [ -f "$OUT/sep.log" ] && echo "sep_lines: $(wc -l < "$OUT/sep.log")" >> "$OUT/meta.txt"
 echo "Terminé. Pense à noter la capture dans docs/journal.md."

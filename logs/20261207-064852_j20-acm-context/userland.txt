@@ -1,0 +1,1 @@
+J20-A (allow_sks=12) : chaîne J19-A1 (compte « albert » uid=1000 handle_y=1) puis scrd ContextCreate (EP 0x0a, 8 o VU fournis par le noyau)

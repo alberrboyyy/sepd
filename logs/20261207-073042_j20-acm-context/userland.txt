@@ -1,0 +1,1 @@
+J20-A §13 (allow_sks=12) : chaîne J19-A1 (compte « albert » uid=1000 handle_y=1) puis scrd INIT + ContextCreate (EP 0x0a, 12 o = en-tête VU + UID de session, fournis par le noyau ; override scrd_acm_uid absent = UID du getcap)

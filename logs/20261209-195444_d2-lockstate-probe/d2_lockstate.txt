@@ -1,0 +1,6 @@
+AUCUNE notif lockState EP 0x08 TAG 0x01 captée.
+---- VERDICT D2 (bit 2 = blocage bio, HYPOTHÈSE d2_gating_verdict.md §9) ----
+lockState AVANT unlock : ABSENT
+lockState APRÈS unlock : ABSENT
+=> INDÉTERMINÉ : pas de notif lockState EP 0x08 exploitable pour NOTRE keybag. Trancher = cmd_get_sks_lock_state (actif) ou sonde 0x09 : CLASSE NEUVE → go Albert, sonde séparée.
+RÉSERVE : sémantique du bit 2 = HYPOTHÈSE (noms de fonctions kext), non vérifiée matériel.

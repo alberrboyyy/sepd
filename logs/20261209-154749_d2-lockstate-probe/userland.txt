@@ -1,0 +1,1 @@
+sonde D2 : identité (compte « albert » uid=1000 handle_y=1) + change_lock_state(cible 0) sur neg_uid, SANS secret ; lecture lockState EP 0x08 TAG 0x01 avant/après

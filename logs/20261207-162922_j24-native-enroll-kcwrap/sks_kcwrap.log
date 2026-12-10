@@ -1,0 +1,4 @@
+sks_setenv: cpx-encryption-mode = 2 (--cpx 2)
+sks_setenv: /dev/sep_sks ouvert
+sks_setenv: get_capabilities refusé par le noyau : Invalid argument (os error 22) (rien envoyé ; voir dmesg)
+sks_setenv rc=2 (0 = kc_wrap ACCEPTÉ PARAM 0 = keyclass 7 scellé SANS ACM = voie native OUVERTE, 1 = REFUS/SILENCE/non déverrouillé = mur ACM, 2 = rien écrit / erreur)

@@ -1,0 +1,140 @@
+Dec 09 19:21:53 alarm kernel: sep_native_ovl: loading out-of-tree module taints kernel.
+Dec 09 19:21:53 alarm kernel: sep_native_ovl: sepfw = /reserved-memory/sep-firmware [mem 0x1000279c000-0x10002da7fff], phandle 0x12b ; manifestes présents
+Dec 09 19:21:53 alarm kernel: sep_native_ovl: mboxes = 0x35 -> /soc/mbox@396408000
+Dec 09 19:21:53 alarm kernel: sep_native_ovl: iommus = 0x36 -> /soc/iommu@3952c0000
+Dec 09 19:21:53 alarm kernel: sep_native_ovl: power-domains = 0x37 -> /soc/power-management@28e580000/power-controller@c00
+Dec 09 19:21:53 alarm kernel: sep_native_ovl: stream id DART = 0
+Dec 09 19:21:53 alarm kernel: sep_native_ovl: phandle 0x135 donné (en mémoire) à /soc/sep@396400000
+Dec 09 19:21:53 alarm kernel: sep_native_ovl: overlay appliqué, ret=0 id=1
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: trouvé : sepfw phys 0x1000279c000 taille 0x60c000, local-policy-manifest 0xacc o, iboot-manifest 0x15cc o
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: shmem 0x30000 o allouée, IOVA 0xfffc0000 (magic panique [67, 73, 78, 80])
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: OOL 0x13 alloués : A IOVA 0xfffb8000, B IOVA 0xfffb0000
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: OOL 0x08 alloués : A8 IOVA 0xfffac000, B8 IOVA 0xfffa8000
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: OOL 'skdl' alloués : A IOVA 0xfffa4000, B IOVA 0xfffa0000, 0x4000 o chacun
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: OOL 'sks' alloués : A IOVA 0xfff98000, B IOVA 0xfff90000, 0x8000 o chacun
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: OOL 'scrd' alloués : A IOVA 0xfff8c000, B IOVA 0xfff88000, 0x4000 o chacun
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: mailbox 'mbox' prise (réception active, rien envoyé)
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: allow_boot=1 : séquence de boot m1n1 (GET_STATUS/TZ0/GET_STATUS/IMG4+SET_SHMEM)
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: > GET_STATUS : 0x00000000000200ff
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: GET_STATUS #1 : TAG 0x00 TYPE 0x66 DATA 0x1 (OK)
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: > BOOT_TZ0 : 0x00000000000500ff
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: BOOT_TZ0 ack 0x69 : TAG 0x00 TYPE 0x69 DATA 0x0 (OK)
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: BOOT_TZ0 ack 0xD2 : TAG 0x00 TYPE 0xd2 DATA 0x2 (OK)
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: > GET_STATUS : 0x00000000000200ff
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: GET_STATUS #2 : TAG 0x00 TYPE 0x66 DATA 0x2 (OK)
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: firmware mappé : phys 0x1000279c000 taille 0x60c000 → IOVA 0xff800000
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: > BOOT_IMG4 : 0x000ff800000600ff
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: > SET_SHMEM : 0x000fffc0001800fe
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: BOOT_IMG4 ack 0x6A : TAG 0x00 TYPE 0x6a DATA 0x0 (OK)
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: firmware démappé après 0x6A (comme m1n1)
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: SEPOS lancé
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: découverte : EP 0x18 = 'stac'
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: découverte : EP 0x18 tailles 0x02020202
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: découverte : EP 0x00 = 'cntl'
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: découverte : EP 0x00 tailles 0x00000000
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: découverte : EP 0x15 = 'pnon'
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: découverte : EP 0x15 tailles 0x02020404
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: découverte : EP 0x10 = 'xars'
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: découverte : EP 0x10 tailles 0x02020202
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: CNTL spontané connu TYPE 0x0d (rien envoyé)
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: découverte : EP 0x0e = 'hdcp'
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: découverte : EP 0x0e tailles 0x01010101
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: découverte : EP 0x14 = 'hibe'
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: découverte : EP 0x14 tailles 0x01010101
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: découverte : EP 0x13 = 'xarm'
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: découverte : EP 0x13 tailles 0x02020202
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: xarm < seq 1 TAG 0x02 TYPE 0x0e PARAM 0x00 DATA 0x00000000 (B 0 o)
+Dec 09 19:21:53 alarm kernel: sep_native soc:sep-native: CNTL spontané connu TYPE 0x10 (rien envoyé)
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: ouverture 0x13 : A IOVA 0xfffb8000, B IOVA 0xfffb0000, 0x8000 o chacun
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: > CNTL SECMODE : 0x0000000000140100
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x01 DATA 0x3
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: > CNTL A taille : 0x0000800013040200
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x02 DATA 0x8000
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: > CNTL A adresse : 0x000fffb813020300
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x03 DATA 0xfffb8
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: > CNTL B taille : 0x0000800013050400
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x04 DATA 0x8000
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: > CNTL B adresse : 0x000fffb013030500
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x05 DATA 0xfffb0
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: 0x13 ouvert ; requêtes en attente : 1
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: /dev/sep_native prêt (lancer sepd) ; ACK des SAVE : AUTORISÉ
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: /dev/sep_sks prêt (lancer sks_setenv run --unlock (J19-A1 : identité + change_lock_state(cible 0), sans secret))
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: /dev/sep_native ouvert (1 requête(s) en attente)
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: > réponse xarm : 0x0000010000000213
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: xarm > seq 1 TYPE 0x00 PARAM 0x00 DATA 0x00000100 (A 0 o)
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: xarm < seq 2 TAG 0x01 TYPE 0x13 PARAM 0x00 DATA 0x00000000 (B 0 o)
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: > réponse xarm : 0x0000000000000113
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: xarm > seq 2 TYPE 0x00 PARAM 0x00 DATA 0x00000000 (A 16 o)
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: xarm < seq 3 TAG 0x03 TYPE 0x00 PARAM 0x00 DATA 0x00000100 (B 0 o)
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: > réponse xarm : 0x00000100f2000313
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: xarm > seq 3 TYPE 0x00 PARAM 0xf2 DATA 0x00000100 (A 242 o)
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: xarm < seq 4 TAG 0x04 TYPE 0x00 PARAM 0x00 DATA 0x00000000 (B 0 o)
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: > réponse xarm : 0x0000000011000413
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: xarm > seq 4 TYPE 0x00 PARAM 0x11 DATA 0x00000000 (A 17 o)
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: découverte : EP 0x08 = 'sbio'
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: sbio annoncé (EP 0x08) ; ouverture quand le xART sera calme
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: découverte : EP 0x08 tailles 0x01010101
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: sbio : ouverture PRÉCOCE (ack 0x1d 'sbio' envoyé) (0 requête(s) 0x13 en attente) ; 0x08 : A8 IOVA 0xfffac000, B8 IOVA 0xfffa8000, 0x4000 o chacun
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: > CNTL A8 taille : 0x0000400008040600
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x06 DATA 0x4000
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: découverte : EP 0x17 = 'skdl'
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: découverte : EP 0x17 tailles 0x01010101
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: > CNTL A8 adresse : 0x000fffac08020700
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x07 DATA 0xfffac
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: découverte : EP 0x0c = 'sse'
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: découverte : EP 0x0c tailles 0x01010101
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: > CNTL B8 taille : 0x0000400008050800
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x08 DATA 0x4000
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: > CNTL B8 adresse : 0x000fffa808030100
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x01 DATA 0xfffa8
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: découverte : EP 0x0a = 'scrd'
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: découverte : EP 0x0a tailles 0x01010101
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: 0x08 ouvert ; mots sbio reçus jusqu'ici : 0
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: keystore : ouverture de 'skdl' (EP 0x17) : A IOVA 0xfffa4000, B IOVA 0xfffa0000, 0x4000 o chacun ; 0 requête(s) 0x13 en attente
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: > CNTL A17 taille : 0x0000400017040200
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x02 DATA 0x4000
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: > CNTL A17 adresse : 0x000fffa417020300
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x03 DATA 0xfffa4
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: > CNTL B17 taille : 0x0000400017050400
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x04 DATA 0x4000
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: > CNTL B17 adresse : 0x000fffa017030500
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x05 DATA 0xfffa0
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: keystore : 'skdl' ouvert (4 acks) ; mots reçus sur cet EP jusqu'ici : 0
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: xarm < seq 5 TAG 0x05 TYPE 0x05 PARAM 0x10 DATA 0x00000100 (B 16 o)
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: > réponse xarm : 0x000001005a000513
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: xarm > seq 5 TYPE 0x00 PARAM 0x5a DATA 0x00000100 (A 90 o)
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: xarm < seq 6 TAG 0x06 TYPE 0x05 PARAM 0x10 DATA 0x00000100 (B 16 o)
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: > réponse xarm : 0x000001005a000613
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: xarm > seq 6 TYPE 0x00 PARAM 0x5a DATA 0x00000100 (A 90 o)
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: xarm < seq 7 TAG 0x07 TYPE 0x07 PARAM 0x10 DATA 0x00000000 (B 0 o)
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: > réponse xarm : 0x0000000000000713
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: xarm > seq 7 TYPE 0x00 PARAM 0x00 DATA 0x00000000 (A 0 o)
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: xarm < seq 8 TAG 0x08 TYPE 0x05 PARAM 0x10 DATA 0x00000100 (B 16 o)
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: > réponse xarm : 0x0000010171000813
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: xarm > seq 8 TYPE 0x00 PARAM 0x71 DATA 0x00000101 (A 369 o)
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: xarm < seq 9 TAG 0x09 TYPE 0x05 PARAM 0x10 DATA 0x00000100 (B 16 o)
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: > réponse xarm : 0x0000010171000913
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: xarm > seq 9 TYPE 0x00 PARAM 0x71 DATA 0x00000101 (A 369 o)
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: découverte : EP 0x12 = 'sks'
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: découverte : EP 0x12 tailles 0x02010201
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: keystore : ouverture de 'sks' (EP 0x12) : A IOVA 0xfff98000, B IOVA 0xfff90000, 0x8000 o chacun ; 0 requête(s) 0x13 en attente
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: > CNTL A12 taille : 0x0000800012040600
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x06 DATA 0x8000
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: > CNTL A12 adresse : 0x000fff9812020700
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x07 DATA 0xfff98
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: > CNTL B12 taille : 0x0000800012050800
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x08 DATA 0x8000
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: > CNTL B12 adresse : 0x000fff9012030100
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x01 DATA 0xfff90
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: keystore : 'sks' ouvert (4 acks) ; mots reçus sur cet EP jusqu'ici : 0
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: keystore : ouverture de 'scrd' (EP 0x0a) : A IOVA 0xfff8c000, B IOVA 0xfff88000, 0x4000 o chacun ; 0 requête(s) 0x13 en attente
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: > CNTL A0a taille : 0x000040000a040200
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x02 DATA 0x4000
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: > CNTL A0a adresse : 0x000fff8c0a020300
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x03 DATA 0xfff8c
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: > CNTL B0a taille : 0x000040000a050400
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x04 DATA 0x4000
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: > CNTL B0a adresse : 0x000fff880a030500
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: CNTL ack TAG 0x05 DATA 0xfff88
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: keystore : 'scrd' ouvert (4 acks) ; mots reçus sur cet EP jusqu'ici : 0
+Dec 09 19:21:56 alarm kernel: sep_native soc:sep-native: sks getcap : /dev/sep_sks attend la requête get_capabilities (0x64 o, 20000 ms max)

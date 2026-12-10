@@ -1,0 +1,1 @@
+J21 phase 1 (allow_sks=13) : chaîne A2 (compte « albert » uid=1000 handle_y=1) + change_secret(S) + unlock PUIS verify_secret(0x21, secret 6 o + credential 16 o = notre jeton). SANS doigt.

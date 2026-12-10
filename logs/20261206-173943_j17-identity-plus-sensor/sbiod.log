@@ -258,3 +258,4 @@
 1796575196.876 0x63 n°2 (2e passe) : 0300000000ac60410000000000000000090000000300000003000000 (= macOS)
 1796575196.896 capteur éteint (gpio0 196 = 0) : Ok(())
 1796575196.897 VERDICT : 2e passe terminée, capteur au repos final de macOS (0x19, réveil, patch n°2 chargé, 0x5d/0x5c/0x6a/0x6f, 0x31/0x32, 0x01/0x1f ; 0x63 ×2 = référence macOS)
+1796575910.733 power-off : gpio0 196 = 0
