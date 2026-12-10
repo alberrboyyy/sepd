@@ -1,0 +1,17 @@
+époque macOS L servie — 2026-12-10T22:24:52+01:00 — mode pur allow_xart
+os_uuid (apfs-preboot-uuid macOS) = 71d6e897a3724895bcf8f2434c2d8c2d
+insmod : allow_boot=1 allow_xart=1 allow_xart_save_ack=0 allow_sbio=0 (AUCUN ACK de SAVE)
+store = /home/albert/mac-store-L (servi VERBATIM par sepd, EP 0x13) :
+-rw-r--r-- 1 albert albert  124 Dec 10 22:13 /home/albert/mac-store-L/locker_21c3e35af1bfac4c14ae10b3112daa06.bin
+-rw-r--r-- 1 albert albert  441 Dec 10 22:13 /home/albert/mac-store-L/locker_2438821b3dc0faf876d7aad6ca4dc668.bin
+-rw-r--r-- 1 albert albert   64 Dec 10 22:13 /home/albert/mac-store-L/locker_276377ed2009be0562de50954a060ad7.bin
+-rw-r--r-- 1 albert albert 1728 Dec 10 22:13 /home/albert/mac-store-L/locker_407e94c4f60495b3f2fbf5a8a31ae719.bin
+-rw-r--r-- 1 albert albert   77 Dec 10 22:13 /home/albert/mac-store-L/locker_8624497a8c2ff2582625a036fab3b8e3.bin
+-rw-r--r-- 1 albert albert   40 Dec 10 22:13 /home/albert/mac-store-L/locker_9133c5d52d8f276460f2ff4851d26065.bin
+-rw-r--r-- 1 albert albert 8212 Dec 10 22:13 /home/albert/mac-store-L/locker_9af32c69e0ddb2f7d209280d5edbf51d.bin
+-rw-r--r-- 1 albert albert  105 Dec 10 22:13 /home/albert/mac-store-L/locker_c1de4b219dde7ad3bfd028ff7741809a.bin
+-rw-r--r-- 1 albert albert  111 Dec 10 22:13 /home/albert/mac-store-L/locker_e01e3b5e2c38f5960968a4d52ae2b22b.bin
+-rw-r--r-- 1 albert albert 1132 Dec 10 22:13 /home/albert/mac-store-L/master_1.bin
+-rw-r--r-- 1 albert albert  856 Dec 10 22:13 /home/albert/mac-store-L/master_2.bin
+--- SHA256SUMS vérifié (11 .bin + os_uuid) ; os_uuid servi (apfs-preboot-uuid macOS) = 71d6e897a3724895bcf8f2434c2d8c2d ---
+copie du store avant run : /home/albert/mac-store-L.avant-serve-20261210-222452
