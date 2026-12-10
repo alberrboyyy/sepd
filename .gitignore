@@ -8,3 +8,7 @@ __pycache__/
 .appel_msg
 xart_store_*/
 /restore_*.log
+
+# clangd (chemins propres à la machine)
+driver/linux/compile_commands.json
+driver/linux/.clangd

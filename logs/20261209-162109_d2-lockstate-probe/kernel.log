@@ -1,0 +1,10 @@
+Dec 09 16:21:09 alarm kernel: sep_native_ovl: loading out-of-tree module taints kernel.
+Dec 09 16:21:09 alarm kernel: sep_native_ovl: sepfw = /reserved-memory/sep-firmware [mem 0x10003ae0000-0x100040ebfff], phandle 0x12b ; manifestes présents
+Dec 09 16:21:09 alarm kernel: sep_native_ovl: mboxes = 0x35 -> /soc/mbox@396408000
+Dec 09 16:21:09 alarm kernel: sep_native_ovl: iommus = 0x36 -> /soc/iommu@3952c0000
+Dec 09 16:21:09 alarm kernel: sep_native_ovl: power-domains = 0x37 -> /soc/power-management@28e580000/power-controller@c00
+Dec 09 16:21:09 alarm kernel: sep_native_ovl: stream id DART = 0
+Dec 09 16:21:09 alarm kernel: sep_native_ovl: phandle 0x135 donné (en mémoire) à /soc/sep@396400000
+Dec 09 16:21:09 alarm kernel: sep_native_ovl: overlay appliqué, ret=0 id=1
+Dec 09 16:21:09 alarm kernel: sep_native soc:sep-native: allow_sks vaut 0..19 ; allow_sks>=1 exige allow_sbio=1, sbio_open=1, allow_sbio_relay=0 (sauf J17 : +allow_sbio_relay=1 allow_sbio_params=3 ; J18 : +allow_sbio_bio=1 ; J26 allow_sks=17 : +allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=2, sonde d'enrôlement sous keybag déverrouillé ; J19 allow_sks=10/11, J20-A allow_sks=12, J21 phase 1 allow_sks=13, J22 allow_sks=14, J24 allow_sks=15, J25 allow_sks=16, J27 allow_sks=18, J29 allow_sks=19 : relais/bio TOUJOURS interdits) : refus
+Dec 09 16:21:09 alarm kernel: sep_native soc:sep-native: probe with driver sep_native failed with error -22

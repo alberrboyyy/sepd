@@ -1,0 +1,14 @@
+STORE = /var/lib/sepd-run-20261122-230441 :
+total 152
+-rw-r--r-- 1 root root    385 Dec  9 15:47 locker_save_2438821b3dc0faf876d7aad6ca4dc668.bin
+-rw-r--r-- 1 root root    106 Dec  9 15:47 locker_save_407e94c4f60495b3f2fbf5a8a31ae719.bin
+-rw-r--r-- 1 root root     56 Dec  6 23:02 locker_save_9133c5d52d8f276460f2ff4851d26065.bin
+-rw-r--r-- 1 root root    613 Dec  6 23:02 locker_save_e01e3b5e2c38f5960968a4d52ae2b22b.bin
+-rw-r--r-- 1 root root    225 Dec  9 15:47 master_2.bin
+-rw-r--r-- 1 root root 134950 Dec  9 19:21 sepd.log
+48e43a1c0e4e60e396c631f3cf308b36e855fc8bfe128c33c4aa6a1a2899ddfb  /var/lib/sepd-run-20261122-230441/locker_save_2438821b3dc0faf876d7aad6ca4dc668.bin
+7dd3c1e2e73eff9da06638baa5a2d67178ada7d587db6c967234348be3d862cc  /var/lib/sepd-run-20261122-230441/locker_save_407e94c4f60495b3f2fbf5a8a31ae719.bin
+a970e4237bf7516700d377ac9f426088d946291017af8efb4b805d148a9512c3  /var/lib/sepd-run-20261122-230441/locker_save_9133c5d52d8f276460f2ff4851d26065.bin
+c432689cb7c26d8d29deb18153dc9ecfc4eed6480f7c43e5cb299fbb3b9f2956  /var/lib/sepd-run-20261122-230441/locker_save_e01e3b5e2c38f5960968a4d52ae2b22b.bin
+b3485d6151b220379029b8601fd8364811e7a56a72814fb855c94de7a367a303  /var/lib/sepd-run-20261122-230441/master_2.bin
+copie du store avant run : /var/lib/sepd-run-20261122-230441.avant-d2-20261209-195444
