@@ -253,3 +253,113 @@ combiné à un autre niveau bio. **CLASSE NEUVE : 1er run = go Albert ; doigt = 
 5. **Prérequis gabarit** — un match suppose un gabarit chargé (`0x6d LoadCatacomb`) ⇒ enrôlement préalable (Route B =
    catacombe macOS, ou Route native = enrôlement token-less, `j31_plan.md` §1). Hors scope de cette passe.
 6. **`match_info_t` au-delà de `+0x00`/`+0x04`** — non décodé, à NE PAS décoder (métadonnées d'image).
+
+---
+
+## 7. D6 — anatomie octet-près de la charge `0x06` (reverse 2026-12-10, reverseur Opus 4.8)
+
+**But :** lever le « D6 ». Résultat net : **D6 n'est PAS la charge entière ; D6 = les 16 octets de jeton ACM à `+0x97`.**
+Tout le reste du `0x06` est fabriquable côté AP. Protocole/format uniquement — **aucune valeur de jeton, de secret ou
+d'image n'est sortie** ; on décrit offsets, tailles et ORIGINE.
+
+### 7.1 Ce qu'est le `0x06` (corrige le nom)
+Le `0x06` n'est pas `_lastImageProcessingParams` : c'est le **`imageProcessingInit`** (log kext `'%s: kImageProcessingInit,
+chargerOn=%d, firstImage=%d, lastImageEnroll=%d, lastImageMatch=%d, postponeMatchProcessing=%d, matchFlags=%u'`).
+Il est **reconstruit À CHAQUE capture** dans `asyncCaptureHandler` (`source: kext` @`0xfffffe0009785f10`), dans un tampon
+`malloc` de longueur `w20` (@`0x9786244`). Longueur de base **`0x97`** ; si un jeton ACM est présent la longueur devient
+`0x97 + acmLen`. `_lastImageProcessingParams`/`_matchFlagsACMContextLength` sont les MEMBRES de `this` d'où proviennent
+certains champs, pas le nom du message. Les deux variantes VU en trace : **`0x97` (sans jeton)** et **`0xa7` (= `0x97`+`0x10`,
+avec jeton 16 o)**.
+
+### 7.2 Layout VU (champ / offset / taille / source) — `source: kext` @0x9785f10, recoupé `source: trace`
+Tampon construit = `x24` ; `this` = `x19` ; objet capture (`IOMesaCaptureData`) = `x22`. Offsets lus dans le désassemblage ;
+présence/absence et valeurs structurelles **recoupées octet-près** sur les buffers OOL (payload à `+0x1c`).
+
+| off | taille | champ (hyp. nom) | écrit par (kext) | SOURCE | fabricable natif ? |
+|---|---|---|---|---|---|
+| `+0x00` | u32 | **matchFlags** | `str w8,[x24]` @`0x9786258` ← `[this+0x1d70]` (`_matchFlags`) | **AP** : `matchInit->flags` (cf §7.4) | **OUI** (valeur AP-choisie) |
+| `+0x04` | u8 | flag « pas de flag spécial » | `strb w9,[x24,#4]` @`0x9786380` : `1` si `(matchFlags & 0x109)==0` | AP (dérivé de matchFlags) | OUI |
+| `+0x05` | u8 | (capture) | `strb w8,[x24,#5]` @`0x97864cc` ← `[x22+0x20]` | capture (capteur) | OUI (produit par la capture) |
+| `+0x07` | u8 | chargerOn / état capteur | `strb w9,[x24,#7]` @`0x9786358` : `1` si vtable#0x148==0 | capture | OUI |
+| `+0x08`,`+0x09` | u8 | firstImage/lastImage… | @`0x978631c`/`0x97862dc` : `1` si vtable#0x148==4 | capture | OUI |
+| `+0x12` | u8 | **mode = MATCH** | `strb,[x24,#0x12]` @`0x9786540` si `getCommandMode()==2` | AP | OUI |
+| `+0x13` | u8 | **mode = ENROLL** | idem, index `0x13` si `getCommandMode()==3` | AP | OUI |
+| `+0x40` | u64 | horodatage/âge image | `str x8,[x24,#0x40]` @`0x9786490` ← `[x22+0x18]` | capture | OUI |
+| `+0x48` | u32 | (capture) | `str w0,[x24,#0x48]` @`0x97864c4` ← vtable#0x148 | capture | OUI |
+| `+0x4c`,`+0x4d` | u8 | (capture) | @`0x978650c`/`0x9786290` ← vtable#0x158/#0x150 | capture | OUI |
+| `+0x4f` | bloc | sous-struct capture | `memcpy` @`0x9786550` (`bl 0x97a1484`, src `x22`) | capture | OUI |
+| `+0x67` | u32 | **userID cible** | `stur w8,[x24,#0x67]` @`0x9786254` ← `[this+0x1d74]` (`_matchUserID`) | **AP** : `matchInit->userID` | **OUI** (= uid natif attendu) |
+| `+0x6b` | 16 o +u32 `+0x7b` | bloc identité | `stur q0,[x24,#0x6b]` @`0x97863b4` ← `[this+0x1d78]` | AP (matchInit, **si matchFlags bit1**) | OUI |
+| `+0x7f` | u32 | (bit4) | `stur w8,[x24,#0x7f]` @`0x9786458` ← `[this+0x1dc0]` | AP (si bit4) | OUI |
+| `+0x83` | 16 o | champ fixe alt. | `memcpy 16` @`0x97863ec`/`0x9786450` ← `[this+0x1db0]`, **seulement si acmLen==0** | AP | OUI (nul en trace) |
+| `+0x93` | u32 | **acmContextLength** | `stur w2,[x24,#0x93]` @`0x97863c0` ← `[this+0x1dac]` | AP | OUI (0 ou 0x10) |
+| `+0x97` | `acmLen` o | **JETON ACM = D6** | `memcpy` @`0x97863ec`/`0x9786410`/`0x9786450` ← `[this+0x1d8c]` (`acmContext`) | **ACM userspace (coreauthd), PAS le SEP** | **NON — bloqueur** |
+
+Le jeton à `+0x97` n'est écrit **que si** `matchFlags` a l'un des bits `{1,3,4}` ET `acmLen != 0`
+(`asyncCaptureHandler` @`0x9786200`.. : `tbnz w8,#3` / `tbz w8,#1` / `tbz w8,#4` → `w20 = 0x97 + acmLen`, sinon `w20=0x97`).
+
+### 7.3 Recoupement trace (byte-exact, `source: trace`, 19 buffers `0x06` de la capture ENR)
+`sep.log.ool/*_08_A.bin`, payload à `+0x1c`. **Jamais imprimé : les 16 o du jeton `+0x97..0xa6`.**
+
+| fichier OOL | fenêtre | total | `+0x00` matchFlags | `+0x67` uid | `+0x93` acmLen | jeton `+0x97` | ce que ça alimente |
+|---|---|---|---|---|---|---|---|
+| `003383`..`003479` (×7) | enrôlement phase A | **0x97** | **0x00** | 0 | 0 | **absent** | `0x08 handleEnrollment` |
+| `003556`..`003656` (×6) | enrôlement phase B | 0xa7 | **0x02** (bit1) | 0x1f6 | 0x10 | présent (16 o) | `0x09 handleMatch` |
+| `004399` (×1) | `06_touchid_unlock` | 0xa7 | **0x89** (bits 0,3,7) | 0x1f6 | 0x10 | présent (16 o) | `0x09 handleMatch` |
+| `004887`..`005003` (×5) | `07_touchid_refus` | 0xa7 | **0x89** | 0x1f6 | 0x10 | présent (16 o) | `0x09 handleMatch` |
+
+- Confirme **`+0x00 = matchFlags`** (0x89 à l'unlock) — c'est bien le champ `matchFlags`, **pas** un magic `0x89` fixe.
+  Le `+0x00=0x89` du doc précédent est **corrigé** : c'est une **valeur de flags**, variable (0x02 en vérif-enrôlement).
+- Confirme le jeton à `+0x97` de longueur `acmLen=0x10`, présent sur **TOUS** les `0x06` qui alimentent un **verdict 0x09**.
+- VU que le bloc identité `+0x6b..0x7e` n'est présent **que** pour matchFlags bit1 (0x02), absent pour 0x89 — cohérent kext.
+- **FAIT DÉCISIF (`source: trace`) : aucun `0x06` token-less (`0x97`) n'alimente un `0x09` dans toute la capture.** Les 7×
+  `0x97` sont des poses d'**enrôlement** (→ `0x08`). Tout match observé (unlock, refus, vérif-enrôlement) porte le jeton.
+
+### 7.4 D'où vient `matchFlags`/`acmContext` — `commandStartMatch` (`source: kext` @`0xfffffe0009790d8c`)
+- `_matchFlags = matchInit->flags` (`ldr d0,[x20]; str d0,[this+0x1d70]` @`0x9790ebc` — copie les 8 premiers octets :
+  `+0x00` flags, `+0x04` userID). `matchInit` + sa longueur sont fournis par l'**userspace** (pile biométrie/ACM).
+- `acmContext` recopié dans `[this+0x1d8c]` et sa longueur dans `[this+0x1dac]` selon le bit de flag
+  (bit1 : src `matchInit+0x24` @`0x9790f54` ; bit3 : `matchInit+0xc` @`0x9790ff8` ; bit4 : `matchInit+0x14` @`0x9791048`).
+- Armement SEP émis ici : **`0x27`** (len `0x3c`, `sepTransact(0x27,...)` @`0x9790fac`, famille unlock/bit1) ou **`0x25`**
+  (len `0x44` @`0x97910ac`, bit4). D'où : au fil, c'est `commandStartMatch` qui a produit le `0x27`/`0x25` observé à
+  l'enrôlement ; à l'unlock-par-touch le `0x27`/`0x25` est **absent du fil** (§1) ⇒ le `acmContext`/`_matchFlags`
+  utilisés par les `0x06` de l'unlock **persistent dans l'objet Mesa** depuis une mise en place de session antérieure
+  (hypothèse) et sont **ré-embarqués à chaque capture**. Le jeton 16 o est, par **égalité d'octets déjà établie
+  (`native-kcwrap-enroll-open`, journal 2026-12-06 « convergence »)**, **le même** objet credential ACM que celui du
+  `0x03` (CredentialSet), de `verify_secret` (0x21 blob#2) et de l'armement `0x25/0x27`. **UN seul credential ACM.**
+
+### 7.5 Chemin token-less : existe dans le CODE, jamais exercé au fil
+- `commandStartMatch(NULL, 0)` : `cbz x20,...` @`0x9790e7c` et `0x9790eb4` **saute** la copie `matchInit→_matchFlags` ⇒
+  `_matchFlags` **n'est pas réécrit** (reste sa valeur, 0 si vierge) ⇒ aucun bit {1,3,4} ⇒ `asyncCaptureHandler` produit
+  un `0x06` de **`0x97` sans jeton**. (`source: kext`.)
+- Même avec `matchInit` non-nul, la branche unlock arme **quand même** si `acmContext.length == 0`
+  (`cbz w2,0x9790f64` @`0x9790f2c` : saute la copie, continue vers le `sepTransact(0x27)`). Les asserts
+  `!extEnroll->auth.tokenLength || (==16)` et `!noLockout->auth.tokenLength || (==16)` (@`0x97913cc`/`0x97913f0`)
+  **admettent une longueur de jeton 0** (sinon exactement 16). ⇒ **le kext AP n'EXIGE pas le jeton pour armer un match.**
+- **MAIS** (§7.3) macOS ne l'exerce jamais : tout match réel porte le jeton. **Zéro preuve au fil** qu'un `0x06`
+  token-less alimente un verdict `0x09` valide. L'acceptation d'un match token-less est donc une **décision SEPOS
+  non lisible hors-ligne**.
+
+### 7.6 VERDICT D6 (réponse aux 4 questions)
+1. **Layout** : établi octet-près ci-dessus (§7.2), recoupé trace (§7.3), dans les deux variantes (0x97 / 0xa7).
+2. **Fabricable vs opaque** : **TOUS les champs sont fabricables côté AP sans secret** — matchFlags/userID (AP-choisis),
+   les champs `+0x04..+0x4f` (métadonnées de la capture vivante, AP-visibles), acmLen (0 ou 16). **Le SEUL octet opaque =
+   le jeton ACM 16 o à `+0x97`** (D6), et il n'est présent que si matchFlags arme un jeton.
+3. **Variante token-less** : **elle existe dans le code** (§7.5, confirmé 3 façons) **mais n'est jamais vue produire un
+   verdict** (§7.3). Le jeton `+0x97` est, par convergence d'octets, **le MÊME credential ACM que le mur d'enrôlement
+   `0x03`**. Différence clé avec l'enrôlement : le `0x03 commandStartEnroll` n'a **aucun** chemin token-less (CredentialSet
+   16 o non nul obligatoire, mur matériel prouvé J26/J27/J28/J29/J20), **tandis que le chemin de match a un contournement
+   AU NIVEAU KEXT** (arme sans jeton). Donc D6 n'est **pas forcément** aussi fort que le mur d'enrôlement.
+4. **VERDICT : D6 = INDÉTERMINÉ hors-ligne, penchant « mur ACM côté SEP PROBABLE mais potentiellement contournable par le
+   chemin auto-match token-less ».** Côté AP : **non bloquant** (on sait fabriquer un `0x06` token-less valide
+   structurellement). Côté SEP : inconnu — soit le SEPOS exige le jeton (alors D6 = **le même mur ACM que l'enrôlement**,
+   bloquant), soit il accepte un match token-less armé (alors D6 **tombe**). On n'invente **aucun** octet de jeton.
+
+**Expérience minimale qui tranche** (classe NEUVE → `pending/` + go Albert, doigt = session humaine) : prérequis = un
+gabarit lié à l'uid natif chargé (`0x6d`) + keybag déverrouillé nativement. Armer `commandStartMatch` avec
+**`acmContext.length = 0`** (matchFlags unlock sans jeton) → `0x06` de **`0x97` token-less** → pousser une image `0x65`
+vivante → lire `0x09`. **Verdict uid valide ⇒ D6 non bloquant** (SEP accepte token-less). **Erreur / refus structurel
+systématique ⇒ jeton exigé ⇒ D6 = mur ACM d'enrôlement.** C'est le test le moins cher qui distingue les deux branches.
+
+> Note : cette section corrige le §6.1 et le §3 (« origine non lue ») — l'origine EST lue (ACM userspace), le layout EST
+> cartographié ; ce qui reste INDÉTERMINÉ est l'**acceptation SEP d'un match token-less**, pas la structure du `0x06`.
