@@ -242,6 +242,35 @@ BAK="$STORE.avant-import-$(date +%Y%m%d-%H%M%S)"; cp -a "$STORE" "$BAK"; echo "c
 for b in sep_native.ko sep_native_ovl.ko sep-native.dtbo sepd sbiod; do sha256sum "$J5/$b"; done > "$LOG/binaires.sha256"
 sha256sum "$CALIB" >> "$LOG/binaires.sha256"
 
+# --- Mise en route du capteur SPI (spidev) AVANT tout contact SEP (repris de sep-touchid-boot.sh run_sep §1) ---
+# Le service le fait normalement ; ici le service est désactivé, donc on le fait nous-mêmes. Fail-closed : si le
+# capteur ne monte pas, on sort AVANT d'insmod sep_native (aucun SEP touché, pas de power-cycle pour re-tenter).
+BIOSENSOR=spi@39b108000/biosensor@0
+WANT_MESADTBO=9ef18640b12c0a17c2f58297cd0ebe3994f711d41dc4994c5199536ace746174
+spidev_node() { local d; for d in /sys/bus/spi/devices/*; do case "$(readlink -f "$d/of_node" 2>/dev/null)" in *"$BIOSENSOR") basename "$d"; return 0;; esac; done; return 1; }
+if ! spidev_node >/dev/null; then
+    [ -e "$J5/mesa_ovl.ko" ] || fail "$J5/mesa_ovl.ko absent (capteur)"
+    [ -e "$J5/mesa-spi2.dtbo" ] || fail "$J5/mesa-spi2.dtbo absent (capteur)"
+    [ "$(sha_of "$J5/mesa-spi2.dtbo")" = "$WANT_MESADTBO" ] || fail "$J5/mesa-spi2.dtbo : sha256 != $WANT_MESADTBO"
+    cp "$J5/mesa-spi2.dtbo" /lib/firmware/mesa-spi2.dtbo
+    insmod "$J5/mesa_ovl.ko"
+fi
+for i in $(seq 1 300); do spidev_node >/dev/null && break; sleep 0.1; done
+DEV=$(spidev_node) || fail "pas de device SPI sur $BIOSENSOR après l'overlay mesa"
+D=/sys/bus/spi/devices/$DEV
+[ -e "$D/driver" ] && [ "$(basename "$(readlink -f "$D/driver")")" != spidev ] && fail "$DEV déjà lié à $(basename "$(readlink -f "$D/driver")")"
+echo spidev > "$D/driver_override"
+if [ -d /sys/module/spidev ]; then
+    [ "$(cat /sys/module/spidev/parameters/bufsiz)" -ge 65536 ] || fail "spidev déjà chargé avec bufsiz < 65536 : redémarrer"
+else
+    modprobe spidev bufsiz=65536
+fi
+[ -e "$D/driver" ] || echo "$DEV" > /sys/bus/spi/drivers/spidev/bind
+[ "$(basename "$(readlink -f "$D/driver")")" = spidev ] || fail "$DEV non lié à spidev"
+CTRL=$(readlink -f "$D/..")
+[ -w "$CTRL/power/control" ] && echo on > "$CTRL/power/control"
+echo "capteur : $DEV (contrôleur $(basename "$CTRL"))" | tee -a "$LOG/stores.txt"
+
 cp "$J5/sep-native.dtbo" /lib/firmware/
 insmod "$J5/sep_native_ovl.ko"
 insmod "$J5/sep_native.ko" $INSMOD_ARGS &
