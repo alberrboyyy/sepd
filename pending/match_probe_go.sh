@@ -54,7 +54,7 @@
 #
 # PRÉPARÉ PAR : Claude (driver), 2026-12-11. 1er run = go Albert + DOIGT + power-cycle Albert.
 #   PRÉREQUIS DE BUILD (sinon le run refuse, fail-closed) : (1) sep_native.ko buildé AVEC allow_sbio_match (sha
-#   625f76b06b29716f883b1b0be77c121087cd13d81db4fd3c9fe85369a1915764, déployé sous $J5) ; (2) sbiod buildé sous $J5
+#   48f9687eab40ea54976154321046507b1ba4a88dac0df673b948feeb6891593f, déployé sous $J5) ; (2) sbiod buildé sous $J5
 #   (celui de driver/rust/sbiod/target/release) ; (3) calibration $CALIB (sbiod calib-prepare --from <c12> --out $CALIB).
 #
 # Usage :
@@ -65,7 +65,7 @@ set -euo pipefail
 J5=${J5:-/home/albert/kbuild/j5}
 # sep_native.ko = build AVEC allow_sbio_match (buildé 2026-12-11 contre linux-asahi-7.3.7). Défaut épinglé ci-dessous ;
 # surchargeable via J5_KO_SHA. Le .ko doit être déployé sous $J5 (cp driver/rust/kmod/sep_native.ko $J5/).
-WANT_KO_SHA=${J5_KO_SHA:-625f76b06b29716f883b1b0be77c121087cd13d81db4fd3c9fe85369a1915764}
+WANT_KO_SHA=${J5_KO_SHA:-48f9687eab40ea54976154321046507b1ba4a88dac0df673b948feeb6891593f}
 STORE=/home/albert/mac-store-L2                 # époque xART macOS L (servie VERBATIM par sepd, EP 0x13)
 STORE_CAT=/home/albert/mac-catacomb-L           # catacombe LTFC de L (importée par sbiod, EP 0x08, 0x6d)
 CALIB=${CALIB:-$J5/calib_c12.bin}               # calibration capteur (sha vérifié par sbiod : CALIB_SHA256 d5a6117d…)
