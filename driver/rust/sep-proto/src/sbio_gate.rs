@@ -604,10 +604,16 @@ pub const MATCH_FLAGS_OFF: usize = 0x00;
 pub const MATCH_FLAGS_ACM_BITS: u32 = 0x1A; // bits 1,3,4
 pub const MATCH_FLAGS_TOKEN_BIT: u32 = 0x08; // bit 3 (kept for callers/tests)
 pub const MATCH_CHARGERON_OFF: usize = 0x05;
-/// firstImage flag (+0x07): 1 on the first image of the attempt (VU).
+/// firstImage flag (+0x07): 1 on the first image of the attempt (captureCounter == 0). VU. Mutually exclusive with
+/// lastImageMatch (+0x09, counter == 4) — macOS never sets both; the 1st-and-only image of an unlock is firstImage.
 pub const MATCH_FIRSTIMAGE_OFF: usize = 0x07;
-/// lastImageMatch flag (+0x09): 1 = this image is a MATCH image to process (VU: set by macOS on a match capture).
 pub const MATCH_LASTIMAGEMATCH_OFF: usize = 0x09;
+/// device-state / command-mode (+0x12 = Match, +0x13 = Enroll): VU `getCommandMode` 2=Match 3=Enroll. The mode travels
+/// to the SEP ONLY through this byte (0x23 is empty) -> a match REQUIRES +0x12 = 1 (docs/match_capturedata.md §3).
+pub const MATCH_DEVSTATE_MATCH_OFF: usize = 0x12;
+/// biodevice_v1_t (+0x4f, 20 bytes = u32 deviceType + 16-byte uuid). For the INTEGRATED Touch ID sensor: deviceType=1,
+/// uuid cleared (VU `bioDeviceFromCaptureData`: no serial) -> only +0x4f = 1, the rest zero. AP-fabricable, no secret.
+pub const MATCH_BIODEVICE_OFF: usize = 0x4F;
 /// handle / session id (+0x40, u64): echoed by the SEP into the 0x07 reply at +0x44 (VU). A live session correlation
 /// handle, NOT a secret (docs/match_0x191.md §3).
 pub const MATCH_HANDLE_OFF: usize = 0x40;
@@ -634,11 +640,13 @@ pub const MATCH_NO_MATCH_UID: u32 = 0xFFFF_FFFF;
 /// populated field is VU in `asyncCaptureHandler`; none is a forged credential.
 pub fn build_match_params(uid: u32, handle: u64) -> [u8; MATCH_PARAMS_LEN] {
     let mut b = [0u8; MATCH_PARAMS_LEN];
-    b[MATCH_FIRSTIMAGE_OFF] = 1;
-    b[MATCH_LASTIMAGEMATCH_OFF] = 1;
-    b[MATCH_HANDLE_OFF..MATCH_HANDLE_OFF + 8].copy_from_slice(&handle.to_le_bytes());
-    b[MATCH_USERID_OFF..MATCH_USERID_OFF + 4].copy_from_slice(&uid.to_le_bytes());
-    b
+    // matchFlags (+0x00) = 0 : auto-match, no ACM token.
+    b[MATCH_FIRSTIMAGE_OFF] = 1; // +0x07 firstImage (1st-and-only image) ; +0x08/+0x09 stay 0 (exclusive, VU)
+    b[MATCH_DEVSTATE_MATCH_OFF] = 1; // +0x12 = Match mode (the mode ONLY travels here — the critical field)
+    b[MATCH_HANDLE_OFF..MATCH_HANDLE_OFF + 8].copy_from_slice(&handle.to_le_bytes()); // +0x40 session handle (correl.)
+    b[MATCH_BIODEVICE_OFF] = 1; // +0x4f biodevice deviceType = 1 (integrated sensor), uuid = 16 zero bytes
+    b[MATCH_USERID_OFF..MATCH_USERID_OFF + 4].copy_from_slice(&uid.to_le_bytes()); // +0x67 userID
+    b // +0x48 captureCounter stays 0 (image index of the first image)
 }
 
 /// Kernel gate on the 0x06 match frame: EXACT 0x97 length (no +0x97 ACM token block), NO ACM-arming bit in matchFlags
@@ -684,6 +692,15 @@ pub const MATCH_STEPS: usize = 7;
 /// rank, the 0x06 pinned token-less (check_match_params_probe), the 0x65 a non-empty opaque image of at most 0x7200
 /// bytes (fits the fragment path), every other step a fixed empty command. Any deviation -> fail-closed.
 pub fn check_match(next: usize, op: u8, payload: &[u8]) -> Result<&'static Step> {
+    // commandCancel (0x0b) ends the operation and is valid AT ANY POINT (VU macOS: 1x per operation). When the AP
+    // aborts the pass early (e.g. 0x07 said the image is not for matching, so 0x09 is skipped), 0x0b must still be
+    // admitted even though the linear sequence expected the next step — it is the legitimate close, empty payload.
+    if op == OP_CANCEL {
+        if !payload.is_empty() {
+            return Err(Error::Unexpected("match pass: commandCancel (0x0b) must be empty"));
+        }
+        return Ok(&MATCH_SEQUENCE[MATCH_STEPS - 1]);
+    }
     let s = MATCH_SEQUENCE.get(next).ok_or(Error::Unexpected("match pass: sequence finished"))?;
     if s.op != op {
         return Err(Error::Unexpected("match pass: opcode out of order or not whitelisted"));
@@ -1112,7 +1129,9 @@ mod tests {
         let p = build_match_params(0x1f5, 0x55);
         assert_eq!(p.len(), MATCH_PARAMS_LEN); // 0x97, no +0x97 ACM block
         assert_eq!(p[MATCH_FIRSTIMAGE_OFF], 1);
-        assert_eq!(p[MATCH_LASTIMAGEMATCH_OFF], 1); // declared a match image
+        assert_eq!(p[MATCH_LASTIMAGEMATCH_OFF], 0); // exclusive with firstImage (1st-and-only image)
+        assert_eq!(p[MATCH_DEVSTATE_MATCH_OFF], 1); // Match mode (critical)
+        assert_eq!(p[MATCH_BIODEVICE_OFF], 1); // biodevice deviceType = 1 (integrated sensor)
         assert_eq!(u64::from_le_bytes(p[MATCH_HANDLE_OFF..MATCH_HANDLE_OFF + 8].try_into().unwrap()), 0x55); // session handle
         assert_eq!(u32::from_le_bytes(p[MATCH_USERID_OFF..MATCH_USERID_OFF + 4].try_into().unwrap()), 0x1f5); // userID
         assert_eq!(u32::from_le_bytes([p[0], p[1], p[2], p[3]]) & MATCH_FLAGS_ACM_BITS, 0); // no ACM-arming bit
