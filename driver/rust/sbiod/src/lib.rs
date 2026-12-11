@@ -1170,6 +1170,11 @@ pub const MATCH_FINGER_TIMEOUT_MS: u64 = LISTEN_MS;
 /// for 0x65. The real image is 0x7200; residual ready states (e.g. identity, 0x1b bytes) are well below this and are
 /// IGNORED so we never relay a small blob as the image. Tunable once the live image size is confirmed on hardware.
 pub const MATCH_IMAGE_MIN: usize = 0x1000;
+/// uid the match targets (the macOS enrolled account whose catacomb we imported).
+pub const MATCH_UID: u32 = 0x1f5;
+/// Session correlation handle put in 0x06 +0x40 (echoed by the SEP in 0x07 +0x44). A live, non-secret correlation id;
+/// fixed non-zero for now, to be refined from the capture if 0x07 still fails (docs/match_0x191.md §3/§5).
+pub const MATCH_SESSION_HANDLE: u64 = 1;
 /// How long to wait for the sensor to reach the scanning state (0x11) after the 0x40 arm frame.
 pub const ARM_WAIT_MS: u64 = 2000;
 /// If the sensor does NOT arm (no 0x11), only wait this long for a finger (diagnostic) instead of the full budget.
@@ -1188,42 +1193,63 @@ pub fn match_probe<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>, imports: &
     (m.log)(&format!(
         "catacombe importée ({imported} blob(s)) → PASSE DE MATCH token-less (étape 2) ; 0x06 = sonde SANS contexte d'autorisation"
     ));
+    // macOS CAPTURE THEN EMIT : la capture (doigt) a lieu AVANT la passe ; asyncCaptureHandler construit ENSUITE
+    // 0x23/0x06/0x65 depuis la capture (docs/match_0x191.md §3/§4). On arme + attend le doigt + lit l'image D'ABORD,
+    // puis on émet la passe avec un 0x06 PEUPLÉ (contexte de session), et on n'émet 0x09 QUE si 0x07 réussit.
+    (m.log)(">>>>>>>>>> POSE LE DOIGT ENRÔLÉ (uid 501) SUR LE CAPTEUR <<<<<<<<<<");
+    let image = match m.read_finger_image(MATCH_FINGER_TIMEOUT_MS) {
+        Ok(i) => i,
+        Err(e) => return Verdict::Stopped(format!("match image capteur : {e}")),
+    };
+    let image_bytes = image.len();
     // 0x23 asyncCapture (empty) — begin the attempt.
     if let Err(e) = sep_cmd(sep, m.log, sbio_gate::OP_ASYNC_CAPTURE, &[]) {
         return Verdict::Stopped(format!("match 0x23 : {e}"));
     }
-    // 0x06 _lastImageProcessingParams — the TOKEN-LESS probe (matchFlags 0, no ACM token, auth zone zero).
-    let probe = sbio_gate::build_match_params_probe();
+    // 0x06 _lastImageProcessingParams — TOKEN-LESS mais PEUPLÉ du contexte de session (matchFlags 0, firstImage 1,
+    // lastImageMatch 1, handle de session, userID 501) ; aucun bit ACM, total 0x97. `handle` = corrélation de session
+    // (le SEP le recopie dans la réponse 0x07 +0x44) : valeur vivante non secrète, ici fixée (à affiner si 0x07 échoue).
+    let handle: u64 = MATCH_SESSION_HANDLE;
+    let probe = sbio_gate::build_match_params(MATCH_UID, handle);
     if let Err(e) = sep_cmd(sep, m.log, sbio_gate::OP_IMG_PARAMS, &probe) {
-        return Verdict::Stopped(format!("match 0x06 (sonde token-less) : {e}"));
+        return Verdict::Stopped(format!("match 0x06 (token-less peuplé) : {e}"));
     }
-    // 0x65 — the LIVE finger image, read off the sensor and relayed verbatim.
-    (m.log)(">>>>>>>>>> POSE LE DOIGT ENRÔLÉ (uid 501) SUR LE CAPTEUR <<<<<<<<<<");
-    let image = match m.read_finger_image(MATCH_FINGER_TIMEOUT_MS) {
-        Ok(i) => i,
-        Err(e) => return Verdict::Stopped(format!("match image capteur (0x65) : {e}")),
-    };
-    let image_bytes = image.len();
+    // 0x65 — the LIVE finger image, relayed verbatim.
     if let Err(e) = sep_cmd(sep, m.log, sbio_gate::OP_IMAGE, &image) {
         return Verdict::Stopped(format!("match 0x65 (relais image {image_bytes:#x} o) : {e}"));
     }
-    // 0x07 image_processing_result_full — image usable?
+    // 0x07 image_processing_result_full — image traitée ? macOS GATE 0x09 sur ce résultat : +0x02 == 2 (imageForMatching)
+    // et +0x06/+0x07 == 01 01 (docs/match_0x191.md §4). Un 0x07 en erreur (réponse vide via tolérance 0xff) = NON
+    // exploitable → on N'ÉMET PAS 0x09 (macOS ne le ferait pas ; le forcer donne le faux 0x191).
     let r07 = match sep_cmd(sep, m.log, sbio_gate::OP_IMG_RESULT, &[]) {
         Ok(r) => r,
         Err(e) => return Verdict::Stopped(format!("match 0x07 : {e}")),
     };
-    let img_result = match r07.get(6..8) {
-        Some([1, 1]) => "image exploitable (01 01)".to_string(),
-        Some([0, 0]) => "image NON exploitable (00 00) — doigt mal posé ?".to_string(),
-        Some(other) => format!("0x07 +0x06 = {other:02x?} (inattendu)"),
-        None => "0x07 réponse courte".to_string(),
+    let mode2 = r07.get(2) == Some(&2);
+    let usable_flag = r07.get(6..8) == Some(&[1, 1][..]);
+    let img_result = if r07.is_empty() {
+        "0x07 ERREUR (réponse vide / TAG 0xff) — image NON traitée par le SEP".to_string()
+    } else if mode2 || usable_flag {
+        format!("image EXPLOITABLE (0x07 {} o, +0x02={:?}, +0x06..={:02x?})", r07.len(), r07.get(2), r07.get(6..8))
+    } else {
+        format!("image NON exploitable (0x07 {} o, +0x02={:?}, +0x06..={:02x?})", r07.len(), r07.get(2), r07.get(6..8))
     };
     (m.log)(&format!("0x07 : {img_result}"));
-    // 0x28 cacheCaptureData — the SEP replies a short TAG 0xff, tolerated by the kernel.
+    if !(mode2 || usable_flag) {
+        // Ne PAS forcer 0x09 sur une image non exploitable (évite le faux verdict 0x191). On clôt proprement.
+        let _ = sep_cmd(sep, m.log, sbio_gate::OP_CANCEL, &[]);
+        return Verdict::MatchProbe {
+            imported,
+            image_bytes,
+            img_result,
+            verdict: "0x09 NON émis : le 0x07 n'a pas donné d'image exploitable (0x06 à peupler davantage, cf. match_0x191.md §5)".to_string(),
+        };
+    }
+    // 0x28 cacheCaptureData.
     if let Err(e) = sep_cmd(sep, m.log, sbio_gate::OP_CACHE_CAPTURE, &[]) {
         return Verdict::Stopped(format!("match 0x28 : {e}"));
     }
-    // 0x09 handleMatch — THE VERDICT (match_info_t).
+    // 0x09 handleMatch — THE VERDICT (match_info_t), émis SEULEMENT après un 0x07 exploitable.
     let info = match sep_cmd(sep, m.log, sbio_gate::OP_HANDLE_MATCH, &[]) {
         Ok(r) => r,
         Err(e) => return Verdict::Stopped(format!("match 0x09 (verdict) : {e}")),
@@ -1233,10 +1259,10 @@ pub fn match_probe<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>, imports: &
             format!("MATCH ✓ — le SEP a reconnu le doigt pour uid {uid:#x} SANS jeton ACM (D2/D6 TOMBE : Touch ID natif)")
         }
         sbio_gate::MatchVerdict::NoMatch => {
-            "PAS DE MATCH (uid 0xffffffff) — le SEP refuse un match token-less (mur ACM probable) OU doigt non reconnu".to_string()
+            "PAS DE MATCH (uid 0xffffffff) — doigt non reconnu, OU refus d'autorisation au 0x09 (mur ACM)".to_string()
         }
         sbio_gate::MatchVerdict::NonConforming(w) => {
-            return Verdict::Stopped(format!("match_info_t NON conforme ({w}) — fail-closed"));
+            format!("0x09 réponse NON conforme ({w}) — {} o (ni match_info_t 0xca2 ni vide)", info.len())
         }
     };
     (m.log)(&format!("0x09 VERDICT : {verdict}"));

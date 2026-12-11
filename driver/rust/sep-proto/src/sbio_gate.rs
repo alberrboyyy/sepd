@@ -597,15 +597,24 @@ pub const OP_CANCEL: u8 = 0x0B;
 /// `_lastImageProcessingParams` charge length of the TOKEN-LESS auto-match form (0x97; the 0xa7 form carries a 16-byte
 /// ACM token at +0x97). docs/match_pass_wire.md §2.
 pub const MATCH_PARAMS_LEN: usize = 0x97;
-/// matchFlags offset (+0x00): bit3 (0x08) set = an ACM token is present at +0x97. A token-less probe has it clear.
+/// `_lastImageProcessingParams` field offsets, all VU in `asyncCaptureHandler@0x9785f10` (docs/match_0x191.md §3).
+/// matchFlags (+0x00, u32): the ACM-token path is triggered ONLY by bits 1/3/4 (0x1A); bit3 (0x08) = token at +0x97.
 pub const MATCH_FLAGS_OFF: usize = 0x00;
-pub const MATCH_FLAGS_TOKEN_BIT: u32 = 0x08;
-/// firstImage flag (+0x07): 1 on the first attempt (source: trace C8). Non-auth session flag.
+/// Bits of matchFlags that pull in an ACM token block (+0x93 length, +0x97 token). A token-less frame has them clear.
+pub const MATCH_FLAGS_ACM_BITS: u32 = 0x1A; // bits 1,3,4
+pub const MATCH_FLAGS_TOKEN_BIT: u32 = 0x08; // bit 3 (kept for callers/tests)
+pub const MATCH_CHARGERON_OFF: usize = 0x05;
+/// firstImage flag (+0x07): 1 on the first image of the attempt (VU).
 pub const MATCH_FIRSTIMAGE_OFF: usize = 0x07;
-/// ACM context length (+0x93, u32): 0 for a token-less probe (no 16-byte block at +0x97).
+/// lastImageMatch flag (+0x09): 1 = this image is a MATCH image to process (VU: set by macOS on a match capture).
+pub const MATCH_LASTIMAGEMATCH_OFF: usize = 0x09;
+/// handle / session id (+0x40, u64): echoed by the SEP into the 0x07 reply at +0x44 (VU). A live session correlation
+/// handle, NOT a secret (docs/match_0x191.md §3).
+pub const MATCH_HANDLE_OFF: usize = 0x40;
+/// userID (+0x67, u32): `_matchUserID`, the account the match targets (VU).
+pub const MATCH_USERID_OFF: usize = 0x67;
+/// ACM context length (+0x93, u32): 0 for a token-less frame (no 16-byte block at +0x97).
 pub const MATCH_ACM_LEN_OFF: usize = 0x93;
-/// Authorisation zone that MUST be all-zero for a probe to carry no authorisation context (+0x4c..+0x96 inclusive).
-pub const MATCH_AUTH_ZONE: core::ops::Range<usize> = 0x4C..0x97;
 /// The live sensor image relayed in 0x65 (12 x 0x980, docs/match_pass_wire.md §4 / gt::IMAGE_LEN).
 pub const MATCH_IMAGE_TOTAL: usize = crate::gt::IMAGE_LEN;
 /// `match_info_t` reply length of 0x09 (docs/match_pass_wire.md §3).
@@ -617,35 +626,36 @@ pub const MATCH_UID_OFF: usize = 0x00;
 pub const MATCH_TEMPLATE_ID: core::ops::Range<usize> = 0x04..0x14;
 pub const MATCH_NO_MATCH_UID: u32 = 0xFFFF_FFFF;
 
-/// Builds the TOKEN-LESS auto-match PROBE `_lastImageProcessingParams` (0x97 bytes). Only two bytes are non-zero, both
-/// sourced, non-authorisation: matchFlags (+0x00) = 0 (auto-match, no ACM token, `source: kext`) and firstImage
-/// (+0x07) = 1 (first attempt, `source: trace` C8). The whole authorisation zone (+0x4c..+0x96) and the ACM length
-/// (+0x93) stay 0 -> no authorisation context is carried. This is a MARKED PROBE (macOS emits the 0xa7 token form),
-/// never a forged valid credential: we measure whether the SEP accepts a token-less match, we do not bypass a gate.
-pub fn build_match_params_probe() -> [u8; MATCH_PARAMS_LEN] {
+/// Builds the TOKEN-LESS match `_lastImageProcessingParams` (0x97 bytes), populated with the SESSION CONTEXT the SEP
+/// needs to PROCESS the image (docs/match_0x191.md §3/§5): matchFlags (+0x00) = 0 (auto-match, no ACM token),
+/// firstImage (+0x07) = 1, lastImageMatch (+0x09) = 1 (this is a match image), handle (+0x40) = `handle` (the live
+/// session correlation id echoed by the SEP into 0x07 +0x44, NOT a secret), userID (+0x67) = `uid` (the account the
+/// match targets). No ACM bit (1/3/4) is set and +0x93 stays 0 -> no authorisation context, total stays 0x97. Every
+/// populated field is VU in `asyncCaptureHandler`; none is a forged credential.
+pub fn build_match_params(uid: u32, handle: u64) -> [u8; MATCH_PARAMS_LEN] {
     let mut b = [0u8; MATCH_PARAMS_LEN];
     b[MATCH_FIRSTIMAGE_OFF] = 1;
+    b[MATCH_LASTIMAGEMATCH_OFF] = 1;
+    b[MATCH_HANDLE_OFF..MATCH_HANDLE_OFF + 8].copy_from_slice(&handle.to_le_bytes());
+    b[MATCH_USERID_OFF..MATCH_USERID_OFF + 4].copy_from_slice(&uid.to_le_bytes());
     b
 }
 
-/// Kernel gate on the 0x06 probe: EXACT 0x97 length, matchFlags bit3 clear (no ACM token flagged), ACM length (+0x93)
-/// = 0, and the authorisation zone (+0x4c..+0x96) all-zero. These four conditions PROVE the frame carries no
-/// authorisation context (docs/match_pass_wire.md §2). It does NOT pin every byte (firstImage etc. are free session
-/// flags): it pins the ABSENCE of a credential, which is the invariant that matters.
+/// Kernel gate on the 0x06 match frame: EXACT 0x97 length (no +0x97 ACM token block), NO ACM-arming bit in matchFlags
+/// (bits 1/3/4 clear), and ACM length (+0x93) = 0. These PROVE the frame carries no authorisation context (the token
+/// only ever arrives via bits 1/3/4 + the +0x93/+0x97 block, docs/match_0x191.md §2). Everything else (handle,
+/// userID, the session flags in +0x04..+0x92) is free session context the SEP needs to process the image, NOT pinned.
 pub fn check_match_params_probe(b: &[u8]) -> Result<()> {
     if b.len() != MATCH_PARAMS_LEN {
-        return Err(Error::Unexpected("match 0x06 probe: length != 0x97 (not the token-less form)"));
+        return Err(Error::Unexpected("match 0x06: length != 0x97 (would carry an ACM token block)"));
     }
     let flags = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
-    if flags & MATCH_FLAGS_TOKEN_BIT != 0 {
-        return Err(Error::Unexpected("match 0x06 probe: matchFlags bit3 set (ACM token flagged) - must be token-less"));
+    if flags & MATCH_FLAGS_ACM_BITS != 0 {
+        return Err(Error::Unexpected("match 0x06: matchFlags ACM-arming bit (1/3/4) set - must be token-less"));
     }
     let acm_len = u32::from_le_bytes([b[0x93], b[0x94], b[0x95], b[0x96]]);
     if acm_len != 0 {
-        return Err(Error::Unexpected("match 0x06 probe: ACM context length (+0x93) != 0"));
-    }
-    if b[MATCH_AUTH_ZONE].iter().any(|&x| x != 0) {
-        return Err(Error::Unexpected("match 0x06 probe: authorisation zone (+0x4c..+0x96) not all zero"));
+        return Err(Error::Unexpected("match 0x06: ACM context length (+0x93) != 0"));
     }
     Ok(())
 }
@@ -1098,35 +1108,34 @@ mod tests {
     }
 
     #[test]
-    fn match_params_probe_is_token_less() {
-        let p = build_match_params_probe();
-        assert_eq!(p.len(), MATCH_PARAMS_LEN); // 0x97, the token-less form
-        assert_eq!(p[MATCH_FIRSTIMAGE_OFF], 1); // first attempt (source: trace)
-        assert_eq!(u32::from_le_bytes([p[0], p[1], p[2], p[3]]), 0); // matchFlags 0 -> bit3 clear, no token
+    fn match_params_is_token_less_and_populated() {
+        let p = build_match_params(0x1f5, 0x55);
+        assert_eq!(p.len(), MATCH_PARAMS_LEN); // 0x97, no +0x97 ACM block
+        assert_eq!(p[MATCH_FIRSTIMAGE_OFF], 1);
+        assert_eq!(p[MATCH_LASTIMAGEMATCH_OFF], 1); // declared a match image
+        assert_eq!(u64::from_le_bytes(p[MATCH_HANDLE_OFF..MATCH_HANDLE_OFF + 8].try_into().unwrap()), 0x55); // session handle
+        assert_eq!(u32::from_le_bytes(p[MATCH_USERID_OFF..MATCH_USERID_OFF + 4].try_into().unwrap()), 0x1f5); // userID
+        assert_eq!(u32::from_le_bytes([p[0], p[1], p[2], p[3]]) & MATCH_FLAGS_ACM_BITS, 0); // no ACM-arming bit
         assert_eq!(u32::from_le_bytes([p[0x93], p[0x94], p[0x95], p[0x96]]), 0); // ACM length 0
-        assert!(p[MATCH_AUTH_ZONE].iter().all(|&x| x == 0)); // authorisation zone empty
         assert!(check_match_params_probe(&p).is_ok());
     }
 
     #[test]
-    fn match_params_probe_rejects_any_authorisation_context() {
-        // Wrong length (the 0xa7 token form) is refused by the probe gate.
+    fn match_params_rejects_any_authorisation_context() {
+        // Wrong length (the 0xa7 token form) is refused.
         assert!(check_match_params_probe(&[0u8; 0xa7]).is_err());
-        // matchFlags bit3 set (token flagged).
-        let mut p = build_match_params_probe();
-        p[0] = 0x08;
-        assert!(check_match_params_probe(&p).is_err());
+        // An ACM-arming bit (1/3/4) in matchFlags.
+        for bit in [0x02u32, 0x08, 0x10] {
+            let mut p = build_match_params(0x1f5, 1);
+            p[0] = bit as u8;
+            assert!(check_match_params_probe(&p).is_err(), "bit {bit:#x} must be refused");
+        }
         // Non-zero ACM length.
-        let mut p = build_match_params_probe();
+        let mut p = build_match_params(0x1f5, 1);
         p[0x93] = 1;
         assert!(check_match_params_probe(&p).is_err());
-        // A byte set anywhere in the authorisation zone.
-        let mut p = build_match_params_probe();
-        p[0x4c] = 1;
-        assert!(check_match_params_probe(&p).is_err());
-        let mut p = build_match_params_probe();
-        p[0x96] = 1;
-        assert!(check_match_params_probe(&p).is_err());
+        // Populated session context (handle, userID, lastImageMatch) is ALLOWED (not a credential).
+        assert!(check_match_params_probe(&build_match_params(0x1f5, 0x1234)).is_ok());
     }
 
     #[test]
@@ -1137,7 +1146,7 @@ mod tests {
             assert_eq!(MATCH_SEQUENCE[i].op, op);
         }
         assert!(check_match(0, 0x23, &[]).is_ok());
-        assert!(check_match(1, 0x06, &build_match_params_probe()).is_ok());
+        assert!(check_match(1, 0x06, &build_match_params(0x1f5, 1)).is_ok());
         assert!(check_match(2, 0x65, &[0xa5u8; 0x100]).is_ok()); // opaque image, <= 0x7200
         assert!(check_match(2, 0x65, &[0xa5u8; MATCH_IMAGE_TOTAL]).is_ok()); // exactly 0x7200
         assert!(check_match(3, 0x07, &[]).is_ok());
@@ -1145,7 +1154,7 @@ mod tests {
         assert!(check_match(5, 0x09, &[]).is_ok());
         assert!(check_match(6, 0x0b, &[]).is_ok());
         // Out of order / out of range / wrong payload -> refused.
-        assert!(check_match(0, 0x06, &build_match_params_probe()).is_err()); // 0x06 not at rank 0
+        assert!(check_match(0, 0x06, &build_match_params(0x1f5, 1)).is_err()); // 0x06 not at rank 0
         assert!(check_match(MATCH_STEPS, 0x23, &[]).is_err()); // past the end
         assert!(check_match(2, 0x65, &[]).is_err()); // empty image
         assert!(check_match(2, 0x65, &[0xa5u8; MATCH_IMAGE_TOTAL + 1]).is_err()); // image too long

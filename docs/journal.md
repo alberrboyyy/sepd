@@ -4521,3 +4521,37 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - **INNOCUITÉ** : xART SAVE=0, époque L2 préservée, macOS intact. sep_native chargé → power-cycle avant re-run.
 - **⚠️ COMMITS** : 49 fichiers non commités (tout le travail étape 2). Clé de signature non chargée (`ssh-add -l` vide) → commits signés impossibles. À checkpointer dès qu'Albert fait `ssh-add` (règle « push avant test »).
 - **PROCHAIN RUN** : power-cycle + doigt. On verra : l'index NN des 12 tranches (image bien formée ?), le 0x28, et enfin le **verdict 0x09**.
+
+## 2026-12-11 — RUN match #6 : passe COMPLÈTE jusqu'au verdict ; image OK (NN 0..11), mais 0x09 → ERREUR GT 0x191 (c, ALARM)
+- Trace : `logs/20261211-133219_match-probe-L/` (.ko 625f76b0, sbiod c4ec1386). **HALT=0** (passe allée au bout), SAVE=0, époque L2 préservée.
+- **VU (matériel) — toute la chaîne jusqu'au verdict** : armé (0x40→0x11) → doigt (0x11→0x13→0x07/0x7200) → **image lue CORRECTE** : 12 tranches, en-têtes `80 52` partout, **index NN = [0,1,…,11]** (⇒ la lecture en UN transfert est bonne, l'image n'est PAS le souci) → **`0x65` ACCEPTÉ**. Puis :
+  - `> 0x07` → `< TAG 0xff TYPE 0x07` (erreur, pas de résultat d'image normal).
+  - `> 0x28` → `< TAG 0xfc TYPE 0x28`, **1 o = `01`** (réponse réelle).
+  - `> 0x09` (handleMatch) → **`< TAG 0xff TYPE 0x09`, code d'erreur GT `0x00000191` (OOL +0x10)**. PAS un match_info_t (0xca2) → sbiod fail-closed « non conforme ».
+- **INTERPRÉTATION (à trancher par reverse)** : avec le `0x06` token-less MINIMAL (`matchFlags=0`, tout le reste 0), le SEP **refuse le match avec le code 0x191**. Ni match ni 0xffffffff : une **erreur**. Hypothèses : (A) `0x06` trop vide — `matchFlags=0` = « capture sans match » ; l'unlock VU = `0x89` (bits 0,3,7), bit3=jeton à éviter mais bits 0/7 peut-être requis → essayer `0x81` ; (B) `0x191` = autorisation requise = mur ACM/D2.
+- **INNOCUITÉ** : SAVE=0, HALT=0, époque L2 préservée, macOS intact. sep_native chargé → power-cycle avant re-run.
+- **PROCHAIN (hors-ligne)** : reverser le sens de l'erreur `0x191` + la sémantique des bits de `matchFlags` (0x89) + si `0x07/0x09` exigent un `0x06` peuplé. Puis soit corriger le `0x06` (bits de match, SANS le jeton), soit documenter le mur. Pas de power-cycle requis d'Albert tant que le fix n'est pas prêt.
+
+## 2026-12-11 — 0x191 TRANCHÉ (reverse `match_0x191.md`) : PAS le mur ACM — 0x06 mal peuplé, 0x191 en aval d'un 0x07 raté (c, ALARM)
+- **VU (kext 13.7.8)** : `0x191` n'est pas un littéral du kext → code SEPOS, lu à OOL+0x10 par `_gt_read_error`. `handleMatch@0x97a1f98` ne tolère que 0 (succès) ou 0x56 (soft-retry) → 0x191 = BAIL sans lire match_info_t. Domaine du code = « traitement image/match » du SEP mesa (voisin de 0xc9/0x130/0x193), **PAS** ACM/keybag (codes AP distincts).
+- **VU décisif (§4)** : `0x09`/handleMatch n'est appelé QUE depuis `asyncCaptureHandler@0x97876e0`, **gardé par le résultat du `0x07`** (exige `[rép0x07 +0x02]==2` = imageForMatching). macOS n'émet JAMAIS `0x09` après un `0x07` raté. Notre driver a forcé `0x09` malgré `0x07` en erreur → le SEP, sans image traitée, répond `0x191`. ⇒ `0x191` EN AVAL du `0x07`, pas un refus d'autorisation.
+- **VU (§3) — le `0x06` que le SEP attend** : `asyncCaptureHandler` peuple depuis la capture vivante : matchFlags +0x00, postpone +0x04, chargerOn +0x05, firstImage +0x07, lastImageEnroll +0x08, **lastImageMatch +0x09**, **handle +0x40** (=[captureData+0x18], recopié en 0x07+0x44), assessment +0x48, +0x4c/+0x4d, **biodevice +0x4f**, **userID +0x67**, +0x7f ; bloc ACM +0x93/+0x97 SEULEMENT si matchFlags bit1/3/4. Notre `0x06` tout-à-0 → handle=0, lastImageMatch=0, biodevice=0 → 0x07 ne peut pas traiter → `0xff`.
+- **VU (§2) — token-less** : seuls bit1(0x02)/bit3(0x08)/bit4(0x10) déclenchent le bloc ACM. bit0/bit7 non. Donc matchFlags=0 (auto-match) OU 0x81 sont token-less-safe. (Ma garde « zone +0x4c..+0x96 = 0 » était TROP stricte : cette zone contient des champs de session légitimes, pas que le jeton. À relâcher : token-less = bit1/3/4=0 ET +0x93=0 ET total=0x97.)
+- **VERDICT** : 0x191 très probablement CORRIGEABLE (0x06 mal peuplé), pas un mur. Fix : peupler firstImage/lastImageMatch/handle/userID (+ assessment/biodevice/chargerOn du contexte), matchFlags=0 ou 0x81, total 0x97 ; et **conditionner le `0x09` à la réussite du `0x07`** (viser 0x07 → 0xc0, +0x06/+0x07=01 01, +0x02=2). Expérience qui tranche : si 0x07 réussit puis 0x09→match_info_t = mur levé ; si 0x07 ok mais 0x09→0x191 = là seulement refus d'autorisation ; si 0x07 encore 0xff = 0x06 encore mal peuplé.
+
+## 2026-12-11 — ÉTAPE 2 : 0x06 PEUPLÉ (contexte session) + 0x09 conditionné au 0x07 — prêt pour le run qui tranche (c, ALARM)
+- D'après `match_0x191.md` §3/§5. CODE (userspace + protocole ; .ko rebuildé car check dans sbio_gate) :
+  - `sbio_gate::build_match_params(uid, handle)` : 0x06 PEUPLÉ token-less — matchFlags=0, firstImage(+0x07)=1,
+    lastImageMatch(+0x09)=1, handle(+0x40)=session, userID(+0x67)=uid ; total 0x97, aucun bit ACM, +0x93=0.
+  - `check_match_params_probe` RELÂCHÉ : token-less = matchFlags bits 1/3/4 = 0 ET +0x93=0 ET total=0x97 (la garde
+    « zone +0x4c..+0x96 = 0 » était fausse : zone de champs de session, pas que le jeton).
+  - `sbiod match_probe` RESTRUCTURÉ (comme macOS « capture puis émet ») : arme + attend doigt + **lit l'image D'ABORD**,
+    puis 0x23 → 0x06(uid 0x1f5, handle 1) → 0x65(image) → 0x07 ; **0x09 émis SEULEMENT si 0x07 exploitable**
+    (+0x02==2 ou +0x06/+0x07==01 01). Sinon verdict « 0x07 non exploitable, 0x09 non émis » (plus de faux 0x191).
+    `MATCH_UID=0x1f5`, `MATCH_SESSION_HANDLE=1` (corrélation, à affiner si 0x07 échoue).
+  - `cargo test` sep-proto 14 + sbiod OK. `.ko` **48f9687e…**, sbiod **5ce626f7…** déployés routeb, sha re-pinné, selftest vert.
+- **⚠️ COMMIT en attente** : la clé de signature a de nouveau disparu de l'agent (`ssh-add -l` vide, pas de clé privée
+  sur disque) → le commit des findings 0x191 + ce fix a ÉCHOUÉ (« No private key found »). À refaire `ssh-add` + commit.
+- **PROCHAIN RUN (celui qui tranche, §5)** : power-cycle + doigt. Lecture : si `0x07 → exploitable` puis `0x09 →
+  match_info_t` = **MUR LEVÉ, Touch ID natif**. Si 0x07 ok mais 0x09 → refus = mur ACM au 0x09. Si 0x07 encore erreur
+  = 0x06 à peupler davantage (handle réel/biodevice).
