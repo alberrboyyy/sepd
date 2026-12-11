@@ -4572,3 +4572,11 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - CODE : `build_match_params` pose +0x07=1, +0x12=1, +0x4f=1, handle +0x40, userID +0x67 ; lastImageMatch retiré. `cargo test` 14 OK. `.ko` **169147c4…**, sbiod redéployés routeb, sha re-pinné, selftest vert.
 - **Réserve (reverse)** : si +0x12 seul ne suffit pas, le SEP exige peut-être un état « mode » posé par une commande AP antérieure (aucune commande EP 0x08 « set mode » VU → le mode semble ne passer que par le 0x06 ; à surveiller). D2/D6 restent indépendants : 0x06 correct → 0x07 réussit, mais 0x09 suppose le gabarit lié uid 501 (qu'on a importé).
 - **PROCHAIN RUN (vise le verdict)** : power-cycle + doigt. Attendu : `0x07 → EXPLOITABLE (+0x02=2 / 01 01)` puis `0x09 → match_info_t` (uid 0x1f5 = MATCH, ou 0xffffffff).
+
+## 2026-12-11 — RUN match #8 : 0x07 RÉUSSIT (image traitée, exploitable 01 01) grâce à +0x12 Match ; 0x09 → erreur code 0x1 (c, ALARM)
+- Trace : `logs/20261211-143543_match-probe-L/` (.ko 169147c4). HALT=0, SAVE=0, époque L2 préservée, 0x0b clôture OK.
+- **PERCÉE** : avec le `0x06` complété (+0x12=1 Match, +0x4f biodevice, firstImage seul, +0x40 handle, +0x67 uid), `> 0x07` → **`< fc TYPE 0x07` 192 o = `…00 01 01 00…`** : **`+0x06/+0x07 = 01 01` = image EXPLOITABLE**. Le traitement d'image (le mur « 0x07 → 0xff ») est LEVÉ. ⇒ `+0x12 Match` était bien le champ clé.
+- **MAIS** : (a) le `0x07` donne **`+0x02 = 0`** — or macOS exige `+0x02 == 2` (imageForMatching) pour descendre au 0x09 (match_0x191 §4) ; (b) `> 0x09` → `< TAG 0xff`, **code d'erreur GT `0x00000001`** (plus `0x191`). Donc on est au niveau de la DÉCISION de match, pas en amont.
+- **INTERPRÉTATION (à reverser)** : le SEP a traité l'image mais **pas dans une opération de match active** (`+0x02=0`). Code 1 = soit « pas de mode match établi / image pas classée match » (surmontable, il manque peut-être un « start match » hors 0x27), soit « autorisation requise » = mur ACM/D2 enfin atteint.
+- **INNOCUITÉ** : SAVE=0, HALT=0, époque L2 préservée, macOS intact. sep_native chargé → power-cycle avant re-run.
+- **PROCHAIN (hors-ligne)** : reverser le sens du code `0x1` rendu par `handleMatch@0x97a1f98`, la sémantique du `0x07 +0x02` (pourquoi 0 et pas 2), et s'il faut établir un « mode match » par une commande AP (laquelle ?) avant le 0x09, SANS le jeton (0x27).
