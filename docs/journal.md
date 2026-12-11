@@ -4407,3 +4407,117 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - **BONUS — réactions SEP spontanées juste après l'import du gabarit user (VU kernel.log, byte)** : `< EP 0x08 TAG 0x02 TYPE 0x01 DATA 0x000001f5` (mot `0x000001f500010208`) = **annonce nb_gabarits pour uid 501** → le gabarit macOS est ENREGISTRÉ côté SEP (comme à un boot macOS, cf. match_template_source §1). Plus `< EP 0x08 TAG 0x01` lockState uid 501 : `0x000001f500150108` (type 0x15) et `0x000001f500550108` (type 0x55) → **bit2 = 1 (verrou bio POSÉ)**.
 - **LECTURE D2 (enfin directe, VU)** : après import SANS unlock/passcode, le SEP a gabarits>0 pour uid 501 MAIS **bit2=1** (lockout). ⇒ cohérent avec « Touch ID exige le passcode au reboot » (D2 réel). Le gate de match (`isAtLeastOneWithTemplates` ET `isAtLeastOneWithoutBioLockout`, agent B) : condition gabarits>0 = REMPLIE ; condition bit2=0 = PAS remplie. **Question clé étape 2** : un unlock keybag natif (n=8, sans passcode) efface-t-il ce bit2 pour l'uid 501 ? Si oui → match jouable ; si non → mur D2.
 - **RÉSERVE** : intégration complète non prouvée (0x54 topologie non émis, identifiant gabarit non VU) — la passe de match (étape 2) tranchera. sep_native chargé + sepd pid 4161 → power-cycle avant re-run. Pas de doigt à cette étape.
+
+## 2026-12-11 — ÉTAPE 2 : verdict de câblage — Route B (uid 501) MURÉE par le jeton ACM ; seule la route native reste (c, ALARM)
+- CONTEXTE : étape 1 faite (import catacombe uid 501, gabarits>0 + notif lockState poussée par le SEP, bit2=1).
+- **VU (relecture, pas de hardware)** : le bit2 (blocage bio) est **par-uid**. L'unlock natif prouvé (`sks_keybag_unlock.md §8`,
+  VÉRIFIÉ n=1 + VU n=8) = `change_lock_state` 0x04 cible 0 sur **NOTRE** keybag (handle = neg_uid du nôtre). Il ne cible
+  donc PAS l'uid 501 → **ne peut pas lever le bit2 de l'uid 501**. (Répond « NON » à la question clé de l'étape 1.)
+- **Consolidation D2 ⇔ D6 (source: kext+trace, hypothèse)** : `messages.md:1093` — le message `0x06` porte à `+0x97` **16 o =
+  jeton ACM**, présent **ssi `matchFlags` bit3=1** (0x89 → taille 0xa7) ; absent sinon (taille 0x97). Le jeton vient de
+  `matchInit->data.acmContext` (validation du passcode macOS), **jamais d'une réponse SEP**. C'est le
+  `BKOptionMatchAuthTokenToBypassPasscodeBiolockout` (16 o, `d2_gating_verdict.md`). → **D2 (bit2) et D6 (origine 0x06)
+  sont le MÊME mur** : le jeton de match ACM. Pour l'uid 501 (gabarit macOS), bit2=1 ⇒ le match exige ce jeton ⇒ **muré**
+  nativement (passcode macOS non forgeable).
+- **VERDICT Route B** : charger le gabarit macOS (étape 1) marche, mais le **MATCH** sur l'uid 501 est **muré** (jeton ACM).
+  Aucun test finger-less décisif ne reste pour Route B (un `0x09` sans image 0x65 vivante → `match_info_t=0xffffffff`
+  quoi qu'il arrive).
+- **Seule porte ouverte = route native** : **auto-match** `commandStartMatch(NULL,0)` → `matchFlags=0`, **pas de jeton**,
+  `0x06` en **0x97 o** (token-less, constructible), sur un gabarit **enrôlé par nous** sous NOTRE keybag (déverrouillage
+  sans passcode VU ; uid natif peut-être non câblé au verrou bio, `d2_gating_verdict.md §170`). Prérequis : (1) **session
+  doigt** (enrôlement `commandStartEnroll` 0x03 + match), (2) câblage sbiod du `0x06` **token-less** (0x97) et de 0x03.
+  = EXPÉRIENCE HUMAINE (doigt) + 1re écriture sbio de classe neuve → go Albert + power-cycle Albert.
+
+## 2026-12-11 — ÉTAPE 2 : code du MATCH token-less écrit, buildé, testé (hors-ligne, autonome) — prêt pour go + doigt (c, ALARM)
+- CONTEXTE : Albert « fais tout le hors-ligne en autonomie, rends-moi le script final ». Objectif = le test décisif
+  étape 2 (match token-less sur l'uid 501 importé). Reverse défensif préalable → `docs/match_pass_wire.md` (tailles,
+  structure 0x06 token-less, parseur match_info_t, lecture image, liste blanche ordonnée). Modèle de sécu posé :
+  `docs/secu_archi.md`. Expérience humaine cadrée : `docs/hypotheses.md` (« ÉTAPE 2 Route B : MATCH token-less »).
+- **PROTOCOLE (`driver/rust/sep-proto/src/sbio_gate.rs`, testé)** : bloc MATCH_PASS ajouté — opcodes 0x23/0x06/0x65/
+  0x07/0x28/0x09/0x0b, `MATCH_SEQUENCE` ordonnée (7 étapes), `build_match_params_probe()` (0x06 de 0x97 o : matchFlags=0
+  + firstImage=1, zone d'autorisation NULLE — sonde marquée token-less, PAS un credential forgé), `check_match_params_probe`
+  (4 conditions prouvant l'absence de contexte d'autorisation : total 0x97, bit3=0, +0x93=0, +0x4c..+0x96=0), `check_match`
+  (gate ordonné fail-closed, image 0x65 bornée à 0x7200), `decode_match_info` (3 états : MATCH uid / NO MATCH 0xffffffff /
+  NON CONFORME). `cargo test` sep-proto : **111 lib OK + 14 sbio_gate OK** (dont 4 neufs). (Seul échec `step5_57` =
+  fixture préexistante, sans rapport, cf. J31.)
+- **NOYAU (`driver/rust/kmod/sep_native.rs`, buildé)** : param `allow_sbio_match` (exige allow_catacomb=1 ; validé au
+  probe), champ `relay.match_next`, branche de gate (match_mode prioritaire une fois `cat_done >= CATACOMB_IMPORTS`),
+  avance `match_next` **capturée à l'admission** (fix d'un bug : sinon le 2e 0x6d incrémentait match_next à tort), et
+  tolérance du `0x28` répondant en `TAG=0xff` (pris en terminateur brut, jamais un Halt). `.ko` buildé contre
+  linux-asahi-7.3.7, vermagic OK, **sha `7675f0c0cc9304eae1fae42c6fede6328c729402847624b011ea77b6593972cd`**.
+- **USERSPACE (`driver/rust/sbiod`, buildé+testé)** : `Upto::MatchProbe` + `Verdict::MatchProbe`, `match_probe()`
+  (import catacombe → passe de match → verdict), `Mesa::read_finger_image()` (attente doigt via ST_ANSWER_READY +
+  pending, lecture via OP_READ_DATA 0x13, image relayée verbatim en 0x65). `--upto match-probe`. `cargo test` : 18 OK.
+  sbiod déployé routeb (sha `f64a3354…`).
+- **LANCEUR : `pending/match_probe_go.sh`** (variante de serve_import_L) — insmod +allow_sbio_match=1, sepd sert L2,
+  sbiod `--upto match-probe`, bring-up capteur, verdict MATCH/PAS DE MATCH/HALT, save_ack=0 (époque L2 préservée).
+  `--selftest` **VERT** avec `J5=/home/albert/kbuild/routeb` (.ko 7675f0c0 + sbiod f64a3354 + calib d5a6117d déployés).
+- **MAILLON NON TESTABLE HORS-LIGNE** : la lecture d'image capteur native (0x65) — « image DMA+doigt » — écrite au
+  plus fidèle depuis `match_pass_wire.md §4`, à shaker au run matériel. Le run est read-only (0 SAVE) → macOS préservé.
+- **RESTE** : go Albert + power-cycle + DOIGT enrôlé (uid 501). Lancement : `J5=/home/albert/kbuild/routeb pending/match_probe_go.sh`.
+
+## 2026-12-11 — RUN match #1 (go+run Albert, DOIGT non atteint) : passe entrée, HALT propre sur 0x06 = bug buffer MAX_CMD → corrigé (c, ALARM)
+- Trace : `logs/20261211-115949_match-probe-L/` (.ko b886692f AVANT ce run = 7675f0c0... non, run avec l'ex-sha ; voir sortie). `allow_sbio_match=1`, save_ack=0.
+- **VU (matériel)** : tout l'amont a marché — patch chargé (2 passes), **capteur calibré** (0x63 = réf macOS), **les 2 imports 0x6d LoadCatacomb ACQUITTÉS** (uid 0xffffffff 0xec o + uid 0x1f5 0x5285 o ; étape 1 re-confirmée, import matériel n=2), entrée dans la PASSE DE MATCH, `0x23` asyncCapture OK, puis **HALT au 0x06**.
+- **CAUSE (bug à moi, pas le SEP)** : `sbio 0x06 : write : EIO` → kernel `HALTED : sbio : gt_packet impossible`. `build_packet`/`check_cmd` rejetaient toute charge mono-bloc `> MAX_CMD`, et `MAX_CMD = ENROLL_INDATA_LEN = 0x44`. Or le `0x06` sonde fait **0x97** (< OOL_MAX_CHUNK, un seul bloc). Le gate l'avait bien ADMIS (check_match_params_probe OK = sonde token-less valide) ; c'est le buffer mono-bloc qui l'a refusé à l'envoi.
+- **FIX** : `MAX_CMD = MATCH_PARAMS_LEN` (0x97, couvre aussi le 0x03=0x44). Chaque étape garde sa longueur exacte vérifiée (check_cmd/check_match) → aucune garde par-étape relâchée. `cargo test` sep-proto 14 sbio_gate + 111 lib OK ; `.ko` rebuildé **sha `b886692f0a15d859758658eac2f30b444bbf117aa6cfd1ad83ae361ead805499`**, déployé routeb ; sbiod inchangé (f64a3354, n'utilise pas MAX_CMD). Selftest vert. Launcher re-épinglé sur le nouveau sha.
+- **INNOCUITÉ (VU)** : **xART SAVE=0 HALT=1** (le HALT est le fail-closed sbio, PAS un SAVE) ; époque L2 préservée (backup pris) ; **le doigt n'a PAS été sollicité** (halt avant l'image) → aucune pose gâchée ; macOS intact.
+- **RESTE** : power-cycle (SEP halted) + re-run. Cette fois le 0x06 doit partir → la passe atteindra « POSE LE DOIGT » (image 0x65) → verdict 0x09. 1re vraie sollicitation du doigt au prochain run.
+
+## 2026-12-11 — RUN match #2 (go Albert, interrompu) : 0x06 TOKEN-LESS ACCEPTÉ par le SEP + uid 501 annoncé ; capteur au repos (pas de balayage) → fix logging + diagnostic (c, ALARM)
+- Trace : `logs/20261211-121333_match-probe-L/` (.ko b886692f, sbiod f64a3354). Interrompu par Albert (flot de ~6600 lignes).
+- **VU (matériel, NEUF et important)** : après le fix MAX_CMD, la passe est allée jusqu'à l'attente du doigt.
+  - 2 imports 0x6d acquittés, puis le SEP **pousse spontanément pour uid 501** : `< TAG 0x02 TYPE 0x01 DATA 0x1f5` (nb_gabarits) + `< TAG 0x01 TYPE 0x15/0x55 DATA 0x1f5` (lockState) → le gabarit macOS est **enregistré côté SEP** (comme à un boot macOS).
+  - `> 0x23` asyncCapture → ack vide ✓.
+  - **`> 0x06` (151 o, sonde token-less `00000000 00000001 …`) → `< fc TYPE 0x06` ACK VIDE** = **le SEP ACCEPTE un 0x06 SANS jeton ACM** (le gros inconnu D6 ne bloque PAS à l'entrée de la passe ; `check_match_params_probe` prouvait l'absence de contexte d'autorisation, et le SEP l'avale). VU n=1.
+- **PROBLÈME capteur (VU)** : pendant les ~70 s d'attente, l'état capteur (body[7]) est resté **0x00 (repos)** sur 3941 sondages ; les rares 0x07 vus = **ST_IDENTITY_READY résiduel** (longueur 0x1b), PAS une image (0x7200). ⇒ le capteur **n'était pas en balayage** (jamais 0x11 « armé »), donc une pose n'aurait rien déclenché. INCONNU : le 0x23/0x06 arme-t-il le balayage via le SEP, ou faut-il un pas d'armement explicite ? À diagnostiquer au prochain run (log d'état propre).
+- **FIX LOGGING** : `read_finger_image` passe en **sondage SILENCIEUX** (`status_quiet`, ne logge pas chaque échange SPI) + **log sur changement d'état** (corps complet + longueur) + heartbeat 2 s ; seuil image `MATCH_IMAGE_MIN=0x1000` (ignore les 0x07 résiduels). sbiod rebuildé **sha `be6bfc0cf04cc038…`**, déployé routeb. `.ko` inchangé (b886692f). `cargo test` 18 OK.
+- **INNOCUITÉ** : run interrompu AVANT tout verdict/doigt effectif ; aucun SAVE (save_ack=0), époque L2 préservée, macOS intact. sep_native chargé → power-cycle avant re-run.
+- **PROCHAIN RUN (diagnostic)** : power-cycle + re-run + Albert pose le doigt TÔT et le GARDE ; on lit les transitions d'état. Si l'état bouge (00→13/07 avec 0x7200) → l'image part en 0x65 → verdict. S'il reste à 00 malgré la pose → il faut armer le balayage (étape SPI/SEP à ajouter).
+
+## 2026-12-11 — RUN match #3 (go Albert, doigt posé t≈0 et t≈46s) : passe NICKEL jusqu'au doigt, mais CAPTEUR JAMAIS ARMÉ → cause identifiée (armement monitoring manquant) (c, ALARM)
+- Trace : `logs/20261211-122513_match-probe-L/sbiod.log` (.ko b886692f, sbiod be6bfc0c). Log PROPRE (fix flot OK).
+- **VU (matériel, consolidé)** : init 2 passes + calibration (0x63 = réf macOS) + **2 imports 0x6d acquittés** + le SEP annonce **uid 501** (`< TAG 0x02 TYPE 0x01 DATA 0x1f5`) + `> 0x23` ack + **`> 0x06` 151 o token-less → `< fc TYPE 0x06` ACK VIDE** (le SEP accepte le 0x06 sans jeton ACM, VU n=2 avec run #2). Tout l'amont est solide et reproductible.
+- **DIAGNOSTIC CLÉ (VU)** : pendant 70 s d'attente, 2 poses d'Albert (t≈0, t≈46s), l'état capteur (body[7]) est resté **0x00 (repos) INCHANGÉ** : corps `80200010 00000000 00210004 52330016` constant. **Jamais 0x11 (armé/balayage) ni 0x13 (doigt)**. ⇒ le capteur n'est PAS en balayage → une pose ne déclenche aucune capture. Ce n'est PAS un refus de match (on n'atteint même pas 0x65/0x09).
+- **CAUSE (source: trace, `messages.md` l.538 + §G)** : l'état « capteur armé » (écran verrouillé, attente doigt, VU sans doigt dans C3 ×10) suit une notif `< TAG 0x01` lockState **PUIS l'AP envoie `0x2b 0x2b 0x7d 0x2b`** (et autour : `0x7c GetBioDeviceList`, `0x40 IsXARTAvailable`, `0x2b cacheProtectedConfig` 4→0x20, `0x7d updateOperationDeviceList`). C'est la **séquence d'armement du monitoring**. Chez nous, le SEP pousse bien les notifs lockState uid 501 après l'import, mais le driver NE RÉPOND PAS par cet armement → capteur jamais armé. Le modèle de la passe est d'ailleurs `[doigt déjà posé] → 0x23 → 0x06 → 0x65` : le `0x23` traite une image déjà capturée par un capteur EN BALAYAGE, il n'arme pas lui-même.
+- **INNOCUITÉ** : aucun SAVE (save_ack=0), époque L2 préservée, macOS intact, run interrompu proprement par Albert. sep_native chargé → power-cycle avant tout re-run.
+- **PROCHAIN (hors-ligne)** : reverser le format octet-près des commandes d'armement (`0x2b` input 4 o, `0x7d`, `0x7c`, `0x40`) depuis C3/C8/C11/C20 + kext, les ajouter au driver (répondre à la notif lockState par l'armement AVANT d'attendre le doigt), puis re-run. Pas de power-cycle requis d'Albert tant que le fix n'est pas prêt.
+
+## 2026-12-11 — ÉTAPE 2 : armement capteur codé (trame SPI 0x40) d'après le reverse `sensor_arm.md` ; secu_archi §8 « approbation » (c, ALARM)
+- Reverse `docs/sensor_arm.md` (Opus 4.8, hors-ligne) : le balayage n'est PAS armé par un opcode EP 0x08 ; c'est une
+  trame SPI de CONTRÔLE `0x40` (couche capteur, classe « en clair » 7 o, ≠ opcode mailbox 0x40) qui fait passer le
+  capteur de repos 0x00 → `11 06` (démarre) → `11 02 21 80 04` (armé). Prérequis : patch capteur chargé (on l'a). La
+  séquence `0x2b/0x7d/0x7c` autour d'un verrou = ménage, PAS le trigger (corrige messages.md l.538). `0x40` SPI =
+  DÉDUIT émissible par l'AP sans écriture SEP, NON testé → le prochain run tranche (AP-autonome vs SEP-gaté).
+- **CODE (userspace seulement, le `.ko` n'est PAS touché — SPI direct via spidev, hors mailbox)** :
+  - `sep-proto/src/sensor.rs` : `CMD_START_SCAN` (`80 40 00 07 …`), `CMD_STOP_SCAN` (`80 30 …`), `ST_SCANNING=0x11`,
+    `ST_FINGER=0x13`.
+  - `sbiod` : `Mesa::arm_scan()` (émet 0x40, sonde l'état jusqu'à 0x11, ≤ 2 s) appelé au DÉBUT de `read_finger_image` ;
+    si pas armé → fenêtre de diagnostic courte (15 s) au lieu de 90 s. `cargo test` 18 OK. sbiod **sha `1ea23348…`**
+    déployé routeb. `.ko` inchangé (b886692f, pinné). selftest vert.
+- **secu_archi.md §8** : modèle « APPROBATION » (fraîche / liée à l'action / non rejouable) + archi produit
+  `sep_native.ko → sepauthd (courtier d'approbation) → pam_sep/keyring/ssh` + garde-fou du cas distant. Résout la
+  QUESTION ALBERT du doc.
+- **PROCHAIN RUN** : power-cycle + re-run + doigt. Nouveau : on verra « capteur ARMÉ (0x11) » puis la transition à la
+  pose (0x11→0x13→0x07/0x7200) → image → `0x65` → verdict `0x09`. Si le capteur ne passe PAS à 0x11 après 0x40 →
+  armement SEP-gaté (relève de l'état keybag/bio), diagnostic en 15 s au lieu de 90.
+
+## 2026-12-11 — RUN match #4 (go Albert, doigt posé) : ARMEMENT OK + IMAGE CAPTURÉE + 0x65 ACCEPTÉ par le SEP, HALT au 0x07 (TAG 0xff) → tolérance généralisée (c, ALARM)
+- Trace : `logs/20261211-125551_match-probe-L/sbiod.log` (.ko b886692f, sbiod 1ea23348). Log propre.
+- **VU (matériel, PERCÉE)** : la chaîne va désormais jusqu'au traitement d'image.
+  - **Armement capteur RÉUSSI** : trame SPI `0x40` → `capteur : état 0x00 → 0x11 (balayage)` (corps `…0011 0621 …`). Confirme `sensor_arm.md` : `0x40` SPI arme le balayage, AP-autonome (aucune écriture SEP). VU n=1.
+  - **Doigt détecté + image capturée** : à la pose, `0x11 → 0x13 (doigt) → 0x07 longueur 0x7200`. Lecture image OK (en-tête `80 52 00 80 09 … 09 57` = format 0x65 macOS, messages.md:580).
+  - **`0x65` (image 0x7200, 2 frags) ACCEPTÉ par le SEP** : `< fc TYPE 0x65` ack vide. ⇒ le SEP reçoit et accepte une image capteur relayée nativement. 1re fois. VU n=1.
+  - Puis `> 0x07` → le SEP répond **`< TAG 0xff TYPE 0x07`** (mot `0x000000000007ff08`) = erreur GT sur le 0x07. Le noyau ne tolérait `0xff` que pour `0x28` → **HALT** « mot inattendu pendant le relais ». Pas de verdict atteint.
+- **INNOCUITÉ** : xART SAVE=0, époque L2 préservée (backup), capteur coupé, macOS intact. sep_native chargé → power-cycle avant re-run.
+- **FIX** : tolérance `TAG 0xff` **généralisée à toutes les étapes de match** (`sbio_gate::is_match_step` + noyau) : on capture le **code d'erreur GT** (OOL +0x10, journalisé) et on **POURSUIT** la passe jusqu'au verdict `0x09` au lieu de Halter. `read_b8_at` ajouté. `cargo test` 14 sbio_gate OK ; `.ko` rebuildé **sha `304f1dccb16147a991121b1765c84db9847998d00d2fa8e46f7435df9853227a`**, déployé routeb, sha re-pinné. selftest vert.
+- **PROCHAIN RUN (diagnostic max)** : power-cycle + doigt. On verra d'un coup : le **code d'erreur du 0x07**, puis le `0x28`, puis le **verdict `0x09`** (match_info_t uid / 0xffffffff, ou son erreur). Ça tranche : image à revoir (lecture 12 tranches ?), mur ACM, ou MATCH.
+
+## 2026-12-11 — RUN match #5 : 0x07 → TAG 0xff (capturé), 0x28 → TAG 0xfc AVEC données → bornes de réponse match élargies + log structure image (c, ALARM)
+- Trace : `logs/20261211-131840_match-probe-L/` (.ko 304f1dcc, sbiod 1ea23348). Tolérance 0xff OK : plus de Halt au 0x07.
+- **VU** : armé → doigt → image → `0x65` ACCEPTÉ (3e fois, reproductible). Puis `> 0x07` → **`< TAG 0xff TYPE 0x07`** (capturé, B8 = 16267 o non nuls mais en-tête gt à 0 → erreur GT sans code propre : le SEP ne produit PAS de résultat d'image normal). Puis `> 0x28` → **`< TAG 0xfc TYPE 0x28` AVEC un total > 0** (réponse non vide) → Halt « total outside bounds » car je bornais 0x28 à vide.
+- **INTERPRÉTATION** : en contexte token-less, le SEP ne renvoie PAS les tailles macOS (0x07=0xc0, 0x28 vide). Le 0x07 en erreur sent l'**image mal formée** : ma lecture en UN transfert de 0x7200 pourrait ne pas donner les 12 tranches avec `NN=0..11` (macOS fait 12 lectures séparées qui incrémentent NN).
+- **FIX** : (1) bornes de réponse de `0x07/0x28/0x09` élargies à (0, MAX_REPLY) — on atteindra le verdict `0x09` (sbiod `decode_match_info` vérifie lui-même la forme 0xca2). (2) `read_image_bytes` logge la **structure des 12 tranches** (en-tête `80 52` présent ? index `NN` par tranche) — AUCUN contenu bio, juste l'index — pour savoir si la lecture en un bloc est correcte. `cargo test` 14 OK ; `.ko` **625f76b0…**, sbiod **c4ec1386…** déployés routeb, sha re-pinné, selftest vert.
+- **INNOCUITÉ** : xART SAVE=0, époque L2 préservée, macOS intact. sep_native chargé → power-cycle avant re-run.
+- **⚠️ COMMITS** : 49 fichiers non commités (tout le travail étape 2). Clé de signature non chargée (`ssh-add -l` vide) → commits signés impossibles. À checkpointer dès qu'Albert fait `ssh-add` (règle « push avant test »).
+- **PROCHAIN RUN** : power-cycle + doigt. On verra : l'index NN des 12 tranches (image bien formée ?), le 0x28, et enfin le **verdict 0x09**.

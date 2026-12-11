@@ -84,7 +84,7 @@ fn main() {
     let mut catacombdir: Option<PathBuf> = None;
     let usage = || -> ! {
         eprintln!(
-            "usage: sbiod preflight|run|power-off [--dev /dev/sep_sbio] [--log FILE] [--upto patch|params|calib|pass2|enroll-start|enroll-probe|import-catacomb] [--uid N] [--calib FILE] [--catacomb DIR]\n       sbiod calib-prepare --from DIR --out FILE"
+            "usage: sbiod preflight|run|power-off [--dev /dev/sep_sbio] [--log FILE] [--upto patch|params|calib|pass2|enroll-start|enroll-probe|import-catacomb|match-probe] [--uid N] [--calib FILE] [--catacomb DIR]\n       sbiod calib-prepare --from DIR --out FILE"
         );
         exit(64)
     };
@@ -107,6 +107,7 @@ fn main() {
                     // uid filled in after the loop (--uid may come in any order; required for enroll-probe).
                     "enroll-probe" => Upto::EnrollProbe(0),
                     "import-catacomb" => Upto::ImportCatacomb,
+                    "match-probe" => Upto::MatchProbe,
                     _ => usage(),
                 }
             }
@@ -139,7 +140,7 @@ fn main() {
         "run" => {
             // Calibration file checked before anything is opened (nothing sent on error).
             let calib = match (upto, &calibf) {
-                (Upto::Calib | Upto::Pass2 | Upto::EnrollStart | Upto::EnrollProbe(_) | Upto::ImportCatacomb, None) => die(2, "--upto calib|pass2|enroll-start|enroll-probe|import-catacomb exige --calib FILE"),
+                (Upto::Calib | Upto::Pass2 | Upto::EnrollStart | Upto::EnrollProbe(_) | Upto::ImportCatacomb | Upto::MatchProbe, None) => die(2, "--upto calib|pass2|enroll-start|enroll-probe|import-catacomb|match-probe exige --calib FILE"),
                 (_, Some(f)) => {
                     let b = std::fs::read(f).unwrap_or_else(|e| die(2, &format!("{} : {e}", f.display())));
                     check_calib(&b).unwrap_or_else(|e| die(2, &e));
@@ -148,9 +149,9 @@ fn main() {
                 }
                 (_, None) => None,
             };
-            // Catacomb store loaded and LTFC-validated before anything is opened (import-catacomb only).
-            let imports = if upto == Upto::ImportCatacomb {
-                let d = catacombdir.as_deref().unwrap_or_else(|| die(2, "--upto import-catacomb exige --catacomb DIR"));
+            // Catacomb store loaded and LTFC-validated before anything is opened (import-catacomb / match-probe).
+            let imports = if matches!(upto, Upto::ImportCatacomb | Upto::MatchProbe) {
+                let d = catacombdir.as_deref().unwrap_or_else(|| die(2, "--upto import-catacomb|match-probe exige --catacomb DIR"));
                 let v = sbiod::load_catacomb_store(d).unwrap_or_else(|e| die(2, &e));
                 log.line(&format!("catacombe : {} blob(s) LTFC chargés depuis {} (ordre d'import)", v.len(), d.display()));
                 v

@@ -1671,3 +1671,60 @@ PROTOCOLE (à affiner avec l'étape doigt) :
   3. Observer EP 0x08 : TAG 0x02 pour l'uid natif = ENTRÉE dans le domaine bio = route native viable. Aucune notif = mur (le SEP exige le jeton/une liaison qu'on ne produit pas).
 CLASSES & FILET : classe ÉCRITURE SBIO NEUVE (enrôlement) → `pending/` + GO ALBERT + power-cycle Albert ; DOIGT = Albert (EXPÉRIENCE HUMAINE) ; fail-closed ; filet alarm_p5.img + backup + DFU (macOS Touch ID + FileVault sacrifiables, acceptés). Driver : niveau d'enrôlement sbio à coder/builder (classe neuve) AVANT le run — PAS encore écrit.
 EXPÉRIENCE SECONDAIRE (seulement APRÈS un enrôlement natif réussi, ou pour isoler le mur SEP) : injecter un `0x09` NU à l'état 0x0015 et lire `match_info_t+0x00` (uid vs 0xffffffff) → distingue refus-SEP de abstention-AP (reverse B). Sans gabarit enrôlé, répondrait 0xffffffff de toute façon → faire l'enrôlement D'ABORD.
+
+---
+
+# EXPÉRIENCE HUMAINE — ÉTAPE 2 Route B : MATCH token-less sur la catacombe uid 501 importée (2026-12-11, c)
+
+**But (une phrase)** : savoir si le SEP natif rend un verdict de match POSITIF pour l'uid 501 quand on lui présente
+une image de doigt vivante SANS jeton ACM — c.-à-d. si Touch ID natif marche en réutilisant l'enrôlement macOS, OU si
+le mur du jeton ACM (D6/D2) est réel.
+
+## H — Le SEP accepte un match token-less sur un gabarit macOS importé (catacombe uid 501)
+- Statut : **ouverte** (le crux unique de tout le projet). Penchant : « mur ACM PROBABLE (~70 %, reverse B) mais
+  potentiellement contournable » — le match a un bypass kext (`commandStartMatch(NULL,0)`) que l'enrôlement `0x03`
+  n'a pas, et kc_wrap keyclass 7 nous a déjà surpris en cédant token-less (`native-kcwrap-enroll-open`).
+- Fondée sur : journal 2026-12-11 « VERDICT D6 » (D6 = les 16 o de jeton ACM @+0x97, le reste du `0x06` fabricable
+  natif ; variante auto-match `matchFlags=0` → `0x06` de 0x97 o sans jeton existe dans le kext) ; `match_pass_sequence.md`
+  (passe VU 13.7.8) ; `d2_gating_verdict.md` (bit2 par-uid, jeton = bypass passcode) ; étape 1 réussie ce jour
+  (catacombe uid 501 importée, gabarits>0 + notif SEP, bit2=1).
+- Autres explications possibles d'un refus : (a) mur ACM réel (il faut le jeton passcode-validé) ; (b) image `0x65`
+  native incomplète/mal lue (artefact de capture, PAS un refus SEP) → à distinguer par la forme du `0x09`.
+
+## Pré-requis ACQUIS (pas à refaire)
+1. Boot SEPOS natif + époque xART macOS L2 servie (verrou 2, éprouvé) + catacombe uid 501 importée (0x6d ×2 ACK,
+   étape 1 de ce jour, `serve_import_L_go.sh`). → gabarits>0 pour l'uid 501, le SEP pousse déjà TAG 0x02/0x01.
+2. Init capteur (2 passes : patch 22 Ko + params + calibration via spidev) — marche sur 7.3.7 (étape 1).
+3. Unlock keybag natif (NOTRE keybag) — éprouvé (n=8). (NB : ne lève PAS le bit2 de l'uid 501 — par-uid.)
+
+## CE QUE LE RUN FAIT (à bâtir, classe ÉCRITURE SBIO NEUVE = MATCH_PASS)
+Sur l'état des pré-requis ci-dessus, dans le MÊME run (rien ne persiste, save_ack=0) :
+- Armer `commandStartMatch(NULL, 0)` → `matchFlags=0` (auto-match, PAS de jeton, PAS de `0x25`/`0x27`).
+- Émettre la passe, bloc gardé `MATCH_PASS` dédié (NE PAS étendre `RELAY_SEQUENCE` linéaire ; param `allow_sbio_match`) :
+  `0x23 (vide) → 0x06 (0x97 o, token-less : tous champs natif, AUCUN octet @+0x97) → 0x65×2 (IMAGE VIVANTE = DOIGT,
+  frag fc/fd) → 0x07 → 0x28 → 0x09` puis lire `match_info_t` (0xca2 o) : `+0x00` = uid (501) ou `0xffffffff`,
+  `+0x04` = 16 o id de gabarit.
+- Messages « connus » bénins à inscrire dans la porte fail-closed (sinon stop sur du bénin) : `0x1f, 0x22, 0x0b, 0x70,
+  0x21` + notifs `TAG 0x01/0x03`. Tout AUTRE opcode → Halt (fail-closed).
+
+## PROTOCOLE DOIGT (Albert)
+- Albert pose **le doigt enrôlé sous macOS** (uid 501) sur le capteur à l'instant marqué, plusieurs fois si refus
+  (une passe = une pose). Marqueurs horaires dans la session.
+
+## VERDICTS
+- **`0x09` → `match_info_t +0x00 = 501` (ou id gabarit non nul)** ⇒ **D6/D2 TOMBE : Touch ID natif FONCTIONNE** en
+  réutilisant l'enrôlement macOS. C'est l'objectif du projet atteint (à confirmer n≥2 + bon/mauvais doigt).
+- **`0x09 = 0xffffffff` systématique (plusieurs poses du BON doigt, image `0x65` pourtant complète)** ⇒ **mur ACM réel** :
+  le SEP exige le jeton passcode-validé pour l'uid 501 → Route B murée au match → projet bloqué côté firmware SEP
+  (ligne rouge). Distinguer de « image incomplète » : vérifier la taille/fragmentation du `0x65` et la réponse `0x07`
+  (image exploitable ?) avant de conclure au refus SEP.
+- **Halt avant `0x09`** (image non lisible / opcode dévié) ⇒ problème de CÂBLAGE capteur (lecture image native), PAS un
+  verdict SEP → corriger le chemin image et re-run.
+
+## CLASSES & FILET
+- Classe ÉCRITURE SBIO NEUVE (`MATCH_PASS`, auto-match) → `pending/` + **GO ALBERT** + **power-cycle = Albert** ;
+  **DOIGT = Albert**. Fail-closed partout. Filet : alarm_p5.img + backup perso + DFU (macOS Touch ID + FileVault
+  sacrifiables, accepté). Le match ne fait AUCUN SAVE attendu (save_ack=0 ; Halt si SAVE) → époque L2 préservée.
+- Driver : bloc `MATCH_PASS` + construction `0x06` token-less + param `allow_sbio_match` à coder/builder AVANT le run
+  — **PAS encore écrit**. Maillon technique à valider : lecture de l'image `0x65` vivante nativement (push 22 Ko OK ;
+  lecture image ~0x7200 o fragmentée = non prouvée).
