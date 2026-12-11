@@ -754,8 +754,11 @@ pub fn pass2<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>, calib: &[u8], s1
     for k in 1..=2 {
         let info = sep_cmd(sep, m.log, 0x63, &[])?;
         expect_len(0x63, &info, 0x1c)?;
-        let same = info[..] == CAL_INFO_REF[..];
-        (m.log)(&format!("0x63 n°{k} (2e passe) : {} ({})", hex(&info), if same { "= macOS" } else { "≠ macOS" }));
+        // +0x08 exclu de la comparaison, comme calibrate() : report de taille OOL transport, bénin
+        // (jamais lu par le kext, figé à 0 sur 44 captures ; cf. docs/calib_0x63_field.md).
+        let info_p08 = u32::from_le_bytes([info[8], info[9], info[10], info[11]]);
+        let same = info[..8] == CAL_INFO_REF[..8] && info[12..] == CAL_INFO_REF[12..];
+        (m.log)(&format!("0x63 n°{k} (2e passe) : {} ({} ; +0x08={:#010x} ignoré)", hex(&info), if same { "= macOS (hors +0x08)" } else { "≠ macOS" }, info_p08));
         if !same {
             return Ok(Verdict::Pass2Done { info_ref: false });
         }
