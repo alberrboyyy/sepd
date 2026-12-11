@@ -516,8 +516,13 @@ pub fn catacomb_uid(blob: &[u8]) -> Result<u32> {
         return Err(Error::BadMagic);
     }
     let rd = |o: usize| u32::from_le_bytes([blob[o], blob[o + 1], blob[o + 2], blob[o + 3]]);
-    if rd(CATACOMB_VERSION_OFF) != CATACOMB_VERSION {
-        return Err(Error::Unexpected("catacomb: container version (+0x04) != 0x0a"));
+    // Version de container LTFC : 0x0a (13.5/13.7.8) OU 0x08 (macOS post-DFU, époque L, 2026-12-11). Ce blob est
+    // l'export SCELLÉ du SEP lui-même, ré-importé tel quel à chaque boot macOS → le SEP accepte sa propre version
+    // courante ; 0x0a venait des seules vieilles captures. On valide que la version est connue (magic + uid +
+    // tailles restent vérifiés), sans la figer sur une capture d'une autre version de macOS.
+    let ver = rd(CATACOMB_VERSION_OFF);
+    if ver != 0x0a && ver != 0x08 {
+        return Err(Error::Unexpected("catacomb: container version (+0x04) inconnue (ni 0x0a ni 0x08)"));
     }
     Ok(rd(CATACOMB_UID_OFF))
 }
