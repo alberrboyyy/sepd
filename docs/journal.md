@@ -4555,3 +4555,20 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - **PROCHAIN RUN (celui qui tranche, §5)** : power-cycle + doigt. Lecture : si `0x07 → exploitable` puis `0x09 →
   match_info_t` = **MUR LEVÉ, Touch ID natif**. Si 0x07 ok mais 0x09 → refus = mur ACM au 0x09. Si 0x07 encore erreur
   = 0x06 à peupler davantage (handle réel/biodevice).
+
+## 2026-12-11 — RUN match #7 : 0x06 peuplé (firstImage/lastImageMatch/handle/userID) MAIS 0x07 erre encore ; gate Halt sur 0x0b sauté → fix gate (c, ALARM)
+- Trace : `logs/20261211-140214_match-probe-L/` (.ko 48f9687e, sbiod 5ce626f7). save_ack=0, époque L2 préservée.
+- **VU** : passe réordonnée (image lue AVANT d'émettre) ✓ ; `0x06` = `…00 01 00 01…` (firstImage=1 @+0x07, lastImageMatch=1 @+0x09, handle=1 @+0x40, userID 0x1f5 @+0x67) ; image NN 0..11 OK ; `0x65` ACCEPTÉ. **MAIS `0x07` → `TAG 0xff` ENCORE** (« image non traitée »). ⇒ handle=1 + firstImage + lastImageMatch + userID **ne suffisent pas** : il manque le reste du contexte de capture (biodevice +0x4f, assessment +0x48, vrai handle, device-state +0x12/+0x13) que macOS construit depuis `IOMesaCaptureData` — valeurs qu'on n'a pas.
+- **BON** : le gating a marché — on n'a PAS forcé `0x09`. Mais le noyau a **Halté sur le `0x0b`** (clôture) : `MATCH_SEQUENCE` trop rigide (attendait `0x28` à l'index 4 ; sauter à `0x0b` = « hors séquence »).
+- **FIX gate** : `check_match` admet désormais `0x0b` (commandCancel) **à tout moment** (c'est la clôture, 1×/opération, VU). `.ko` **a5ce9047…** déployé routeb, sha re-pinné, selftest vert.
+- **INNOCUITÉ** : SAVE=0, époque L2 préservée, macOS intact. sep_native chargé → power-cycle avant re-run.
+- **PROCHAIN (hors-ligne, PAS de run avant)** : reverser les champs de capture restants du `0x06` (biodevice +0x4f, assessment +0x48, handle +0x40, device-state +0x12/+0x13) — dérivables de ce qu'on a (série capteur, catacombe, statut) OU SEP/captureData-internes ? Décide si le `0x07` est rendable réussi nativement ou s'il faut reconstruire l'objet de capture.
+
+## 2026-12-11 — 0x06 : contexte de capture COMPLÉTÉ (reverse match_capturedata.md) — prêt pour le run qui vise le verdict (c, ALARM)
+- `match_capturedata.md` : AUCUN champ du 0x06 ne vient d'une réponse SEP (tous AP-fabricables). Corrections VU :
+  1. **`+0x12 = 1`** (device-state Match, `getCommandMode`=2) — **manquait** : le mode ne voyage QUE par +0x12 (0x23 vide). Candidat n°1.
+  2. **`+0x4f` biodevice** = deviceType 1 (capteur intégré) + UUID nul (bioDeviceFromCaptureData : pas de série) → seul +0x4f=1.
+  3. **`+0x09 lastImageMatch = 0`** (le run l'avait à 1 = ILLÉGAL : exclusif de firstImage, même compteur) ; 1re et unique image = `+0x07 firstImage=1` seul. `+0x48 captureCounter=0` (index image, pas « assessment »). handle=corrélation (mach_absolute_time), toute valeur non nulle OK.
+- CODE : `build_match_params` pose +0x07=1, +0x12=1, +0x4f=1, handle +0x40, userID +0x67 ; lastImageMatch retiré. `cargo test` 14 OK. `.ko` **169147c4…**, sbiod redéployés routeb, sha re-pinné, selftest vert.
+- **Réserve (reverse)** : si +0x12 seul ne suffit pas, le SEP exige peut-être un état « mode » posé par une commande AP antérieure (aucune commande EP 0x08 « set mode » VU → le mode semble ne passer que par le 0x06 ; à surveiller). D2/D6 restent indépendants : 0x06 correct → 0x07 réussit, mais 0x09 suppose le gabarit lié uid 501 (qu'on a importé).
+- **PROCHAIN RUN (vise le verdict)** : power-cycle + doigt. Attendu : `0x07 → EXPLOITABLE (+0x02=2 / 01 01)` puis `0x09 → match_info_t` (uid 0x1f5 = MATCH, ou 0xffffffff).
