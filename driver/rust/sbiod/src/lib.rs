@@ -696,8 +696,18 @@ pub fn calibrate(sep: &mut dyn Sep, log: &mut dyn FnMut(&str), blob: &[u8]) -> R
     expect_len(0x5b, &r, 0)?;
     let info = sep_cmd(sep, log, 0x63, &[])?;
     expect_len(0x63, &info, 0x1c)?;
-    let same = info[..] == CAL_INFO_REF[..];
-    log(&format!("0x63 : {} ({})", hex(&info), if same { "= macOS" } else { "≠ macOS" }));
+    // 0x63 +0x08 (mot index 2) EXCLU de la comparaison : c'est un report de taille OOL transport (0x4000 natif =
+    // SBIO_OOL_SIZE, vs 0 en capture HV), JAMAIS lu par le kext (getCalibrationDataInfo @0x9792654 = pur relais ;
+    // setCalibrationData @0x97927f4 ne lit que +0x10 = version, identique chez nous) et figé à 0 sur 44 captures
+    // (c5..c20, HV 13.5 et 13.7.8) → bénin, pas un signal de calibration. VU statique+trace, docs/calib_0x63_field.md.
+    let info_p08 = u32::from_le_bytes([info[8], info[9], info[10], info[11]]);
+    let same = info[..8] == CAL_INFO_REF[..8] && info[12..] == CAL_INFO_REF[12..];
+    log(&format!(
+        "0x63 : {} ({} ; +0x08={:#010x} ignoré)",
+        hex(&info),
+        if same { "= macOS (hors +0x08)" } else { "≠ macOS" },
+        info_p08
+    ));
     Ok(Verdict::Calibrated { info_ref: same })
 }
 
