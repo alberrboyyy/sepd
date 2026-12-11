@@ -198,6 +198,12 @@ pub enum Upto {
     /// store, fragmented AP -> SEP exactly like 0x5b. STOP after the empty `< fc TYPE 0x6d` ack of both — NO finger,
     /// NO match, no other opcode. Needs --calib (for the 2 passes) and --catacomb DIR (the store).
     ImportCatacomb,
+    /// ÉTAPE 2 (kernel `allow_sbio_match=1`): import the catacomb (as ImportCatacomb) THEN run ONE token-less MATCH
+    /// attempt and read the SEP's verdict — the decisive étape-2 test. Pass: 0x23 -> 0x06 (0x97 token-less probe) ->
+    /// wait for the finger, read the LIVE image off the sensor -> 0x65 -> 0x07 -> 0x28 -> 0x09 (match_info_t) ->
+    /// 0x0b. Needs --calib and --catacomb DIR. REQUIRES A FINGER (Albert). The verdict (uid or 0xffffffff) is the
+    /// measurement; a refusal is informative too.
+    MatchProbe,
 }
 
 /// Final result of a run.
@@ -228,6 +234,10 @@ pub enum Verdict {
     /// `< fc TYPE 0x6d` ack. The surrounding macOS boot queries are NOT emitted (framing not VU): the SEP's
     /// acceptance of a standalone import is still an open question (docs/catacombe_0x6c_0x6d.md §8).
     CatacombImported { n: usize },
+    /// `Upto::MatchProbe`: the catacomb was imported, then ONE token-less match attempt ran. `image_bytes` = size of
+    /// the live image relayed in 0x65, `img_result` = the 0x07 reading (image usable?), `verdict` = the decoded
+    /// `match_info_t` (MATCH uid=… / NO MATCH / NON CONFORME). The run then closed with 0x0b.
+    MatchProbe { imported: usize, image_bytes: usize, img_result: String, verdict: String },
     /// Stopped (fail-closed) before or during the push, with the reason.
     Stopped(String),
 }
@@ -264,6 +274,10 @@ impl Verdict {
             ),
             Verdict::CatacombImported { n } => format!(
                 "VERDICT : catacombe importée : {n} blob(s) 0x6d LoadCatacomb acquittés (< fc TYPE 0x6d vide). Les requêtes de boot macOS (0x7c/0x6b/0x79/0x54/…) ne sont PAS émises : l'acceptation d'un import isolé reste à juger (le 0x54 topologie confirmerait l'intégration mais exige l'identifiant de gabarit, non VU)"
+            ),
+            Verdict::MatchProbe { imported, image_bytes, img_result, verdict } => format!(
+                "VERDICT MATCH (étape 2) : catacombe importée ({imported} blob(s)), image relayée {image_bytes:#x} o, \
+                 0x07 = {img_result} ; {verdict}"
             ),
             Verdict::Stopped(why) => format!("VERDICT : arrêt (fail-closed) : {why}"),
         }
@@ -468,6 +482,133 @@ impl<S: Sensor> Mesa<'_, S> {
         }
         self.s.sleep_ms(GAP_MS);
         Ok(st)
+    }
+
+    /// ÉTAPE 2 — wait for a finger, then read the live image off the sensor. Polls the status (`ST_ANSWER_READY` =
+    /// 0x07, pending length at body[12..14]) until an image is announced or `timeout_ms` elapses, printing the finger
+    /// prompts, then issues ONE `OP_READ_DATA` (0x13) request for that many bytes and returns them. The image is
+    /// relayed VERBATIM to the SEP (0x65) — never interpreted. The exact SPI slicing (docs/match_pass_wire.md §4,
+    /// 12 x 0x980) is the untested "image DMA" link: the request + first bytes are logged so a first run diagnoses it.
+    pub fn read_finger_image(&mut self, timeout_ms: u64) -> Result<Vec<u8>, String> {
+        // ÉTAPE 2 — armer le balayage AVANT d'attendre : le capteur reste en repos (0x00) tant qu'on ne lui envoie pas
+        // la trame SPI de contrôle 0x40 (docs/sensor_arm.md). Sans ça (runs #2/#3), une pose ne déclenche rien.
+        let armed = self.arm_scan()?;
+        if !armed {
+            (self.log)("capteur NON armé après la trame 0x40 : l'armement est peut-être gaté côté SEP (gabarit/bio). On attend quand même un court instant pour voir si une pose change l'état.");
+        }
+        let t0 = self.s.now_ms();
+        let mut next_prompt = 0usize;
+        let mut last_state: Option<u8> = None;
+        let mut last_hb = 0u64;
+        // Si non armé, ne pas faire attendre Albert 90 s pour rien : fenêtre courte de diagnostic.
+        let timeout_ms = if armed { timeout_ms } else { ARM_DIAG_WAIT_MS };
+        (self.log)("attente du doigt : sondage SILENCIEUX du capteur ; les CHANGEMENTS d'état sont journalisés (00=repos, 11=balayage/armé, 13=doigt, 07=réponse prête). Pose et garde le doigt.");
+        loop {
+            let t = self.s.now_ms() - t0;
+            while next_prompt < PROMPTS.len() && t >= PROMPTS[next_prompt].0 {
+                (self.log)(&format!(">>>>>>>>>> t={} s : {} <<<<<<<<<<", PROMPTS[next_prompt].0 / 1000, PROMPTS[next_prompt].1));
+                next_prompt += 1;
+            }
+            if t >= timeout_ms {
+                return Err(format!("aucune image (doigt) en {} s — capteur jamais passé en « réponse prête » avec une image", timeout_ms / 1000));
+            }
+            // Sondage SILENCIEUX (status_quiet ne logge PAS chaque échange SPI : évite le flot qui noie le prompt).
+            let st = self.status_quiet()?;
+            let state = st.map(|b| b[7]);
+            let len = Self::pending(&st);
+            // Log UNIQUEMENT sur changement d'état (avec le corps complet et la longueur en attente) + heartbeat 2 s.
+            if state != last_state {
+                (self.log)(&format!(
+                    "capteur : état {} (longueur en attente {:#x}) corps {}",
+                    state.map_or("??".into(), |s| format!("{s:#04x}")),
+                    len,
+                    st.map_or("—".into(), |b| hex(&b))
+                ));
+                last_state = state;
+            } else if t - last_hb >= 2000 {
+                (self.log)(&format!("… attente doigt t={} s (état {})", t / 1000, state.map_or("??".into(), |s| format!("{s:#04x}"))));
+                last_hb = t;
+            }
+            // Image prête = état 0x07 ET longueur d'image plausible (>= MIN). Les 07 résiduels (identité, longueur 0x1b)
+            // sont ignorés : on ne relaie PAS un petit blob comme s'il était l'image (sinon le SEP Halte).
+            if st.is_some_and(|b| b[7] == sensor::ST_ANSWER_READY) && len >= MATCH_IMAGE_MIN {
+                (self.log)(&format!("IMAGE prête : {len:#x} o en attente (état 0x07) → lecture + relais 0x65"));
+                return self.read_image_bytes(len.min(sbio_gate::MATCH_IMAGE_TOTAL));
+            }
+            self.s.sleep_ms(20);
+        }
+    }
+
+    /// Status read WITHOUT logging each SPI exchange (for the finger-wait polling loop; the normal `status`/`status_raw`
+    /// log every exchange, which floods the terminal at 50 polls/s).
+    fn status_quiet(&mut self) -> Result<Option<[u8; 16]>, String> {
+        let mut tx = [0u8; sensor::STATUS_XFER_LEN];
+        tx[..7].copy_from_slice(&CMD_STATUS);
+        let r = self.s.xfer(&tx, true).map_err(|e| format!("SPI état : {e}"))?;
+        Self::status_body(&r)
+    }
+
+    /// ÉTAPE 2 — arms the sensor's background scan: sends the `0x40` control frame (sensor layer, `docs/sensor_arm.md`
+    /// §2) then polls the status up to `ARM_WAIT_MS` for the scanning state (body[7] == 0x11). Returns whether the
+    /// sensor reached 0x11. The sensor patch must already be loaded (it is, after the 2 passes). This is a sensor-layer
+    /// control frame, NO SEP write. If it does not reach 0x11, arming is likely SEP-gated (template/bio), which this
+    /// run then reports instead of making the user wait.
+    pub fn arm_scan(&mut self) -> Result<bool, String> {
+        (self.log)(&format!("armement du balayage : trame SPI de contrôle 0x40 {}", hex(&sensor::CMD_START_SCAN)));
+        self.s.xfer(&sensor::CMD_START_SCAN, false).map_err(|e| format!("SPI 0x40 (armement) : {e}"))?;
+        let t0 = self.s.now_ms();
+        let mut last: Option<u8> = None;
+        while self.s.now_ms() - t0 < ARM_WAIT_MS {
+            let st = self.status_quiet()?;
+            let state = st.map(|b| b[7]);
+            if state != last {
+                (self.log)(&format!(
+                    "capteur après 0x40 : état {} corps {}",
+                    state.map_or("??".into(), |s| format!("{s:#04x}")),
+                    st.map_or("—".into(), |b| hex(&b))
+                ));
+                last = state;
+            }
+            if st.is_some_and(|b| b[7] == sensor::ST_SCANNING) {
+                (self.log)("capteur ARMÉ (état 0x11, balayage) — en attente du doigt");
+                return Ok(true);
+            }
+            self.s.sleep_ms(20);
+        }
+        Ok(false)
+    }
+
+    /// Reads `len` bytes of the pending image: ONE full-duplex transfer of the 0x13 read request (11 bytes) followed
+    /// by `len` zero bytes; the image is the reply after the request header. `len` is the sensor-announced length
+    /// (bounded to sbio_gate::MATCH_IMAGE_TOTAL = 0x7200 by the kernel gate on 0x65).
+    fn read_image_bytes(&mut self, len: usize) -> Result<Vec<u8>, String> {
+        if len > sbio_gate::MATCH_IMAGE_TOTAL {
+            return Err(format!("image annoncée {len:#x} o > 0x7200 (refus)"));
+        }
+        let req = sensor::build_read_request(len as u32);
+        let mut tx = vec![0u8; req.len() + len];
+        tx[..req.len()].copy_from_slice(&req);
+        (self.log)(&format!("SPI> lecture image : 0x13 {len:#x} o ({})", hex(&req)));
+        let r = self.s.xfer(&tx, true).map_err(|e| format!("SPI lecture image : {e}"))?;
+        let data = r
+            .get(req.len()..req.len() + len)
+            .ok_or_else(|| format!("image : réponse SPI {} o, trop courte pour {len:#x} o @ {}", r.len(), req.len()))?
+            .to_vec();
+        (self.log)(&format!("SPI< image {:#x} o lus (tête {})", data.len(), hex(&data[..data.len().min(24)])));
+        // DIAGNOSTIC (structure seule, AUCUN contenu bio) : l'image = 12 tranches de 0x980, chacune en-tête
+        // `80 52 NN 80 09 …` (NN = index de bloc). Si notre lecture en UN transfert est correcte, NN doit valoir
+        // 0,1,…,11 ; si NN reste 0 (ou n'incrémente pas), la lecture a besoin des 12 lectures séparées de macOS.
+        if data.len() == sep_proto::gt::IMAGE_LEN {
+            let nns: Vec<u8> = (0..sep_proto::gt::SLICES_PER_IMAGE)
+                .map(|k| data.get(k * sep_proto::gt::SLICE_LEN + 2).copied().unwrap_or(0xff))
+                .collect();
+            let magic_ok = (0..sep_proto::gt::SLICES_PER_IMAGE)
+                .all(|k| data.get(k * sep_proto::gt::SLICE_LEN).copied() == Some(0x80) && data.get(k * sep_proto::gt::SLICE_LEN + 1).copied() == Some(0x52));
+            (self.log)(&format!(
+                "image : 12 tranches de 0x980 — en-têtes 80 52 présents partout={magic_ok} ; index NN par tranche = {nns:?} (attendu 0..11 si la lecture en un bloc est correcte)"
+            ));
+        }
+        Ok(data)
     }
 }
 
@@ -1023,15 +1164,98 @@ pub fn import_catacomb(sep: &mut dyn Sep, log: &mut dyn FnMut(&str), imports: &[
     Verdict::CatacombImported { n: imports.len() }
 }
 
+/// Max wait for the finger during the match probe (reuses the enroll listening budget).
+pub const MATCH_FINGER_TIMEOUT_MS: u64 = LISTEN_MS;
+/// Minimum pending length (bytes) for a sensor "answer ready" (state 0x07) to be treated as a finger IMAGE and read
+/// for 0x65. The real image is 0x7200; residual ready states (e.g. identity, 0x1b bytes) are well below this and are
+/// IGNORED so we never relay a small blob as the image. Tunable once the live image size is confirmed on hardware.
+pub const MATCH_IMAGE_MIN: usize = 0x1000;
+/// How long to wait for the sensor to reach the scanning state (0x11) after the 0x40 arm frame.
+pub const ARM_WAIT_MS: u64 = 2000;
+/// If the sensor does NOT arm (no 0x11), only wait this long for a finger (diagnostic) instead of the full budget.
+pub const ARM_DIAG_WAIT_MS: u64 = 15_000;
+
+/// ÉTAPE 2 — the decisive TOKEN-LESS match probe. Imports the catacomb (uid 501), then runs ONE match attempt and
+/// reads the SEP's verdict. The 0x06 is the marked token-less probe (sbio_gate::build_match_params_probe, carries NO
+/// authorisation context); the 0x65 is the LIVE sensor image (read off the sensor when the finger is pressed, relayed
+/// verbatim); the 0x09 reply is decoded into MATCH / NO MATCH / non-conforming. Fail-closed on every step. REQUIRES A
+/// FINGER. The kernel gate (allow_sbio_match=1) independently enforces the same pass and the token-less 0x06.
+pub fn match_probe<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>, imports: &[Vec<u8>]) -> Verdict {
+    let imported = match import_catacomb(sep, m.log, imports) {
+        Verdict::CatacombImported { n } => n,
+        other => return other,
+    };
+    (m.log)(&format!(
+        "catacombe importée ({imported} blob(s)) → PASSE DE MATCH token-less (étape 2) ; 0x06 = sonde SANS contexte d'autorisation"
+    ));
+    // 0x23 asyncCapture (empty) — begin the attempt.
+    if let Err(e) = sep_cmd(sep, m.log, sbio_gate::OP_ASYNC_CAPTURE, &[]) {
+        return Verdict::Stopped(format!("match 0x23 : {e}"));
+    }
+    // 0x06 _lastImageProcessingParams — the TOKEN-LESS probe (matchFlags 0, no ACM token, auth zone zero).
+    let probe = sbio_gate::build_match_params_probe();
+    if let Err(e) = sep_cmd(sep, m.log, sbio_gate::OP_IMG_PARAMS, &probe) {
+        return Verdict::Stopped(format!("match 0x06 (sonde token-less) : {e}"));
+    }
+    // 0x65 — the LIVE finger image, read off the sensor and relayed verbatim.
+    (m.log)(">>>>>>>>>> POSE LE DOIGT ENRÔLÉ (uid 501) SUR LE CAPTEUR <<<<<<<<<<");
+    let image = match m.read_finger_image(MATCH_FINGER_TIMEOUT_MS) {
+        Ok(i) => i,
+        Err(e) => return Verdict::Stopped(format!("match image capteur (0x65) : {e}")),
+    };
+    let image_bytes = image.len();
+    if let Err(e) = sep_cmd(sep, m.log, sbio_gate::OP_IMAGE, &image) {
+        return Verdict::Stopped(format!("match 0x65 (relais image {image_bytes:#x} o) : {e}"));
+    }
+    // 0x07 image_processing_result_full — image usable?
+    let r07 = match sep_cmd(sep, m.log, sbio_gate::OP_IMG_RESULT, &[]) {
+        Ok(r) => r,
+        Err(e) => return Verdict::Stopped(format!("match 0x07 : {e}")),
+    };
+    let img_result = match r07.get(6..8) {
+        Some([1, 1]) => "image exploitable (01 01)".to_string(),
+        Some([0, 0]) => "image NON exploitable (00 00) — doigt mal posé ?".to_string(),
+        Some(other) => format!("0x07 +0x06 = {other:02x?} (inattendu)"),
+        None => "0x07 réponse courte".to_string(),
+    };
+    (m.log)(&format!("0x07 : {img_result}"));
+    // 0x28 cacheCaptureData — the SEP replies a short TAG 0xff, tolerated by the kernel.
+    if let Err(e) = sep_cmd(sep, m.log, sbio_gate::OP_CACHE_CAPTURE, &[]) {
+        return Verdict::Stopped(format!("match 0x28 : {e}"));
+    }
+    // 0x09 handleMatch — THE VERDICT (match_info_t).
+    let info = match sep_cmd(sep, m.log, sbio_gate::OP_HANDLE_MATCH, &[]) {
+        Ok(r) => r,
+        Err(e) => return Verdict::Stopped(format!("match 0x09 (verdict) : {e}")),
+    };
+    let verdict = match sbio_gate::decode_match_info(&info) {
+        sbio_gate::MatchVerdict::Match { uid } => {
+            format!("MATCH ✓ — le SEP a reconnu le doigt pour uid {uid:#x} SANS jeton ACM (D2/D6 TOMBE : Touch ID natif)")
+        }
+        sbio_gate::MatchVerdict::NoMatch => {
+            "PAS DE MATCH (uid 0xffffffff) — le SEP refuse un match token-less (mur ACM probable) OU doigt non reconnu".to_string()
+        }
+        sbio_gate::MatchVerdict::NonConforming(w) => {
+            return Verdict::Stopped(format!("match_info_t NON conforme ({w}) — fail-closed"));
+        }
+    };
+    (m.log)(&format!("0x09 VERDICT : {verdict}"));
+    // 0x0b commandCancel — close the operation (best effort; a failure here does not change the verdict read).
+    if let Err(e) = sep_cmd(sep, m.log, sbio_gate::OP_CANCEL, &[]) {
+        (m.log)(&format!("match 0x0b (clôture) : {e} (verdict déjà lu, non bloquant)"));
+    }
+    Verdict::MatchProbe { imported, image_bytes, img_result, verdict }
+}
+
 /// Whole J5 run (the caller powers the sensor on before and off after, in every path). `calib` is required (and
 /// checked first) for `Upto::Calib`; the later steps run only after a loaded patch. `imports` holds the catacomb
 /// blobs for `Upto::ImportCatacomb` (empty otherwise).
 pub fn run<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>, upto: Upto, calib: Option<&[u8]>, imports: &[Vec<u8>]) -> Verdict {
-    if matches!(upto, Upto::Calib | Upto::Pass2 | Upto::EnrollStart | Upto::EnrollProbe(_) | Upto::ImportCatacomb) {
+    if matches!(upto, Upto::Calib | Upto::Pass2 | Upto::EnrollStart | Upto::EnrollProbe(_) | Upto::ImportCatacomb | Upto::MatchProbe) {
         match calib.map(check_calib) {
             Some(Ok(())) => {}
             Some(Err(e)) => return Verdict::Stopped(e),
-            None => return Verdict::Stopped("--upto calib|pass2|enroll-start|enroll-probe|import-catacomb sans fichier de calibration".into()),
+            None => return Verdict::Stopped("--upto calib|pass2|enroll-start|enroll-probe|import-catacomb|match-probe sans fichier de calibration".into()),
         }
     }
     let calib = if upto == Upto::Patch { None } else { calib };
@@ -1068,6 +1292,9 @@ pub fn run<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>, upto: Upto, calib:
     if upto == Upto::ImportCatacomb {
         return import_catacomb(sep, m.log, imports);
     }
+    if upto == Upto::MatchProbe {
+        return match_probe(sep, m, imports);
+    }
     if let Upto::EnrollProbe(uid) = upto {
         return enroll_probe(sep, m, uid);
     }
@@ -1087,6 +1314,8 @@ pub fn success(upto: Upto, v: &Verdict) -> bool {
         Upto::EnrollProbe(_) => matches!(v, Verdict::EnrollProbe { decided: true, .. }),
         // Both catacomb blobs pushed and acked.
         Upto::ImportCatacomb => matches!(v, Verdict::CatacombImported { n } if *n == sbio_gate::CATACOMB_IMPORTS),
+        // The match pass ran to the verdict (whatever it is: match, no-match — both are a successful measurement).
+        Upto::MatchProbe => matches!(v, Verdict::MatchProbe { .. }),
     }
 }
 

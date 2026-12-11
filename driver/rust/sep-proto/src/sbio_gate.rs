@@ -30,8 +30,10 @@ pub const MAX_REPLY: usize = 0x10000;
 /// Largest number of SEP -> AP fragments of one reply (MAX_FRAGS of the proven scripts is 16; 0x10000 needs 5).
 pub const MAX_FRAGS: usize = 8;
 /// Largest single-chunk command payload: 0x40 for the init relay, 0x44 for the ONE 0x03 of E-ENROLL-START (68-byte
-/// `enroll_indata_v2_t`, `docs/sbio_enroll.md` §4). Every step still has its EXACT length checked by `check_cmd`.
-pub const MAX_CMD: usize = ENROLL_INDATA_LEN;
+/// `enroll_indata_v2_t`, `docs/sbio_enroll.md` §4), 0x97 for the ÉTAPE-2 match `0x06` probe (token-less
+/// `_lastImageProcessingParams`, `MATCH_PARAMS_LEN`). Every step still has its EXACT length checked by `check_cmd` /
+/// `check_match`, so a larger bound here never loosens a per-step check — it only sizes the single-chunk buffer.
+pub const MAX_CMD: usize = MATCH_PARAMS_LEN;
 /// Calibration blob of 0x5b (c12 `000335/337/339/341_08_A.bin`, identical in 9/9 boots with OOL): length, CRC-32
 /// (checked by the kernel), first bytes. Its sha256 (`d5a6117d…ddda`) is checked by sbiod.
 pub const CALIB_LEN: usize = 0xfc99;
@@ -569,6 +571,175 @@ pub fn check_catacomb(done: usize, op: u8, payload: &[u8]) -> Result<&'static St
     Ok(&LOAD_CATACOMB)
 }
 
+// --- MATCH probe pass 0x08 (kernel parameter allow_sbio_match=1), docs/match_pass_wire.md ----------------------
+// The decisive étape-2 test: a SINGLE auto-match attempt on the imported catacomb (uid 501), TOKEN-LESS, to read the
+// SEP's verdict. One attempt is enough to measure (a refusal is itself the measurement). Pass, in order (wire sizes
+// are CHARGE only, excluding the 0x1c OOL header):
+//   0x23 asyncCapture (empty / empty ack)
+//   0x06 imgParams (0x97-byte PROBE, NO ACM token: see check_match_params_probe / empty ack)
+//   0x65 image (the LIVE sensor image, opaque, total 0x7200, AP->SEP fragmented like 0x5b / empty ack)
+//   0x07 imgResult (empty / 0xc0 image_processing_result_full, +0x06..07 = 01 01 usable)
+//   0x28 cacheCaptureData (empty / short TAG 0xff reply, size unknown -> taken RAW, tolerated, never a Halt)
+//   0x09 handleMatch (empty / 0xca2 match_info_t: +0x00 uid or 0xffffffff, +0x04 16-byte template id) = THE VERDICT
+//   0x0b commandCancel (empty / empty ack) = closes the operation
+// Everything is a marked PROBE / pure relay: the 0x06 carries NO authorisation context (proven by the 4 conditions
+// of check_match_params_probe), the 0x65 is the sensor's own image (never invented), the 0x09 reply is parsed for the
+// verdict only. No SAVE is expected (save_ack=0 -> Halt on any SAVE). WRITE CLASS NEVER TESTED: 1st run = go Albert.
+
+pub const OP_ASYNC_CAPTURE: u8 = 0x23;
+pub const OP_IMG_PARAMS: u8 = 0x06;
+pub const OP_IMAGE: u8 = 0x65;
+pub const OP_IMG_RESULT: u8 = 0x07;
+pub const OP_CACHE_CAPTURE: u8 = 0x28;
+pub const OP_HANDLE_MATCH: u8 = 0x09;
+pub const OP_CANCEL: u8 = 0x0B;
+
+/// `_lastImageProcessingParams` charge length of the TOKEN-LESS auto-match form (0x97; the 0xa7 form carries a 16-byte
+/// ACM token at +0x97). docs/match_pass_wire.md §2.
+pub const MATCH_PARAMS_LEN: usize = 0x97;
+/// matchFlags offset (+0x00): bit3 (0x08) set = an ACM token is present at +0x97. A token-less probe has it clear.
+pub const MATCH_FLAGS_OFF: usize = 0x00;
+pub const MATCH_FLAGS_TOKEN_BIT: u32 = 0x08;
+/// firstImage flag (+0x07): 1 on the first attempt (source: trace C8). Non-auth session flag.
+pub const MATCH_FIRSTIMAGE_OFF: usize = 0x07;
+/// ACM context length (+0x93, u32): 0 for a token-less probe (no 16-byte block at +0x97).
+pub const MATCH_ACM_LEN_OFF: usize = 0x93;
+/// Authorisation zone that MUST be all-zero for a probe to carry no authorisation context (+0x4c..+0x96 inclusive).
+pub const MATCH_AUTH_ZONE: core::ops::Range<usize> = 0x4C..0x97;
+/// The live sensor image relayed in 0x65 (12 x 0x980, docs/match_pass_wire.md §4 / gt::IMAGE_LEN).
+pub const MATCH_IMAGE_TOTAL: usize = crate::gt::IMAGE_LEN;
+/// `match_info_t` reply length of 0x09 (docs/match_pass_wire.md §3).
+pub const MATCH_INFO_LEN: usize = 0xCA2;
+/// `image_processing_result_full` reply length of 0x07.
+pub const IMG_RESULT_LEN: usize = 0xC0;
+/// match_info_t fields read for the verdict (and ONLY these): uid at +0x00, 16-byte template id at +0x04.
+pub const MATCH_UID_OFF: usize = 0x00;
+pub const MATCH_TEMPLATE_ID: core::ops::Range<usize> = 0x04..0x14;
+pub const MATCH_NO_MATCH_UID: u32 = 0xFFFF_FFFF;
+
+/// Builds the TOKEN-LESS auto-match PROBE `_lastImageProcessingParams` (0x97 bytes). Only two bytes are non-zero, both
+/// sourced, non-authorisation: matchFlags (+0x00) = 0 (auto-match, no ACM token, `source: kext`) and firstImage
+/// (+0x07) = 1 (first attempt, `source: trace` C8). The whole authorisation zone (+0x4c..+0x96) and the ACM length
+/// (+0x93) stay 0 -> no authorisation context is carried. This is a MARKED PROBE (macOS emits the 0xa7 token form),
+/// never a forged valid credential: we measure whether the SEP accepts a token-less match, we do not bypass a gate.
+pub fn build_match_params_probe() -> [u8; MATCH_PARAMS_LEN] {
+    let mut b = [0u8; MATCH_PARAMS_LEN];
+    b[MATCH_FIRSTIMAGE_OFF] = 1;
+    b
+}
+
+/// Kernel gate on the 0x06 probe: EXACT 0x97 length, matchFlags bit3 clear (no ACM token flagged), ACM length (+0x93)
+/// = 0, and the authorisation zone (+0x4c..+0x96) all-zero. These four conditions PROVE the frame carries no
+/// authorisation context (docs/match_pass_wire.md §2). It does NOT pin every byte (firstImage etc. are free session
+/// flags): it pins the ABSENCE of a credential, which is the invariant that matters.
+pub fn check_match_params_probe(b: &[u8]) -> Result<()> {
+    if b.len() != MATCH_PARAMS_LEN {
+        return Err(Error::Unexpected("match 0x06 probe: length != 0x97 (not the token-less form)"));
+    }
+    let flags = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+    if flags & MATCH_FLAGS_TOKEN_BIT != 0 {
+        return Err(Error::Unexpected("match 0x06 probe: matchFlags bit3 set (ACM token flagged) - must be token-less"));
+    }
+    let acm_len = u32::from_le_bytes([b[0x93], b[0x94], b[0x95], b[0x96]]);
+    if acm_len != 0 {
+        return Err(Error::Unexpected("match 0x06 probe: ACM context length (+0x93) != 0"));
+    }
+    if b[MATCH_AUTH_ZONE].iter().any(|&x| x != 0) {
+        return Err(Error::Unexpected("match 0x06 probe: authorisation zone (+0x4c..+0x96) not all zero"));
+    }
+    Ok(())
+}
+
+/// The ordered MATCH probe pass (one attempt + close). 0x06 payload is pinned by `check_match_params_probe`; 0x65 is
+/// the opaque live image (frag_in, bounded to 0x7200); 0x28's reply is a short TAG 0xff taken raw (kernel: identity
+/// `OP_CACHE_CAPTURE`), never a Halt.
+// Reply bounds of the diagnostic steps (0x07/0x28/0x09) are LARGE (0..MAX_REPLY): in the token-less probe context the
+// SEP does NOT return the macOS sizes (run #5 2026-12-11: 0x07 replied TAG 0xff, 0x28 replied TAG 0xfc with a non-empty
+// total). The gate's job is opcode ORDER + the token-less 0x06 + the image bound + no SAVE; the reply SIZES of these
+// steps are not an invariant to pin (MAX_REPLY still caps the buffer). sbiod parses 0x09 with `decode_match_info`
+// (checks the 0xca2 shape itself); 0x07/0x28 replies are captured and logged, not required to be a fixed size.
+pub static MATCH_SEQUENCE: [Step; 7] = [
+    step(OP_ASYNC_CAPTURE, "asyncCapture", 0, Some(&[]), (0, 0)),
+    Step { op: OP_IMG_PARAMS, name: "imgParams", cmd_len: MATCH_PARAMS_LEN, cmd_fixed: None, frag_in: false, reply_min: 0, reply_max: 0 },
+    Step { op: OP_IMAGE, name: "image", cmd_len: 0, cmd_fixed: None, frag_in: true, reply_min: 0, reply_max: 0 },
+    step(OP_IMG_RESULT, "imgResult", 0, Some(&[]), (0, MAX_REPLY)),
+    step(OP_CACHE_CAPTURE, "cacheCapture", 0, Some(&[]), (0, MAX_REPLY)),
+    step(OP_HANDLE_MATCH, "handleMatch", 0, Some(&[]), (0, MAX_REPLY)),
+    step(OP_CANCEL, "commandCancel", 0, Some(&[]), (0, 0)),
+];
+pub const MATCH_STEPS: usize = 7;
+
+/// Gate of one MATCH-probe command (kernel parameter `allow_sbio_match=1`, only once the catacomb import is finished).
+/// `next` = steps already accepted (0..MATCH_STEPS). Admits ONLY the ordered `MATCH_SEQUENCE`: exact opcode at its
+/// rank, the 0x06 pinned token-less (check_match_params_probe), the 0x65 a non-empty opaque image of at most 0x7200
+/// bytes (fits the fragment path), every other step a fixed empty command. Any deviation -> fail-closed.
+pub fn check_match(next: usize, op: u8, payload: &[u8]) -> Result<&'static Step> {
+    let s = MATCH_SEQUENCE.get(next).ok_or(Error::Unexpected("match pass: sequence finished"))?;
+    if s.op != op {
+        return Err(Error::Unexpected("match pass: opcode out of order or not whitelisted"));
+    }
+    match op {
+        OP_IMG_PARAMS => {
+            check_match_params_probe(payload)?;
+        }
+        OP_IMAGE => {
+            if payload.is_empty() {
+                return Err(Error::Unexpected("match pass: empty image (0x65)"));
+            }
+            if payload.len() > MATCH_IMAGE_TOTAL {
+                return Err(Error::Unexpected("match pass: image (0x65) longer than 0x7200"));
+            }
+            if payload.len() > MAX_CMD_IN || payload.len().div_ceil(OOL_MAX_CHUNK) > CALIB_FRAGS {
+                return Err(Error::Unexpected("match pass: image (0x65) needs more than the maximum number of fragments"));
+            }
+        }
+        _ => {
+            if s.cmd_len != payload.len() {
+                return Err(Error::Unexpected("match pass: payload length differs from the whitelisted one"));
+            }
+            if s.cmd_fixed.is_some_and(|f| f != payload) {
+                return Err(Error::Unexpected("match pass: payload differs from the fixed (empty) one"));
+            }
+        }
+    }
+    Ok(s)
+}
+
+/// True if `s` is one of the MATCH_SEQUENCE steps (used by the kernel to tolerate a `TAG 0xff` reply on a match step
+/// as a raw, benign terminator — the SEP answers 0xff to 0x28, and may to 0x07/0x09 — instead of Halting, so the pass
+/// reaches the verdict and the error code is captured).
+pub fn is_match_step(s: &Step) -> bool {
+    MATCH_SEQUENCE.iter().any(|m| core::ptr::eq(m, s))
+}
+
+/// Verdict read from the 0x09 `match_info_t` reply (docs/match_pass_wire.md §3). Only uid (+0x00) and the 16-byte
+/// template id (+0x04) are read; the ~3200 bytes of image metadata are NEVER decoded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MatchVerdict {
+    /// uid positive AND template id non-zero: the SEP matched the finger to that uid.
+    Match { uid: u32 },
+    /// uid 0xffffffff AND template id all-zero: no match.
+    NoMatch,
+    /// Any other shape (wrong length, or an incoherent uid/id mix): non-conforming -> fail-closed.
+    NonConforming(&'static str),
+}
+
+/// Decodes a `match_info_t` reply into a 3-state verdict. Fail-closed: a reply that is not exactly 0xca2 bytes, or
+/// whose uid/template-id do not agree, is `NonConforming` (the caller must STOP, not guess).
+pub fn decode_match_info(b: &[u8]) -> MatchVerdict {
+    if b.len() != MATCH_INFO_LEN {
+        return MatchVerdict::NonConforming("match_info_t length != 0xca2");
+    }
+    let uid = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+    let id_nonzero = b[MATCH_TEMPLATE_ID].iter().any(|&x| x != 0);
+    match (uid, id_nonzero) {
+        (MATCH_NO_MATCH_UID, false) => MatchVerdict::NoMatch,
+        (MATCH_NO_MATCH_UID, true) => MatchVerdict::NonConforming("no-match uid but non-zero template id"),
+        (_, true) => MatchVerdict::Match { uid },
+        (_, false) => MatchVerdict::NonConforming("positive uid but zero template id"),
+    }
+}
+
 // --- records of /dev/sep_sbio (little-endian) -----------------------------------------------------------------
 /// "SBR1".
 pub const MAGIC: u32 = 0x3152_4253;
@@ -924,5 +1095,84 @@ mod tests {
         let n = build_packet(OP_HELLO, &[1, 0, 0, 0], &mut a).unwrap();
         assert_eq!(n, 0x20);
         assert_eq!((a[0], a[4], a[0x14], a[0x18], a[0x1c]), (1, 4, 0x73, 4, 1));
+    }
+
+    #[test]
+    fn match_params_probe_is_token_less() {
+        let p = build_match_params_probe();
+        assert_eq!(p.len(), MATCH_PARAMS_LEN); // 0x97, the token-less form
+        assert_eq!(p[MATCH_FIRSTIMAGE_OFF], 1); // first attempt (source: trace)
+        assert_eq!(u32::from_le_bytes([p[0], p[1], p[2], p[3]]), 0); // matchFlags 0 -> bit3 clear, no token
+        assert_eq!(u32::from_le_bytes([p[0x93], p[0x94], p[0x95], p[0x96]]), 0); // ACM length 0
+        assert!(p[MATCH_AUTH_ZONE].iter().all(|&x| x == 0)); // authorisation zone empty
+        assert!(check_match_params_probe(&p).is_ok());
+    }
+
+    #[test]
+    fn match_params_probe_rejects_any_authorisation_context() {
+        // Wrong length (the 0xa7 token form) is refused by the probe gate.
+        assert!(check_match_params_probe(&[0u8; 0xa7]).is_err());
+        // matchFlags bit3 set (token flagged).
+        let mut p = build_match_params_probe();
+        p[0] = 0x08;
+        assert!(check_match_params_probe(&p).is_err());
+        // Non-zero ACM length.
+        let mut p = build_match_params_probe();
+        p[0x93] = 1;
+        assert!(check_match_params_probe(&p).is_err());
+        // A byte set anywhere in the authorisation zone.
+        let mut p = build_match_params_probe();
+        p[0x4c] = 1;
+        assert!(check_match_params_probe(&p).is_err());
+        let mut p = build_match_params_probe();
+        p[0x96] = 1;
+        assert!(check_match_params_probe(&p).is_err());
+    }
+
+    #[test]
+    fn match_sequence_gate_walks_in_order() {
+        // Each step is admitted only at its rank, with the right opcode.
+        let ops: [u8; MATCH_STEPS] = [0x23, 0x06, 0x65, 0x07, 0x28, 0x09, 0x0b];
+        for (i, &op) in ops.iter().enumerate() {
+            assert_eq!(MATCH_SEQUENCE[i].op, op);
+        }
+        assert!(check_match(0, 0x23, &[]).is_ok());
+        assert!(check_match(1, 0x06, &build_match_params_probe()).is_ok());
+        assert!(check_match(2, 0x65, &[0xa5u8; 0x100]).is_ok()); // opaque image, <= 0x7200
+        assert!(check_match(2, 0x65, &[0xa5u8; MATCH_IMAGE_TOTAL]).is_ok()); // exactly 0x7200
+        assert!(check_match(3, 0x07, &[]).is_ok());
+        assert!(check_match(4, 0x28, &[]).is_ok());
+        assert!(check_match(5, 0x09, &[]).is_ok());
+        assert!(check_match(6, 0x0b, &[]).is_ok());
+        // Out of order / out of range / wrong payload -> refused.
+        assert!(check_match(0, 0x06, &build_match_params_probe()).is_err()); // 0x06 not at rank 0
+        assert!(check_match(MATCH_STEPS, 0x23, &[]).is_err()); // past the end
+        assert!(check_match(2, 0x65, &[]).is_err()); // empty image
+        assert!(check_match(2, 0x65, &[0xa5u8; MATCH_IMAGE_TOTAL + 1]).is_err()); // image too long
+        assert!(check_match(0, 0x23, &[0]).is_err()); // 0x23 must be empty
+    }
+
+    #[test]
+    fn match_info_verdict_three_states() {
+        // Length check.
+        assert_eq!(decode_match_info(&[0u8; 0x10]), MatchVerdict::NonConforming("match_info_t length != 0xca2"));
+        // No match: uid 0xffffffff, template id zero.
+        let mut b = vec![0u8; MATCH_INFO_LEN];
+        b[0..4].copy_from_slice(&0xffff_ffffu32.to_le_bytes());
+        assert_eq!(decode_match_info(&b), MatchVerdict::NoMatch);
+        // Match: positive uid, non-zero template id.
+        let mut b = vec![0u8; MATCH_INFO_LEN];
+        b[0..4].copy_from_slice(&0x1f5u32.to_le_bytes());
+        b[4] = 0x11;
+        assert_eq!(decode_match_info(&b), MatchVerdict::Match { uid: 0x1f5 });
+        // Incoherent: positive uid but zero id -> non-conforming.
+        let mut b = vec![0u8; MATCH_INFO_LEN];
+        b[0..4].copy_from_slice(&0x1f5u32.to_le_bytes());
+        assert!(matches!(decode_match_info(&b), MatchVerdict::NonConforming(_)));
+        // Incoherent: no-match uid but non-zero id -> non-conforming.
+        let mut b = vec![0u8; MATCH_INFO_LEN];
+        b[0..4].copy_from_slice(&0xffff_ffffu32.to_le_bytes());
+        b[4] = 1;
+        assert!(matches!(decode_match_info(&b), MatchVerdict::NonConforming(_)));
     }
 }

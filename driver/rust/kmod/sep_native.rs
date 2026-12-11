@@ -208,6 +208,10 @@ kernel::module_platform_driver! {
             default: 0,
             description: "J31 LoadCatacomb import (needs allow_sbio_params=3, allow_sbio_relay=1, allow_sbio_bio=0, allow_sks=0): 0 (default) = nothing; 1 = once the 2nd pass is finished (relay.next >= LIMIT_PASS2), admit up to two 0x6d LoadCatacomb commands written by userspace (AP->SEP, fragmented like 0x5b), in order (uid 0xffffffff then the user uid), each a structurally valid LTFC blob (magic/version 0x0a/uid/size checked by sbio_gate::check_catacomb; body NEVER interpreted), reply = the SEP's empty < fc TYPE 0x6d ack; NO other opcode is EVER admitted (the surrounding macOS boot queries 0x7c/0x6b/0x79/0x54/... are not emitted: their framing is not VU), never EP 0x12, no finger. WRITE CLASS NEVER TESTED ON HARDWARE: 1st run = go Albert, power-cycle = Albert",
         },
+        allow_sbio_match: u32 {
+            default: 0,
+            description: "ÉTAPE 2 MATCH probe (needs allow_catacomb=1, allow_sbio_params=3, allow_sbio_relay=1, allow_sbio_bio=0, allow_sks=0): 0 (default) = nothing; 1 = once the TWO 0x6d catacomb imports are acked (relay.cat_done >= CATACOMB_IMPORTS), admit the ordered MATCH probe pass of sbio_gate::MATCH_SEQUENCE written by userspace: 0x23 (empty), 0x06 (0x97-byte TOKEN-LESS probe pinned by check_match_params_probe: matchFlags bit3 clear, ACM length +0x93 = 0, auth zone +0x4c..+0x96 all zero -> carries NO authorisation context), 0x65 (the LIVE sensor image, opaque, <= 0x7200, AP->SEP fragmented like 0x5b), 0x07 (empty -> 0xc0), 0x28 (empty -> short TAG 0xff taken raw, tolerated, never a Halt), 0x09 (empty -> 0xca2 match_info_t = THE VERDICT, read by sbiod via decode_match_info: uid or 0xffffffff), 0x0b (empty, closes the operation). ONE attempt (a refusal is itself the measurement). NO SAVE is expected (save_ack=0 -> Halt on any SAVE). NEVER EP 0x12, never a forged credential. WRITE CLASS NEVER TESTED ON HARDWARE: 1st run = go Albert, finger = Albert, power-cycle = Albert",
+        },
         scrd_acm_uid: u32 {
             default: 0,
             description: "J20-A (allow_sks=12) scrd ContextCreate session UID put in the 12-byte frame (VU acm_token.md §13: CreateCredentialSet reads uid = *(u32 LE); the 8-byte no-UID frame returned SEP error 94). 0 (default) = reuse the uid of the get_capabilities request (our account, e.g. 1000); non-zero = override (e.g. 502 to try the captured-macOS session uid). Only consulted at allow_sks=12.",
@@ -424,6 +428,10 @@ mod drv {
     /// allow_sbio_bio=0, allow_sks=0 (vérifié au probe).
     fn param_allow_catacomb() -> u32 {
         *crate::module_parameters::allow_catacomb.value_ref()
+    }
+    /// Étape 2 (MATCH probe 0x08) : 0 ou 1 ; exige allow_catacomb=1 (gate activée une fois les 2 imports acquittés).
+    fn param_allow_sbio_match() -> u32 {
+        *crate::module_parameters::allow_sbio_match.value_ref()
     }
 
     /// J7a : 0, 1 ou 2 (J9a) ; autre valeur refusée au probe ; ≥ 1 exige allow_sbio=1, sbio_open=1, allow_sbio_relay=0.
@@ -852,6 +860,9 @@ mod drv {
         /// J31 (allow_catacomb=1) : imports LoadCatacomb 0x6d déjà acquittés (0, 1 ou 2). Gouverne `check_catacomb`
         /// une fois la 2e passe finie (`next >= LIMIT_PASS2`) ; reste 0 sans allow_catacomb.
         cat_done: usize,
+        /// Étape-2 (allow_sbio_match=1) : indice de la prochaine étape admise dans `sbio_gate::MATCH_SEQUENCE`, une
+        /// fois l'import catacombe fini (`cat_done >= CATACOMB_IMPORTS`). Reste 0 sans allow_sbio_match.
+        match_next: usize,
         txn: Option<Txn>,
         counter: CounterChecker,
         /// Réponse réassemblée (préallouée à MAX_REPLY au probe) ; `reply` = mot final, en attente de lecture.
@@ -1313,6 +1324,7 @@ mod drv {
                 relay: Relay {
                     next: 0,
                     cat_done: 0,
+                    match_next: 0,
                     txn: None,
                     counter: CounterChecker::new(),
                     buf: relay_buf,
@@ -1977,6 +1989,35 @@ mod drv {
             if core.relay.txn.as_ref().is_some_and(|t| t.bio && t.sent && !t.done) {
                 return self.on_bio_answer(core, w, raw);
             }
+            // Étape 2, passe de match : le SEP peut répondre un `TAG=0xff` sur une étape de match (VU : 0x28 bénin,
+            // docs/match_pass_wire.md §1 ; observé aussi sur 0x07 au run du 2026-12-11). On le prend en TERMINATEUR
+            // BRUT de l'étape (pas de réassemblage), on CAPTURE le code d'erreur GT (OOL +0x10), on le journalise, et on
+            // POURSUIT la passe jusqu'au verdict 0x09 — au lieu de Halter, ce qui masquerait le verdict. Compteur GT
+            // journalisé, pas de Halted (comme le 0x03). Toute autre réponse (ni 0xff ni le GT attendu) retombe dans la
+            // porte normale ci-dessous (Halt si inattendue).
+            if core.relay.txn.as_ref().is_some_and(|t| {
+                t.sent && !t.done && !t.want_more && !t.want_next && w.tag == gt::TAG_FF && w.ty == t.step.op
+                    && sbio_gate::is_match_step(t.step)
+            }) {
+                if let Err(f) = core.relay.counter.check(&Msg::new(0, Dir::ToAp, w)) {
+                    dev_warn!(self.dev, "sbio match : réponse 0xff viole le compteur GT ({:?}) : journalisé, pas de Halted\n", f);
+                }
+                // Code d'erreur GT à OOL B +0x10 (convention biometrickit_protocol §c), pour le diagnostic.
+                let mut code = 0u32;
+                if let Some((_, b8)) = self.sbio_ool.as_ref() {
+                    let mut buf = [0u8; 4];
+                    self.read_b8_at(b8, gt::GT_ERR_CODE_OFF, &mut buf);
+                    code = u32::from_le_bytes(buf);
+                    self.dump_b8(b8, "B8 à la réponse 0xff d'une étape de match");
+                }
+                let Some(t) = core.relay.txn.as_mut() else { return };
+                let name = t.step.name;
+                t.done = true;
+                t.got = 0;
+                t.last = w;
+                dev_warn!(self.dev, "sbio relais < {} ({:#04x}) TAG 0xff : erreur GT code {:#010x} (OOL +0x10) — capturé, poursuite de la passe\n", name, w.ty, code);
+                return;
+            }
             // Envoi fragmenté en cours (0x5b) : seul `< fe` est admis tant que tous les fragments ne sont pas partis
             // (un `< fc` précoce = refus du SEP → Halted) ; ensuite la réponse normale (`< fc`).
             let sending = core.relay.txn.as_ref().is_some_and(|t| t.sent_in < t.frags_in);
@@ -2078,6 +2119,22 @@ mod drv {
                 let src = b8.as_ptr().cast::<u8>();
                 for (i, x) in dst[..n].iter_mut().enumerate() {
                     *x = core::ptr::read_volatile(src.add(i));
+                }
+            }
+        }
+
+        /// Lit `dst.len()` octets de B8 à partir de l'offset `off` (diagnostic : code d'erreur GT à +0x10). Ne lit rien
+        /// si `off + dst.len()` dépasse B8.
+        fn read_b8_at(&self, b8: &Ool, off: usize, dst: &mut [u8]) {
+            dma_rmb();
+            if off.checked_add(dst.len()).is_none_or(|e| e > b8.len()) {
+                return;
+            }
+            // SAFETY: `off + dst.len() <= b8.len()` (contrôlé) ; `b8` vivant. Lecture volatile, jamais interprétée.
+            unsafe {
+                let src = b8.as_ptr().cast::<u8>();
+                for (i, x) in dst.iter_mut().enumerate() {
+                    *x = core::ptr::read_volatile(src.add(off + i));
                 }
             }
         }
@@ -5762,8 +5819,14 @@ mod drv {
             // J31 : une fois la 2e passe finie (next >= LIMIT_PASS2) et allow_catacomb=1, la porte catacombe admet
             // UNIQUEMENT les 0x6d LoadCatacomb (frag_in), dans l'ordre, structure LTFC pinée ; tout le reste est
             // refusé (fail-closed). Sinon, la porte habituelle (relais capteur / bio).
-            let catacomb = param_allow_catacomb() != 0 && core.relay.next >= sbio_gate::LIMIT_PASS2;
-            let gated = if catacomb {
+            // Étape 2 : une fois les 2 imports catacombe acquittés (cat_done >= CATACOMB_IMPORTS) et allow_sbio_match=1,
+            // la porte de match admet UNIQUEMENT la passe ordonnée MATCH_SEQUENCE (fail-closed). Elle a priorité sur la
+            // porte catacombe (qui n'admet plus rien après les 2 imports de toute façon).
+            let match_mode = param_allow_sbio_match() != 0 && core.relay.cat_done >= sbio_gate::CATACOMB_IMPORTS;
+            let catacomb = !match_mode && param_allow_catacomb() != 0 && core.relay.next >= sbio_gate::LIMIT_PASS2;
+            let gated = if match_mode {
+                sbio_gate::check_match(core.relay.match_next, op, payload)
+            } else if catacomb {
                 sbio_gate::check_catacomb(core.relay.cat_done, op, payload)
             } else {
                 sbio_gate::check_next(core.relay.next, relay_limit(), param_sbio_bio(), op, payload)
@@ -5876,6 +5939,12 @@ mod drv {
             // J31 : un import catacombe acquitté avance le compteur d'imports (borne la porte à deux 0x6d).
             if core::ptr::eq(step, &sbio_gate::LOAD_CATACOMB) {
                 core.relay.cat_done += 1;
+            }
+            // Étape 2 : si cette commande a été admise par la PORTE DE MATCH (match_mode capturé à l'admission, AVANT
+            // que le 2e 0x6d n'incrémente cat_done), elle est une étape de MATCH_SEQUENCE → avance le compteur de passe.
+            // (On n'utilise PAS cat_done ici : juste après le 2e import cat_done vaut 2 mais ce 0x6d n'est PAS un match.)
+            if match_mode {
+                core.relay.match_next += 1;
             }
             core.relay.reply = Some(t.last);
             core.relay.reply_kind = if t.bio { KIND_BIO_REPLY } else { KIND_REPLY };
@@ -7067,10 +7136,12 @@ mod drv {
                 || param_allow_catacomb() > 1
                 || (param_allow_catacomb() != 0
                     && (param_sbio_params() != 3 || !param_allow_relay() || param_sbio_bio() != 0 || param_allow_sks() != 0))
+                || param_allow_sbio_match() > 1
+                || (param_allow_sbio_match() != 0 && param_allow_catacomb() == 0)
             {
                 dev_err!(
                     pdev,
-                    "allow_xart exige allow_boot=1, allow_xart_save_ack et allow_sbio exigent allow_xart=1, allow_sbio_relay exige allow_sbio=1, allow_sbio_params (0 à 3) exige allow_sbio_relay=1, sbio_open vaut 0 ou 1, allow_sbio_bio (0 ou 1) exige allow_sbio_params=3, allow_catacomb (0 ou 1) exige allow_sbio_params=3 allow_sbio_relay=1 allow_sbio_bio=0 allow_sks=0 : refus\n"
+                    "allow_xart exige allow_boot=1, allow_xart_save_ack et allow_sbio exigent allow_xart=1, allow_sbio_relay exige allow_sbio=1, allow_sbio_params (0 à 3) exige allow_sbio_relay=1, sbio_open vaut 0 ou 1, allow_sbio_bio (0 ou 1) exige allow_sbio_params=3, allow_catacomb (0 ou 1) exige allow_sbio_params=3 allow_sbio_relay=1 allow_sbio_bio=0 allow_sks=0, allow_sbio_match (0 ou 1) exige allow_catacomb=1 : refus\n"
                 );
                 return Err(EINVAL);
             }

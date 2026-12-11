@@ -15,6 +15,12 @@ pub const HEADER_LEN: usize = 7;
 pub const CMD_WAKE: [u8; 7] = [0x80, 0x78, 0x00, 0x07, 0x00, 0x00, 0x00];
 pub const CMD_IDENTITY: [u8; 7] = [0x80, 0x70, 0x00, 0x07, 0x00, 0x00, 0x00];
 pub const CMD_STATUS: [u8; 7] = [0x80, 0x10, 0x00, 0x07, 0x00, 0x00, 0x00];
+/// Control frames of the SAME short "clear" class as wake/status/identity (`docs/sensor_arm.md` §2, VU C20): the
+/// sensor leaves the idle state (0x00) for scanning (0x11) AFTER the `0x40` control frame, and stops (back to idle)
+/// after `0x30`. These are sensor-layer frames (NOT the mailbox EP 0x08 opcode 0x40 IsXARTAvailable — a different
+/// 0x40). `source: trace` (C20) + DÉDUIT emittable by the AP like CMD_WAKE; requires the sensor patch loaded first.
+pub const CMD_START_SCAN: [u8; 7] = [0x80, 0x40, 0x00, 0x07, 0x00, 0x00, 0x00];
+pub const CMD_STOP_SCAN: [u8; 7] = [0x80, 0x30, 0x00, 0x07, 0x00, 0x00, 0x00];
 /// Sensor identity read under macOS, m1n1 and Linux.
 pub const IDENTITY_J314C: [u8; 27] = [
     0x80, 0xd4, 0x00, 0x1b, 0x00, 0x00, 0x00, 0x00, 0x70, 0x02, 0x19, 0xc0, 0x5c, 0x0f, 0xd2, 0xaa, 0x34, 0x9a, 0x81,
@@ -64,6 +70,10 @@ pub const ST_IDENTITY_READ: [u8; 9] = ST_POWER_ON_2;
 /// Status byte 0 (frame byte 7) when an answer is pending; only then do bytes 5-6 hold its length (at rest they read
 /// `52 33`).
 pub const ST_ANSWER_READY: u8 = 0x07;
+/// Scanning / finger states of the state byte (body[7]), VU C20 (`docs/sensor_arm.md` §2): 0x00 idle, 0x11 armed and
+/// scanning (`11 02 21 80 04 …`, the ~0.5 s heartbeat waiting for a finger), 0x13 finger detected.
+pub const ST_SCANNING: u8 = 0x11;
+pub const ST_FINGER: u8 = 0x13;
 
 /// Frame 0x55 carrying `blob` (+ CRC). Totals < 0x100 only (1st pass: 0x40, 0x49; 2nd pass also 0x4d, 0x56).
 pub fn build_param_frame(blob: &[u8], out: &mut [u8]) -> Result<usize> {
