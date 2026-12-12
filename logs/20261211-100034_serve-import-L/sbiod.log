@@ -1,0 +1,2 @@
+1796979647.271 STOP : bufsiz de spidev : No such file or directory (os error 2)
+sbiod preflight rc=2 : capteur/relais indisponible (voir /home/albert/Desktop/sep-touchid/logs/20261211-100034_serve-import-L/sbiod_preflight.out)

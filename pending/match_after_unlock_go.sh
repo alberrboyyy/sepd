@@ -80,7 +80,7 @@ J5=${J5:-/home/albert/kbuild/routeb}
 WANT_KO_SHA=${J5_KO_SHA:-00b47daedafdae9c7a402bf1469fc8e7f966da87957a0cb05fa50bd8c6b7d958}
 WANT_SBIOD_SHA=20bb4ebc3d0ea00d597c3790e1bee73d3bbe98f43fb53dbfaa0bccf57b1bff0e   # sbiod (run --upto match-probe)
 WANT_SKS_SHA=a0707dabf8c59cc5f5a2054134a8da35e48a92e9c12de85a0a720a888fe92770     # sks_setenv (run --unlock)
-STORE=/home/albert/mac-store-L2                 # époque xART macOS L (servie VERBATIM par sepd, EP 0x13)
+STORE=/home/albert/mac-store-L3                 # époque xART macOS L (servie VERBATIM par sepd, EP 0x13)
 STORE_CAT=/home/albert/mac-catacomb-L           # catacombe LTFC de L (importée par sbiod, EP 0x08, 0x6d)
 CALIB=${CALIB:-$J5/calib_c12.bin}               # calibration capteur (sha vérifié par sbiod : CALIB_SHA256 d5a6117d…)
 OS_UUID_FILE="$STORE/os_uuid"
@@ -98,8 +98,8 @@ HANDLE_Y=${HANDLE_Y:-1}
 INSMOD_ARGS="allow_boot=1 allow_xart=1 allow_xart_save_ack=0 allow_sbio=1 allow_sbio_relay=1 sbio_open=1 allow_sbio_params=3 allow_catacomb=1 allow_sbio_match=1 allow_sbio_bio=0 allow_sks=20"
 
 # sha256 ÉPINGLÉS des 2 masters xART de L2 — double garde en plus de $STORE/SHA256SUMS.
-WANT_M1_SHA=47fb55fdf09e7d31ff5a101a18b50a93435c2819f63e01bb8a9334e055b74f18
-WANT_M2_SHA=7d8d606a2063e151b70050ebef8675d78e02a67803f629cd80c9bfbd5fa83994
+WANT_M1_SHA=0fc197fefb4631ac6bd05a5cd70cfb5c6d2f749b5b671837896018e42eab4788
+WANT_M2_SHA=351e1e81b83d1f434ae81cef12417eb9acd2a0d82e857bb7c88e505542a21e2f
 # sha256 ÉPINGLÉS des 3 fichiers catacombe de L — double garde en plus de $STORE_CAT/SHA256SUMS.
 WANT_CAT_NONE_SHA=4a9d6b6ca84126a34e8467ba8ded7f03db66d0e1d7e9ee8f77b62aba2c6d81d8
 WANT_CAT_501_SHA=3fbc9b838b1548fb78e956d438b0d1ada88b6ee855c7369b499a046347eea141
