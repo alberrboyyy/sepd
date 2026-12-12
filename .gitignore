@@ -12,3 +12,12 @@ xart_store_*/
 # clangd (chemins propres à la machine)
 driver/linux/compile_commands.json
 driver/linux/.clangd
+# artefacts de build kernel (régénérés par build_kernel.sh / make -C driver/linux)
+driver/linux/*.o
+driver/linux/*.ko
+driver/linux/*.mod
+driver/linux/*.mod.c
+driver/linux/*.cmd
+driver/linux/*.dtbo
+driver/linux/Module.symvers
+driver/linux/modules.order
