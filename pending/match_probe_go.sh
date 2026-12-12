@@ -57,6 +57,17 @@
 #   169147c43122f3b1102dbdb0b852545928b1ae387c430d497333fd0db4623189, déployé sous $J5) ; (2) sbiod buildé sous $J5
 #   (celui de driver/rust/sbiod/target/release) ; (3) calibration $CALIB (sbiod calib-prepare --from <c12> --out $CALIB).
 #
+# REPOINTÉ 2026-12-12 04:xx (Claude, diagnostic) : STORE L2 -> L3 (masters re-épinglés), SANS toucher allow_sks=0
+#   (ligne 78, inchangée). BUT du run avec ce repointage : isoler la variable entre les 5 Halt « SAVE xART » du
+#   12/12 (allow_sks=20, L2 PUIS L3, 100 % Halt) et les 13 runs du 11/12 (allow_sks=0, L2, 0 Halt SAVE) — cf.
+#   docs/journal.md 12/12 04:07. Ce script-ci reste allow_sks=0, SEULE l'époque change (L3 au lieu de L2) : si le
+#   Halt SAVE n'apparaît PAS ici, l'époque n'était pas le problème — le vrai mur est la combinaison SKS+xART du
+#   script match_after_unlock_go.sh, pas la fraîcheur. Lancer avec le .ko COURANT (celui qui vient de Halter) :
+#     sudo J5=/home/albert/kbuild/routeb J5_KO_SHA=00b47daedafdae9c7a402bf1469fc8e7f966da87957a0cb05fa50bd8c6b7d958 \
+#          pending/match_probe_go.sh
+#   (le .ko actuel supporte allow_sks mais la valeur passée ici reste 0 : code SKS inactif, chemin identique aux
+#   8 runs réussis du 11/12 hormis le binaire .ko sous-jacent.)
+#
 # Usage :
 #   SELFTEST (ne touche RIEN) :            pending/match_probe_go.sh --selftest
 #   RÉEL (root, APRÈS go Albert + build) : J5_KO_SHA=<sha du .ko buildé> pending/match_probe_go.sh
@@ -66,7 +77,8 @@ J5=${J5:-/home/albert/kbuild/j5}
 # sep_native.ko = build AVEC allow_sbio_match (buildé 2026-12-11 contre linux-asahi-7.3.7). Défaut épinglé ci-dessous ;
 # surchargeable via J5_KO_SHA. Le .ko doit être déployé sous $J5 (cp driver/rust/kmod/sep_native.ko $J5/).
 WANT_KO_SHA=${J5_KO_SHA:-169147c43122f3b1102dbdb0b852545928b1ae387c430d497333fd0db4623189}
-STORE=/home/albert/mac-store-L2                 # époque xART macOS L (servie VERBATIM par sepd, EP 0x13)
+STORE=/home/albert/mac-store-L3                 # époque xART macOS L3 (servie VERBATIM par sepd, EP 0x13) — repointé 12/12
+                                                 # pour le test diagnostic allow_sks=0 vs 20 (docs/journal.md 12/12 04:07)
 STORE_CAT=/home/albert/mac-catacomb-L           # catacombe LTFC de L (importée par sbiod, EP 0x08, 0x6d)
 CALIB=${CALIB:-$J5/calib_c12.bin}               # calibration capteur (sha vérifié par sbiod : CALIB_SHA256 d5a6117d…)
 OS_UUID_FILE="$STORE/os_uuid"
@@ -77,9 +89,9 @@ REPO=/home/albert/Desktop/sep-touchid
 # insmod : xART servi + ACK SAVE refusé + relais capteur (2 passes) + porte catacombe + porte MATCH. JAMAIS save_ack=1.
 INSMOD_ARGS="allow_boot=1 allow_xart=1 allow_xart_save_ack=0 allow_sbio=1 allow_sbio_relay=1 sbio_open=1 allow_sbio_params=3 allow_catacomb=1 allow_sbio_match=1 allow_sks=0"
 
-# sha256 ÉPINGLÉS des 2 masters xART de L2 — double garde en plus de $STORE/SHA256SUMS.
-WANT_M1_SHA=47fb55fdf09e7d31ff5a101a18b50a93435c2819f63e01bb8a9334e055b74f18
-WANT_M2_SHA=7d8d606a2063e151b70050ebef8675d78e02a67803f629cd80c9bfbd5fa83994
+# sha256 ÉPINGLÉS des 2 masters xART de L3 — double garde en plus de $STORE/SHA256SUMS.
+WANT_M1_SHA=0fc197fefb4631ac6bd05a5cd70cfb5c6d2f749b5b671837896018e42eab4788
+WANT_M2_SHA=351e1e81b83d1f434ae81cef12417eb9acd2a0d82e857bb7c88e505542a21e2f
 # sha256 ÉPINGLÉS des 3 fichiers catacombe de L — double garde en plus de $STORE_CAT/SHA256SUMS.
 WANT_CAT_NONE_SHA=4a9d6b6ca84126a34e8467ba8ded7f03db66d0e1d7e9ee8f77b62aba2c6d81d8
 WANT_CAT_501_SHA=3fbc9b838b1548fb78e956d438b0d1ada88b6ee855c7369b499a046347eea141
