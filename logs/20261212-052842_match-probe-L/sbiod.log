@@ -1,0 +1,6 @@
+1797049787.140 preflight OK : spidev bufsiz 65536, /dev/spidev2.0, gpio0 = /dev/gpiochip4
+1797049787.144 calibration /home/albert/kbuild/routeb/calib_c12.bin : 64665 o, sha256 OK
+1797049787.145 catacombe : 2 blob(s) LTFC chargés depuis /home/albert/Desktop/sep-touchid/logs/20261212-052842_match-probe-L/catacomb-import (ordre d'import)
+1797049787.146 cible : MatchProbe
+1797049787.147 STOP : /dev/sep_sbio absent (sep_native allow_sbio_relay=1 et VERDICT sbio : VIVANT ?)
+sbiod run --upto match-probe rc=2 (voir /home/albert/Desktop/sep-touchid/logs/20261212-052842_match-probe-L/sbiod_run.out)
