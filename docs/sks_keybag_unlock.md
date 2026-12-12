@@ -549,6 +549,94 @@ pré-test `generation_option` (gen_opt==3 → défaut `this+0x81e4`, sinon `gene
 §7.2 ; handle = u64 verbatim @+0x58 (accepté par l'unlock) ; `create_keybag` @0x99595c0 = wrapper → `__ipc_create_keybag_v1`
 @0x996d764 (type w2 = classe). −13/−5/classe user = **SEPOS-interne, INCONNU hors-ligne**.*
 
+### 9.6.1 (2026-12-12) create_keybag décompilé octet-près : champ CLASSE + « secret dans le blob de création » = REFUTÉ
+
+Agent reverseur (Opus 5.5, capstone, **hors-ligne, lecture seule**). Cible : la construction AP de `create_keybag`
+(op fil **0x01**) dans `com.apple.driver.AppleSEPKeyStore`. **`source: kext`** = `macos/kernel.macho` (= kernel de la
+trace `20261206-012002`) ; **`source: VU trace`** = octets lus dans `sep.log.ool/` (structure seule, secrets rédigés).
+Convention **VU** / **INTERPRÉTÉ** / **INCONNU**. **Aucun octet de secret/clé/credential extrait.** But : trancher
+§9.6(a) — « un `create_keybag` de classe *user* porterait le passcode initial dans son blob, permettant `verify_secret`
+SANS `change_secret` ». **Verdict : réfuté — il n'existe aucun champ passcode dans le create ; le blob observé ne porte
+qu'un short name + un blob vide.**
+
+**Adresses revérifiées (VU `ksyms`)** : `create_keybag` C++ `@0xfffffe00099595c0` ; `__ipc_create_keybag_v1`
+`@0xfffffe000996d764` (confirmé) ; `__ipc_create_keybag_v2` `@0xfffffe000996d8d0` ; codec `_code_ipc_create_keybag`
+`@0xfffffe0009975a5c`.
+
+**(1) Le champ CLASSE = `type`, c'est bien w2 (confirme le soupçon du rapport précédent) — VU.**
+`AppleKeyStore::create_keybag(u64 handle, uint type, u8* b1, uint l1, u8* b2, uint l2, int* out, int)` : méthode C++
+(x0=this), donc `handle`=x1, **`type`=w2**, b1=x3, l1=w4, b2=x5, l2=w6, out=x7, dernier int=pile. Le wrapper passe
+`type` à `__ipc_create_keybag_v1`, qui le **stocke en u32 à struct+0x60** (`stp w25,w24,[sp,#0x60]`, w25=type). Le codec
+le sérialise comme **`__word`** (`add x4,x21,#0x60 ; bl 0x99829e8`). → **le discriminant de classe = un u32 `type`, offset
+fil +0x60**, pas un sous-champ du handle. **VU** (builder `@0x996d764` + codec `@0x9975a5c`).
+
+**(2) Les valeurs de classe — ce que le binaire révèle (VU) et ce qu'il ne révèle pas (INCONNU).**
+Les « trois classes » de la mission sont en réalité **trois chemins/ops distincts**, pas trois valeurs d'un même appel :
+- **user** (keybag de login macOS) : op fil **0x01**, builder **v1** (disc=1). Le seul appelant de `create_keybag` C++
+  est `AppleKeyStoreUserClient::handleUserClientCommandGated` `@0xfffffe000996544c` (+0x4bd0), et il passe `type` depuis
+  un **scalaire fourni par l'userland** (registre `x26`, pas une constante) → **la valeur numérique de « user » n'est PAS
+  figée dans le kext**. **INCONNU (kext).** **MAIS VU trace** : l'unique `create_keybag` capturé (`001759_12_A.bin`,
+  keybag user **−502**) porte **classe `type` = `0x00000000`** (voir (4)). → sur ce matériel, le keybag user a été créé
+  avec **`type`=0**. **VU trace (valeur), INTERPRÉTÉ (« 0 = user/défaut »).**
+- **device-identity** : chemin **séparé** `AppleKeyStore::identity_create` `@0xfffffe0009962ec8` → builder **v2**
+  `@0x996d8d0` (disc=2), appelé avec **`type` = constante `#0x400000`** (VU `callers` : `{'3':'w3,#0x400000'}`). →
+  **classe device-identity = 0x400000** (flag/type). **VU (kext, constante).** Ce N'EST PAS le même builder que « user ».
+- **system** : encore un autre op, **`make_system_keybag` (op 0x0d)** (`__ipc_make_system_keybag` `@0x996e9e8`), pas un
+  `create_keybag`. C'est ce qu'utilise la route native actuelle (J24) → d'où le keybag SYSTEM sans passcode (−13/−5).
+- Aucune **chaîne** de type de keybag (« user bag »/« system bag »…) n'est exposée dans le kext (strrefs : seulement
+  « Create keybag failed », « create identity », « Volume keybags » — rien qui nomme l'enum). **INCONNU (enum par noms).**
+
+**(3) Le corps create_keybag v1 (op 0x01) — grille octet, VU (builder + codec + octets trace).**
+Après l'en-tête IPC, little-endian (offsets **fil**, base = début du corps dans `001759_12_A.bin`) :
+
+| offset fil | champ | type (primitive VU) | valeur observée (001759) | statut |
+|---|---|---|---|---|
+| +0x54 | discriminant/variant | u32 | **1** | VU (builder `mov w8,#1 ; str [sp,#0x50]`) + VU trace |
+| +0x58 | handle / session-lot (arg1 `u64`) | u64 `__lword` | 0x2db5b3bb4fa8e750 (lot, rédigé-neutre) | VU |
+| **+0x60** | **CLASSE (`type`, arg2 w2)** | u32 `__word` | **0x00000000** | VU (codec 0x60→`__word`) + VU trace |
+| +0x64 | requête de handle / « alloue neuf » (arg8 int) | u32 `__word` | **0xffffffff (−1)** | VU + VU trace |
+| +0x68 / +0x6c | **blob#1 {len, data}** (b1) | `__blob` (0x68=len, 0x70=ptr côté struct) | len=6, **« anjali » = short name** | VU + VU trace |
+| +0x72… | **blob#2 {len, data}** (b2) | `__blob` | **len = 0 (VIDE)** | VU + VU trace |
+
+Le codec (branche variant 1 `@0x9975c6c`) sérialise **dans cet ordre** : u64 handle (0x58), word classe (0x60), word
+arg8 (0x64), blob b1 (0x68/0x70), blob b2 (0x78/0x80). → **exactement DEUX blobs génériques** (b1, b2), **aucun
+troisième champ dédié à un secret**. (À comparer : `change_secret` 0x07 a **4** blobs, §7.2 — grille **différente**, qui
+ne couvre donc PAS le create. §7.2 n'a jamais identifié la classe user : elle porte sur une autre op.)
+
+**(4) « Secret/passcode dans le blob de création » = REFUTÉ — VU trace.**
+L'**unique** `create_keybag` requête de toute la capture (`001759_12_A.bin`) est celui qui crée le keybag user **−502** :
+`type`=0, handle u64 = lot de session, arg8 = −1 (alloue), **b1 = short name « anjali » (6 o, identifiant NON secret,
+déjà documenté §6.2/§10)**, **b2 = VIDE (len 0)**. → **aucun secret/passcode n'est posé dans le create.** Le passcode du
+keybag −502 est arrivé **ailleurs** : `verify_secret` (0x21, `003319`) avec un **credential binaire 16 o dérivé ACM**
+(§10.4), c.-à-d. **exactement le chemin ACM bloqué nativement** (err 94). `AppleKeyStoreHelper::secretFromInput`
+(`@0x994da00`, VU §7.2) ne hache rien : les blobs sont recopiés bruts — mais ici b2 est simplement **vide**.
+→ **L'hypothèse §9.6(a) (« un create de classe user porte le secret initial dans son blob, donc verify_secret sans
+change_secret ») n'est corroborée NI par le kext NI par la trace** : il n'y a pas de champ passcode dans le create, et
+le vrai keybag user a reçu son passcode via `verify_secret`+ACM, pas via `create_keybag`. **REFUTÉ.**
+
+**(5) Recherche côté public (opensource.apple.com) — NON effectuée.** Agent **hors-ligne** (aucun accès réseau, et
+règle « rien du projet ne sort ») : la valeur numérique de l'enum `keybag_type`/`bag class` côté userspace (libaks /
+MobileKeyBag) **n'a pas été vérifiée dans une source publique ici**. Des enums publics existent (familles MobileKeyBag),
+mais **non confirmés** sur ce binaire → laissé **INCONNU (public non vérifié)**, à ne pas inventer.
+
+**(6) Conclusion actionnable (mission).**
+- Le **layout octet du create_keybag est désormais VU** (grille (3)) ; le **champ classe est le `type`/w2 = u32 @fil+0x60**.
+- **Mais §9.6(a) est un cul-de-sac** : il n'existe **aucun** champ « passcode initial » dans le blob de création
+  (b1=short name, b2=vide sur le seul create observé). **On NE peut PAS honnêtement écrire un script `pending/` sur la
+  prémisse « create user avec passcode en blob → verify_secret sans change_secret »** : ce champ n'existe pas.
+- Ce qu'un script **pourrait** honnêtement tester (grille VU, octets = les nôtres, aucun secret Apple) : rejouer
+  `create_keybag` **op 0x01 variant 1** avec **`type`=0** (au lieu de `make_system_keybag` 0x0d) pour voir si un keybag
+  « non-system » accepte ensuite `change_secret`/`verify_secret` là où le SYSTEM keybag renvoie −13/−5. **C'est une
+  classe neuve → go d'Albert.** Attention : même si `type`=0 reproduit la **trame** du keybag −502, le **binding per-uid
+  (−502)** vient du **contexte de session userclient** (`handleUserClientCommandGated`, « unexpected session: uid »,
+  VU strings) que la route native (messages SEP bruts) ne reproduit pas forcément → effet **INCONNU (SEPOS/session)**.
+- Le mur **passcode = ACM** (verify_secret 16 o dérivé userland) **reste entier** : le create ne le contourne pas.
+
+*Reverseur, 2026-12-12. VU : `create_keybag`@0x99595c0, `__ipc_create_keybag_v1`@0x996d764 (type=w2→u32 struct+0x60),
+`__ipc_create_keybag_v2`@0x996d8d0 (identity_create, type=0x400000), codec `_code_ipc_create_keybag`@0x9975a5c (2 blobs).
+VU trace `001759_12_A.bin` : classe=0, b1=short name, b2=vide → aucun passcode dans le create. §9.6(a) REFUTÉ. Valeur
+enum « user » (kext) et source publique = INCONNU. Rien n'est `vérifié` (statut matériel).*
+
 ---
 
 ## 10. 2026-12-07 — ★ fen.04 (enrôlement RÉUSSI) décodé octet-près : d'où vient le « jeton » d'enrôlement
