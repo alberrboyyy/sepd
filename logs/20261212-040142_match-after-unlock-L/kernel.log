@@ -1,0 +1,26 @@
+Dec 12 04:00:14 archlinux kernel:         Trampoline variant of Tasks RCU enabled.
+Dec 12 04:00:14 archlinux kernel:         Rude variant of Tasks RCU enabled.
+Dec 12 04:00:14 archlinux kernel:         Tracing variant of Tasks RCU enabled.
+Dec 12 04:00:14 archlinux kernel: RCU Tasks: Setting shift to 4 and lim to 1 rcu_task_cb_adjust=1 rcu_task_cpu_ids=10.
+Dec 12 04:00:14 archlinux kernel: RCU Tasks Rude: Setting shift to 4 and lim to 1 rcu_task_cb_adjust=1 rcu_task_cpu_ids=10.
+Dec 12 04:00:14 archlinux kernel: asahi 406400000.gpu: Core masks: [
+Dec 12 04:00:14 archlinux kernel: asahi 406400000.gpu:   Core masks: [
+Dec 12 04:00:14 archlinux kernel: registered taskstats version 1
+Dec 12 04:01:42 alarm kernel: sep_native soc:sep-native: OOL 'sks' alloués : A IOVA 0xfff98000, B IOVA 0xfff90000, 0x8000 o chacun
+Dec 12 04:01:45 alarm kernel: sep_native soc:sep-native: /dev/sep_sks prêt (lancer sks_setenv run --unlock (J-match : identité + change_lock_state(cible 0), sans secret — MÊME chaîne que 10/17 ; le match suit sur 0x08 via sbiod --upto match-probe))
+Dec 12 04:01:45 alarm kernel: sep_native soc:sep-native: /dev/sep_sks ouvert
+Dec 12 04:01:45 alarm kernel: sep_native soc:sep-native: découverte : EP 0x08 = 'sbio'
+Dec 12 04:01:45 alarm kernel: sep_native soc:sep-native: sbio annoncé (EP 0x08) ; ouverture quand le xART sera calme
+Dec 12 04:01:45 alarm kernel: sep_native soc:sep-native: sbio : ouverture PRÉCOCE (ack 0x1d 'sbio' envoyé) (0 requête(s) 0x13 en attente) ; 0x08 : A8 IOVA 0xfffac000, B8 IOVA 0xfffa8000, 0x4000 o chacun
+Dec 12 04:01:45 alarm kernel: sep_native soc:sep-native: 0x08 ouvert ; mots sbio reçus jusqu'ici : 0
+Dec 12 04:01:45 alarm kernel: sep_native soc:sep-native: keystore : ouverture de 'skdl' (EP 0x17) : A IOVA 0xfffa4000, B IOVA 0xfffa0000, 0x4000 o chacun ; 0 requête(s) 0x13 en attente
+Dec 12 04:01:45 alarm kernel: sep_native soc:sep-native: keystore : 'skdl' ouvert (4 acks) ; mots reçus sur cet EP jusqu'ici : 0
+Dec 12 04:01:47 alarm kernel: sep_native soc:sep-native: HALTED : SAVE xART reçu et allow_xart_save_ack=0 : pas d'ACK, arrêt (fail-closed) (mot 0x182501007f010513) ; plus aucun envoi jusqu'au power-cycle
+Dec 12 04:01:47 alarm kernel: sep_native soc:sep-native: VERDICT sks getcap : NON ENVOYÉ (aucun mot vers 0x12)
+Dec 12 04:01:47 alarm kernel: sep_native soc:sep-native: VERDICT sks setenv : NON ENVOYÉ (aucun mot set_env vers 0x12)
+Dec 12 04:01:47 alarm kernel: sep_native soc:sep-native: VERDICT sks create_keybag : NON ENVOYÉ (aucun mot create_keybag vers 0x12 ; valeurs userland manquantes ?)
+Dec 12 04:01:47 alarm kernel: sep_native soc:sep-native: VERDICT sks copy_keybag : NON ENVOYÉ (create_keybag sans handle, ou requête copy_keybag manquante)
+Dec 12 04:01:47 alarm kernel: sep_native soc:sep-native: VERDICT sks make_system_keybag : NON ENVOYÉ (create_keybag/load_keybag sans handle, ou valeurs userland manquantes)
+Dec 12 04:01:47 alarm kernel: sep_native soc:sep-native: sbio : arrêt EIO (état Halted)
+Dec 12 04:01:47 alarm kernel: sep_native soc:sep-native: VERDICT sks change_lock_state : NON ENVOYÉ (keybag non marqué system, ou requête manquante)
+Dec 12 04:01:47 alarm kernel: sep_native soc:sep-native:   EP 0x08 'sbio' pages [1, 1, 1, 1]

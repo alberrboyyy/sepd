@@ -1,0 +1,10 @@
+1797044505.667 sepd: store /home/albert/mac-store-L3 (masters [1, 2], lockers 9), dev /dev/sep_native, lockers served WITHOUT UUID
+1797044505.668 < seq 1 TAG 0x02 TYPE 0x0e (fwboot) PARAM 0x00 DATA 0x00000000 B 0 o
+1797044505.668 > seq 1 TYPE 0x00 PARAM 0x00 DATA 0x00000100 A 0 o : fw-boot ack
+1797044505.668 < seq 2 TAG 0x01 TYPE 0x13 (osuuid) PARAM 0x00 DATA 0x00000000 B 0 o
+1797044505.671 > seq 2 TYPE 0x00 PARAM 0x00 DATA 0x00000000 A 16 o : OS UUID 71d6e897a3724895bcf8f2434c2d8c2d
+1797044505.672 < seq 3 TAG 0x03 TYPE 0x00 (fetch_master) PARAM 0x00 DATA 0x00000100 B 0 o
+1797044505.677 > seq 3 TYPE 0x00 PARAM 0x69 DATA 0x00000103 A 873 o : master t2 SERVED (873 o)
+1797044505.678 < seq 4 TAG 0x04 TYPE 0x00 (fetch_master) PARAM 0x00 DATA 0x00000000 B 0 o
+1797044505.679 > seq 4 TYPE 0x00 PARAM 0x83 DATA 0x00000004 A 1155 o : master t1 SERVED (1155 o)
+1797044507.456 STOP: read: Input/output error (os error 5) (EIO = sep_native Halted, see dmesg)
