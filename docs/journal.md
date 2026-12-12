@@ -4615,3 +4615,28 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - **CONFIRMÉ (VÉRIFIÉ, pas hypothèse)** : le diagnostic d'origine (« boot macOS → époque périmée ») était **juste** ; corrigé seulement sur le mécanisme : la preuve du 12/12 03:53 (dump RO byte-identique à L3 malgré un boot macOS confirmé entre les deux, journal précédent) montre que **le compteur de fraîcheur vit dans l'état live du SEP, pas dans le `.gl` écrit sur disque** — un boot macOS fait avancer l'ancre interne du SEP même quand le fichier xART resync sur disque ne change pas un seul octet. Conséquence pratique : **aucune capture RO, même "fraîche", ne peut jamais être fiable après le moindre boot macOS intercalaire** — pas une question de capturer plus vite ou mieux, c'est structurel (cf. hypothèses déjà notées dans `incident_voie_c_boot_casse.md`/`linux_roadmap.md` sur une fraîcheur ancrée côté SSC, hors AP — maintenant avec une confirmation empirique directe sur Route B).
 - **INNOCUITÉ** : save_ack=0 → aucun ACK, aucun dégât, macOS intact, L3 préservé tel quel. sep_native chargé → power-cycle avant tout nouveau run.
 - **CONSÉQUENCE POUR LA SUITE** : abandonner la stratégie « re-capturer une époque fraîche puis la servir » comme solution générale — elle ne peut fonctionner que dans la fenêtre **entre la toute dernière extinction de macOS et le tout premier run natif qui la sert**, zéro boot macOS entre les deux (déjà la règle J31, maintenant justifiée mécaniquement). Piste à ouvrir : soit accepter cette contrainte opérationnelle stricte (capturer juste avant CHAQUE run, sans jamais rebooter macOS entretemps — pas de marge d'erreur), soit chercher si un fetch seul (sans unlock SKS) suffit à satisfaire le SEP sans qu'il réclame un SAVE (pas observé ici : le fetch seul suffit déjà à déclencher la demande), soit revenir aux pistes D2/code1/liaison-gabarit qui, elles, n'ont jamais dépendu de la fraîcheur de l'époque macOS servie (le mur « code 1 » du 2026-12-11 utilisait L2 À L'ÉPOQUE OÙ IL ÉTAIT ENCORE FRAIS).
+
+## 2026-12-12 16:47 — RUN J32 (allow_sks=21) #1 : même Halt SAVE — ERREUR DE MÉTHODE (Claude), pas un nouvel échec de J32 (c, ALARM)
+- Nouvelle capture RO (`epoch-capture-20261212-163744`, ~15h après L3) : `.gl` **byte-pour-byte identique à L3** (sha
+  `99804233…`, inchangé depuis 01:41 malgré toute l'activité de la journée). Claude a réutilisé `mac-store-L3`
+  directement (bytes identiques, gain de temps) au lieu de reconstruire un store distinct — **erreur de raisonnement** :
+  servir un contenu identique à une époque DÉJÀ connue périmée ne teste RIEN de neuf, ça ne fait que reconfirmer
+  l'échec déjà acquis. Le niveau J32 (ordre catacombe→unlock) n'a PAS été exercé : le Halt survient pendant le
+  service xART lui-même (`fetch_master` → SAVE), **avant** que le relais sbio importe quoi que ce soit — même point
+  de blocage que tous les runs précédents, donc AUCUNE information nouvelle sur D2 vs liaison-gabarit.
+  Trace : `logs/20261212-164713_j32-catacomb-first/`. INNOCUITÉ intacte (save_ack=0, 0 dégât, comme toujours).
+- **Fait nouveau et plus inquiétant que le run lui-même** : le `.gl` sur disque n'a VISIBLEMENT PAS été réécrit depuis
+  01:41, malgré (selon toute probabilité) plusieurs cycles boot/login macOS dans l'intervalle. Deux lectures possibles,
+  NON tranchées : (i) un boot/login macOS ordinaire ne déclenche PAS de réécriture du `.gl` sur disque (seul un
+  événement précis — changement de mot de passe, ré-enrôlement, etc. — le ferait), auquel cas le compteur LIVE du SEP
+  peut quand même avancer sans que ça se voie jamais sur disque ; (ii) ou le `.gl` capturé n'est tout simplement jamais
+  le bon volume/bloc à surveiller pour détecter un changement réel (moins probable, le volume/bloc est le même que la
+  capture originale réussie de L2).
+- **CORRECTION DE PROCÉDURE** : ne JAMAIS réutiliser un store existant pour un run « qui teste la fraîcheur » même si
+  son contenu est byte-identique à une capture neuve — ça ne prouve que l'absence de changement sur disque, pas la
+  fraîcheur côté SEP. La seule vraie façon d'avancer : capturer À NOUVEAU juste après un événement macOS qui CHANGE
+  VISIBLEMENT le sha du `.gl` par rapport à L3 (preuve qu'un nouveau scellement a eu lieu), puis servir ce nouveau
+  contenu immédiatement, sans aucun boot macOS entre la capture et le run.
+- **PROCHAIN** : pas de run avant qu'une capture RO montre un `.gl` dont le sha DIFFÈRE de `99804233…` (L2/L3/ce jour).
+  En attendant, revenir aux pistes qui ne dépendent pas de l'époque macOS (enrôlement natif muré à l'ACM, ou creuser
+  (c)/(d) de la revue sceptique — cooldown SEPOS / handle mal câblé — par relecture de trace plutôt que par un run).
