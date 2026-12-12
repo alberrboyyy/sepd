@@ -1728,3 +1728,151 @@ Sur l'état des pré-requis ci-dessus, dans le MÊME run (rien ne persiste, save
 - Driver : bloc `MATCH_PASS` + construction `0x06` token-less + param `allow_sbio_match` à coder/builder AVANT le run
   — **PAS encore écrit**. Maillon technique à valider : lecture de l'image `0x65` vivante nativement (push 22 Ko OK ;
   lecture image ~0x7200 o fragmentée = non prouvée).
+
+---
+
+# Revue sceptique — D2 bit2 (bio-lockout) vs liaison-gabarit : le mur « code 1 » (2026-12-12, agent sceptique)
+
+**Contexte.** `RUN match #8` (2026-12-11, `logs/20261211-143543_match-probe-L/`) a mené la passe token-less jusqu'au
+bord du verdict : image acceptée, `0x07 → +0x06=01 (imageForMatching)`, mais `0x09 → TAG 0xff, code SEP 1`
+(`docs/match_code1.md`). Le reverse statique (VU, hors-ligne) **réfute** l'hypothèse « champ `0x06` manquant »
+(aucune commande d'armement n'existe en auto-match, §3) et conclut à un **mur interne SEP au niveau du verdict**,
+avec deux lectures non distinguées : **(a) D2 bit2 bio-lockout** (`lockState 0x0015` de l'uid 501) ou **(b)
+liaison-gabarit** (le SEP n'a pas d'opération de match armée avec un gabarit comparable pour cet uid). Les deux
+scripts déjà écrits (`pending/match_probe_go.sh`, `pending/match_after_unlock_go.sh`) et `docs/TODO.md` P0 posent
+déjà le levier « lever bit2 via `change_lock_state 0x04` (vérifié n=6) puis rejouer le `0x09` identique ». Cette
+revue attaque ce plan avant de le relayer.
+
+## Statut de chaque brique, par la règle du projet (vérifié = expérience dédiée, pas une lecture convaincante)
+
+| affirmation | statut | base |
+|---|---|---|
+| Le code `1` au `0x09` est une erreur de transaction SEPOS (pas un `noMatchReason`, pas un `0xffffffff`) | **VU** (reverse statique, `match_code1.md` §1) | désassemblage `handleMatch@0x97a2c78` : `w22∉{0,0x56}` ⇒ bail avant lecture de `match_info_t` |
+| En auto-match (`matchFlags=0`), aucune commande SEP d'armement n'est sautée/manquante | **VU** (reverse statique, `match_code1.md` §3) | `commandStartMatch(NULL,0)` : les 3 `tbz` qui gardent `0x27`/`0x25` tombent tous à faux |
+| Le code `1` est apparu dans un run matériel natif, sur le gabarit catacombe uid 501 | **VU trace, n=1** (un seul run, `RUN match #8`) | **pas reproduit** — insuffisant pour exclure un artefact de run (ex. état capteur/session particulier à ce run) |
+| bit2 (bio-lockout) = cause du code 1 | **HYPOTHÈSE** | plausible, non testée matériel ; `d2_gating_verdict.md` lui-même le classe « MUR PROBABLE, pas prouvé » |
+| liaison-gabarit (gabarit non armé/comparable) = cause du code 1 | **HYPOTHÈSE** | même niveau de preuve que bit2 — **aucune** des deux lectures n'est favorisée par une trace, seulement par un raisonnement de voisinage/moment (§4 `match_code1.md`, qui le dit lui-même : « non distinguables en lecture seule ») |
+| Notre unlock natif (`change_lock_state 0x04`, cible notre keybag) efface le bit2 de l'uid 501 | **INCONNU**, et **probablement FAUX** par construction : bit2 est documenté **par-uid** (`d2_gating_verdict.md` §9/§J1 ; journal 2026-12-11 « verdict de câblage Route B » : « Il ne cible donc PAS l'uid 501 → ne peut pas lever le bit2 de l'uid 501 »). Le plan P0 lui-même note « faible proba » | aucune trace ; déduction d'architecture (par-uid), pas un fait mesuré |
+| Le SEP n'émet AUCUNE notif lockState EP 0x08 pour notre keybag natif seul (sans gabarit lié) | **VU trace** (run passif 20261209-195444, `d2_gating_verdict.md` MàJ) | confirmé : 0 notif avant/après unlock, keybag natif sans gabarit = hors du domaine bio Mesa |
+| `get_device_state`/`sls` (EP 0x12) = signal du bit2 bio | **RÉFUTÉ** (expérience de corrélation, 19/223 désaccords, cas décisif ts 1796517797.2) | `d2_gating_verdict.md` MàJ 2026-12-09 ; `pending/d2_getlockstate_probe_go.sh` INVALIDÉ, ne pas relancer |
+| L'époque xART macOS servie (L2/L3) est périmée dès qu'un boot macOS a eu lieu, indépendamment de SKS | **VÉRIFIÉ** (expérience propre, 1 variable) | journal 2026-12-12 « HYPOTHÈSE SKS RÉFUTÉE... fraîcheur CONFIRMÉE » |
+
+**Donc, au sens strict du projet : D2-bit2-est-le-mur et liaison-gabarit-est-le-mur sont TOUTES LES DEUX des
+hypothèses, à égalité de preuve (aucune trace ne les sépare), et le fait même que le code 1 soit un mur « interne »
+plutôt qu'un artefact de run n'a qu'un seul témoin (n=1).**
+
+## Autre explication qui colle aussi aux données (que (a)/(b) n'envisagent pas)
+
+Le cadrage actuel est binaire (a) bit2 / (b) liaison-gabarit. Deux lectures supplémentaires collent tout aussi bien
+à **un seul** échantillon :
+- **(c) Compteur de rejet/cooldown SEPOS**, indépendant de D2 et de la liaison : 8 runs de match consécutifs
+  (`match #1`→`#8`, même session macOS sacrifiable, même uid) ont tous échoué avant d'atteindre le verdict, sauf le
+  dernier. Si le SEP tient un compteur d'échecs/retries (mécanisme connu ailleurs pour le passcode, `lockState`
+  bit4/bit·45 après trop d'échecs, `d2_gating_verdict.md` point 2), le code `1` pourrait être CE compteur plutôt que
+  bit2 ou la liaison. Rien ne l'exclut avec un seul run.
+- **(d) Objet de session/handle non établi** : le `0x06` pose `handle@+0x40` à une valeur arbitraire non nulle
+  (« corrélation, toute valeur non nulle OK » — **hypothèse non vérifiée**, `docs/TODO.md` réserve). Si le SEP attend
+  un handle correspondant à un **objet de capture interne réel** (pas une valeur AP libre), le refus de verdict
+  serait un problème de **câblage du handle**, pas un mur de politique — un sous-cas de (b) mais avec un remède
+  complètement différent (corriger le handle, pas lever un bit ni enrôler).
+- Ces deux lectures (c)/(d) ne sont PAS à égalité de vraisemblance avec (a)/(b) — (a)/(b) restent les lectures les
+  plus simples — mais elles **collent aussi** aux données actuelles (n=1, pas de contrôle). Un sceptique doit les
+  garder ouvertes tant qu'aucune expérience ne les a éliminées.
+
+## Le plan actuel (`match_after_unlock_go.sh`) a un défaut d'ordre qui l'empêche de vraiment trancher
+
+Le script (jamais lancé) fait, **dans cet ordre** : (1) sert xART, (2) **unlock natif** (`sks_setenv --unlock`), puis
+(3) sbiod : init capteur + **import catacombe** (uid 501, bit2=1 annoncé) + passe de match. **L'unlock a lieu AVANT
+que le SEP annonce quoi que ce soit sur l'uid 501.** Il n'y a donc, dans ce run, **aucune possibilité d'observer un
+changement de `lockState` pour l'uid 501 autour de l'unlock** — on ne verra qu'UNE seule annonce (bit2=1, après
+l'import, après l'unlock), identique à ce qu'on a déjà vu le 2026-12-11 sans unlock. Si le `0x09` final donne encore
+le code `1`, l'interprétation « donc c'est la liaison-gabarit » (telle qu'écrite dans le script et `docs/TODO.md`
+P0) **n'est pas justifiée par ce run** : on n'aura jamais su si bit2 a bougé ou pas pour l'uid 501, donc on ne peut
+pas distinguer « bit2 inchangé → le test n'a rien prouvé sur D2 » de « bit2 aurait changé mais la liaison bloque
+quand même ». C'est le même type d'erreur que la sonde `sls` invalidée (lire le mauvais signal) — ici c'est lire le
+bon signal au mauvais moment.
+
+**Correction proposée (réordonnancement, pas une classe d'écriture nouvelle) : importer la catacombe AVANT
+l'unlock, pas après.**
+
+## Spécification de l'expérience qui tranche (révisée)
+
+But : au lieu d'inférer D2 depuis le seul code du `0x09`, instrumenter le **signal intermédiaire** déjà journalisé
+par le pilote (notif `< EP 0x08 TAG 0x01` lockState, aucune ligne de code à ajouter — `d2_probe_design.md` : « le
+pilote la REÇOIT et la JOURNALISE déjà ») et le comparer avant/après l'unlock.
+
+**Séquence (un seul boot, un seul run, mêmes portes kmod que `match_after_unlock_go.sh`, réordonnées)** :
+1. `insmod sep_native` : mêmes params que le script actuel (`allow_boot=1 allow_xart=1 allow_xart_save_ack=0
+   allow_sbio=1 allow_sbio_relay=1 sbio_open=1 allow_sbio_params=3 allow_catacomb=1 allow_sbio_match=1
+   allow_sbio_bio=0 allow_sks=20`) — aucun paramètre neuf.
+2. `sepd` sert l'époque xART macOS **fraîche** (voir dépendance fraîcheur ci-dessous) — **inchangé**.
+3. `sbiod` : init capteur (2 passes + calibration) **puis import des 2 `0x6d`** (uid 0xffffffff, uid 0x1f5) — **ceci
+   avant l'unlock, pas après**. **Point de mesure T0** : capturer dans `kernel.log` la (ou les) notif(s) `< EP 0x08
+   TAG 0x01 ... DATA 0x000001f5` qui suivent l'import — attendu `lockState=0x0015` (bit2=1), comme le 2026-12-11.
+4. **Unlock natif** `sks_setenv --unlock` (chaîne identité + `change_lock_state` cible 0 sur NOTRE keybag, **réplique
+   byte-exacte de J19-A1, vérifiée n=6-8** — aucune nouveauté de ce côté). **Point de mesure T1** : juste après la
+   NOTIF `< EP 0x12 TAG 0x00` (notre keybag déverrouillé), scanner `kernel.log` pour **toute nouvelle notif** `< EP
+   0x08 TAG 0x01 ... DATA 0x000001f5` (uid 501) apparue **entre T0 et maintenant**. Noter : absente, ou présente
+   avec quelle valeur de lockState.
+5. `sbiod` reprend : passe de match `0x23 → 0x06 (token-less, 0x97 o, inchangé) → 0x65 (image, doigt d'Albert) →
+   0x07 → 0x28 → 0x09` → lire le verdict. **Point de mesure T2** : code du `0x09` (`1` / `0x56` / `0` avec
+   `match_info_t`) + toute nouvelle notif lockState uid 501 autour du verdict.
+6. `0x0b` clôture, capteur coupé. `save_ack=0` partout (aucun SAVE acquitté → aucun dégât, comme les 8 runs
+   précédents).
+
+**Grille de verdicts (ce qui distingue (a) de (b) de « inconclusif »)** :
+
+| T1 (notif uid 501 après unlock) | T2 (verdict `0x09`) | lecture |
+|---|---|---|
+| nouvelle notif, bit2 passé à 0 | code `1` persiste | **inconclusif sur D2** mais confirme un vrai mur distinct (le bit se lève et le verdict refuse quand même) → `d2 bit2 levé mais verdict refuse encore` = pointe fort vers **liaison-gabarit (b)**, cette fois **proprement établi** (bit2 écarté comme cause par observation directe, pas par supposition) |
+| nouvelle notif, bit2 passé à 0 | `0x09 → w22=0` + `match_info_t` (même `0xffffffff`) | **(a) CONFIRMÉ** : D2 était le mur, il est levé, le SEP forme enfin un verdict → avancer vers un MATCH réel (bon doigt, n≥2) |
+| AUCUNE nouvelle notif (lockState uid 501 inchangé, toujours bit2=1, comme attendu par le modèle « par-uid ») | code `1` persiste | **INCONCLUSIF pour D2** (le modèle par-uid tient : notre unlock ne touche pas l'uid 501, donc le test ne l'a pas vraiment examiné) — **ne pas conclure « liaison-gabarit confirmée »** sur cette seule base ; (b) reste la lecture la plus simple par défaut, mais pas prouvée par CE run |
+| AUCUNE nouvelle notif | `0x09 → w22=0` + `match_info_t` | surprenant : le gate ne dépend pas (seulement) du bit2 annoncé pour cet uid précis → remettre en cause le modèle « par-uid strict », chercher un état global (session code-validée) côté SEP |
+| Halt avant `0x09` (toute étape) | — | problème de câblage (catacombe/capteur/image), pas un verdict → corriger et re-run, ne compte pas comme un essai |
+
+**Réplication.** Même avec un verdict clair, n=1 reste n=1 : si la grille pointe vers (a) ou (b), prévoir un 2e run
+avant de l'écrire `vérifié` dans `messages.md` (règle du projet : une trace ne suffit pas).
+
+## Dépendance à la fraîcheur xART macOS — EXPLICITE, et c'est un blocage distinct, actif MAINTENANT
+
+**Oui, cette expérience dépend entièrement de servir une époque macOS xART fraîche**, et ce n'est pas contournable
+sans changer l'expérience elle-même :
+- Le gabarit testé (uid 501) vient de la **catacombe macOS**, dont les blobs LTFC partagent le **même UUID xART**
+  que le `.gl` servi (`journal 2026-12-11 : « catacombe et xART = même identité »`). Importer cette catacombe avec
+  une époque xART **non apparentée** (un store natif à nous, par exemple) n'a pas de sens cryptographique connu —
+  jamais testé, et risque probable d'échec d'import ou de résultat non interprétable. Ce n'est donc **pas** un choix
+  de script, c'est structurel au fait de rejouer le gabarit macOS.
+- **Or, aujourd'hui (2026-12-12), on a confirmé (VÉRIFIÉ, pas hypothèse) que le compteur de fraîcheur xART vit dans
+  l'état LIVE du SEP, pas sur le disque** : L2 (servi 13× avec succès le 11/12) et L3 (recapturé le 12/12) sont
+  **tous les deux désormais périmés** (Halt SAVE dès `fetch_master`, **avant même** que `sks_setenv`/`sbio` démarrent)
+  — y compris avec `allow_sks=0` (confirmé sur `match_probe_go.sh` seul, sans la brique unlock). **Aucun store
+  actuellement sur disque ne peut servir à ce run.**
+- **Conséquence opérationnelle** (déjà notée J31/12-12, je la relaie en contrainte dure pour CETTE expérience) : il
+  faut (1) qu'Albert ne boote PAS macOS avant le run, (2) une capture RO fraîche (`tools/dump_apfs_ro.py`) **juste
+  avant** de lancer, (3) reconstruire le store (`mac-store-L4`) et re-pointer le script, (4) lancer **sans aucune
+  escale macOS** entre la capture et le run. C'est un **verrou séparé** (confirmé aujourd'hui), indépendant de D2/
+  liaison-gabarit, et il bloque concrètement le lancement tant qu'il n'est pas respecté à la lettre — ce n'est pas
+  mon sujet à résoudre ici, mais je le signale explicitement pour qu'il ne soit pas mélangé avec le verdict D2.
+- **Pas de contournement « tout natif »** pour CETTE question précise (D2 sur le gabarit macOS importé) : une
+  variante 100 % native (keybag natif + gabarit natif) existerait seulement si l'enrôlement natif (`0x03`) cessait
+  d'être muré (`native-kcwrap-enroll-open`, piste ouverte mais non aboutie, `docs/TODO.md` « routes de secours ») —
+  hors scope de cette expérience-ci.
+
+## Classement CLAUDE.md (risque/nouveauté)
+
+- **Chaîne unlock natif** (`change_lock_state 0x04` sur notre keybag) : classe **déjà éprouvée** (n=6-8,
+  `sks_keybag_unlock.md` §8, journal J19-A1→J25).
+- **Import catacombe + passe `MATCH_PASS` token-less** : classe **déjà testée sur matériel** à 8 reprises
+  (`match #1`→`#8`, 2026-12-11), mais **jamais jusqu'à un verdict positif** — reste listée « écriture SEP » au sens
+  du projet (SBIO EP 0x08, relais capteur) plutôt tolérée pour re-run, MAIS :
+- **Le run proposé ICI combine les deux dans un ORDRE JAMAIS TESTÉ** (import catacombe → unlock → match, alors que
+  le seul run combiné existant, jamais lancé, les mettait dans l'ordre inverse) **et nécessite un script modifié**
+  (réordonnancement + lecture explicite des notifs T0/T1 dans l'analyse). Par la règle CLAUDE.md « le 1er run d'un
+  script neuf = go Albert », **ce run exige un « go » explicite d'Albert + DOIGT (EXPÉRIENCE HUMAINE) +
+  power-cycle Albert**, même si ses deux briques sont individuellement connues. Fail-closed partout, `save_ack=0`
+  (aucun dégât attendu, comme les 8+6 runs précédents), filet DFU/backup déjà en place.
+- **Pas encore lançable en l'état** : (1) il faut d'abord lever le blocage fraîcheur (capture + rebuild store, sans
+  boot macOS intercalaire) ; (2) il faut réordonner le script (`pending/match_after_unlock_go.sh` → import avant
+  unlock) et ajouter l'étape d'analyse T0/T1/T2 (lecture de logs existants, pas de code noyau neuf) ; (3) après ces
+  deux préparations, le script modifié doit être relu par un agent driver/sceptique avant d'être montré à Albert
+  pour le « go ».
