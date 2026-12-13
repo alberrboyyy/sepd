@@ -4667,3 +4667,28 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - **PROCHAIN** : ne plus retenter de booter macOS en boucle (consigne du projet : ne pas insister). Clarifier avec
   Albert : (1) power-cycle physique réel déjà fait ou non, (2) recovery/1TR macOS accessible ou non, (3) état de la
   sauvegarde Linux avant d'envisager toute étape plus lourde.
+
+## 2026-12-13 — documentaliste — Recherche publique ACM/AppleKeyStore/scrd (apple-oss-distributions) : piste FERMÉE
+- Trace : — (recherche doc publique seulement, aucune action matériel, aucun binaire décompilé).
+- Mission : chercher dans opensource.apple.com/apple-oss-distributions (code publié) de quoi documenter/forger le
+  `CredentialSet` 16 o de `commandStartEnroll`, ou les codes d'erreur -13/-11/94 vus en natif (`change_secret`,
+  import keybag, `scrd ContextCreate`), suite au blocage « enrôlement natif exige le vrai mot de passe macOS ».
+- Fait (par absence exhaustive, pas supposée) : sur les **509 dépôts** de l'organisation GitHub
+  `apple-oss-distributions` et les **arbres complets** de `Security` (17280 fichiers) et `xnu` (6072 fichiers), il
+  **n'existe aucun dépôt/fichier** pour `AppleKeyStore` (le kext), `AppleCredentialManager` (ACM kernel), `coreauthd`,
+  `biometrickitd`, `LocalAuthenticationCredentialServices`, ni la moindre occurrence du mot « scrd ». Les headers qui
+  porteraient le format/les codes (`libaks.h`, `libaks_acl_cf_keys.h`, `Kernel/IOKit/crypto/AppleKeyStoreDefs.h`)
+  sont **absents**, seulement `#include`-és par du code public (`OSX/utilities/SecAKSWrappers.c`,
+  `keychain/securityd/SecKeybagSupport.c` du dépôt `Security`).
+- Fait utile malgré tout : `SecAccessControlPriv.h`/`SecAccessControl.m` (dépôt public `Security`) **confirment
+  indépendamment** (hors reverse de kext) le vocabulaire ACL ACM déjà trouvé en VU dans `kernel.macho`
+  (`CFDataRef catacombUUID`, `CFDataRef bioDbHash`, constantes `kACMKeyAclConstraintPolicy/UserPasscode/Bio/KofN`) —
+  mais seulement les **noms**, jamais les valeurs DER/octet. `SecKeybagSupport.c` donne les **noms** des codes
+  `kAKSReturn*` (BadArgument/NoPermission/NotFound/PolicyError/BadPassword/…) sans aucune valeur numérique ; un
+  commentaire du fichier source dit explicitement que même Apple (securityd) évite de s'appuyer sur ces valeurs.
+  → impossible de relier -13/-11/94 à un nom connu depuis une source publique.
+- **Conclusion** : la piste « un header public donnerait le format/les codes d'erreur » est **fermée**, vérifiée
+  par recherche exhaustive plutôt que supposée. Le mur reste celui déjà identifié par le reverse de kext
+  (`acm_token.md` §5, `sks_keybag_unlock.md` §6.5/§9) : composant jamais open-sourcé (ACM kernel + coreauthd) +
+  saisie humaine du vrai mot de passe. Détail complet : `docs/acm_public_sources.md` ; entrée ajoutée à
+  `docs/sources.md` et `docs/INDEX.md`.
