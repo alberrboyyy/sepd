@@ -1550,3 +1550,94 @@ statut SEP verbatim (aucun -11 AP) ; ordre macOS = fv_unwrap_vek(0x41)→load_ke
 keybag = struct signée (HMCK enveloppé + SIGN 20 o) → intégrité liée à la clé/état d'appareil. DÉDUIT : -11 = refus
 d'intégrité/binding master ; pronostic Route B pour la piste import (redondante avec le chemin court §8/§11/§12).
 Liens : §4, §6, §8, §11/§12, §14, §15, `handler_0x13.md`, `xart_native_policy.md`.*
+
+---
+
+## §19 (2026-12-13) — Piste « type=0 ≠ system » pour change_secret : REFUTÉE par l'expérience déjà au dossier (J27)
+
+Agent reverseur (Opus 5.5, capstone, **hors-ligne, lecture seule**). **Déclencheur** : mission « 4e piste jamais
+essayée — créer un keybag `create_keybag` `type=0` (classe générique, **sans** `make_system_keybag`) puis `change_secret`,
+l'hypothèse étant que le −13 serait **spécifique à la classe SYSTEM** ». **Verdict : la piste est MORTE — elle a déjà été
+testée sur matériel (J27, 2026-12-08) et a rendu −13, identique au cas SYSTEM.** `source: kext` = `macos/kernel.macho`
+(fileset 13.7.8 / kexts 27.2.1). `source: trace` = `logs/20261208-025135_j27-native-setpass/`,
+`logs/20261208-050250_j28-native-setpass-p1/`. Convention **VU** / **DÉDUIT** / **INCONNU**. Aucun octet de secret extrait.
+
+### §19.1 La « 4e piste » a DÉJÀ été jouée — J27 = create_keybag(type=0) SANS make_system → change_secret −13 (VU trace)
+Le script `pending/j27_native_setpass.sh` (en-tête VU) fait **exactement** la chaîne de la mission : getcap → set_env →
+`create_keybag(type=0)` → `change_secret` → `verify_secret`, **AUCUN `make_system_keybag`**, AUCUN `copy_keybag`, le
+`change_secret`/`verify_secret` posés **sur le handle que `create_keybag` a rendu** (keybag **FRAIS, non marqué system**).
+Verdicts lus (`sks_setpass.out`, VU) :
+- `create_keybag` : **handle=0x00000001, PARAM 0** (keybag `type=0` frais alloué — accepté).
+- `change_secret` : **REFUS PARAM −13** (mot `0x00000000f3048712`, TAG 0x87).
+- `verify_secret` : **NON ENVOYÉ** (le script ne l'émet que si `change_secret` réussit).
+
+→ **Le −13 N'EST PAS spécifique à la classe SYSTEM.** Un keybag `type=0` **non-system** le reçoit **à l'identique** du
+keybag SYSTEM de J21. L'hypothèse « ne pas appeler `make_system_keybag` suffit » (point 3 de la mission) est **réfutée par
+l'expérience** : le keybag resté « non marqué system » est refusé pareil. **VU trace (n=1 J27).** (La mission croyait
+J27/J28 faits « sur keybag SYSTEM » — **inexact** : les deux runs sont sur un keybag `type=0` frais, cf. en-têtes scripts
++ logs.)
+
+### §19.2 J28 (sonde P1, blob#1 NON vide) → toujours −13 (VU trace) : ce n'est pas « ancien secret manquant »
+`logs/20261208-050250_j28-native-setpass-p1/sks_setpass_change_secret_request.bin` (hexdump VU) : corps `change_secret`
+de **0x88 o**, deux blobs **packés** après le mot de flag @0x60 = 0 :
+- **blob#1 (ancien secret) = `a1 a2 a3 a4 a5 a6` (6 o, NON vide)** @len 0x64 / data 0x68 ;
+- **blob#2 (nouveau secret) = « j314S! » (6 o)** @len 0x70 / data 0x74.
+
+Réponse SEP : **−13** (mot `0x00000000f3048712`, TAG 0x87 TYPE 0x04, VU `kernel.log`). → Fournir un **ancien secret
+non vide** ne change **rien** : le −13 **n'est donc PAS** « old-secret absent » (la sonde P1 de §14.6 est **tranchée :
+NÉGATIVE**). Reste la cause DÉDUITE §14.2/§14.5 : **politique/état SEPOS** (classe de keybag inadéquate pour poser un
+passcode utilisateur, indépendamment de `type=0` vs system et de blob#1). **VU trace.**
+
+### §19.3 Aucun contrôle de classe EXPLICITE côté AP — confirmé à mes propres yeux (VU kext)
+Désassemblé (VU) :
+- `AppleKeyStore::change_password` @`0xfffffe0009958ee4` : pré-test `generation_option` (`w25 = gen_opt & ~4` ; `arg1!=0`
+  ou `w25==0` → secret fourni ; `gen_opt==3` → défaut `this+0x81e4` ; sinon → `generation` @`0x9959050`), puis
+  `__ipc_change_secret_v1` @`0x996e098`, puis renvoie **w0 (statut SEP)**. **Aucun immédiat `#-0xd`/`#0xf3`/`movn w0`**
+  (grep VU des deux fonctions = 0 occurrence). → **L'AP ne produit jamais −13 ; il n'y a AUCUN `if (type==SYSTEM) return
+  −13` ni aucun test de classe dans le chemin AP.** Le −13 est **renvoyé par le SEP (SEPOS)**, state/classe-dépendant.
+  (Confirme §9.0/§14.2 par un ré-examen indépendant.)
+- → **Question 1 de la mission tranchée : le refus ne vient PAS d'une vérification explicite de classe côté kext** (il n'y
+  en a aucune) ; **il vient du SEP**, pour une raison SEPOS non lisible dans `kernel.macho`. **Question 2 (quelles valeurs
+  de `type` acceptées/refusées par change_secret) : NON tranchable côté kext** — le kext ne borne/nomme aucun `type` ; la
+  seule valeur essayée nativement (`type=0`, J27) est **refusée**. **INCONNU (SEPOS).**
+
+### §19.4 Pourquoi change_lock_state passe token-less mais pas change_secret (Question 4) — VU
+`AppleKeyStore::change_lock_state` @`0xfffffe0009958e70` (VU) est un wrapper **aussi mince** que `change_password` :
+il appelle `__ipc_change_lock_state` @`0x996dcec` (submit sélecteur `w1=#4`), puis `0x996d568`, teste `w0` (statut SEP) et,
+si 0, appelle `0x9954464` (post-traitement unlock/notif). **Il n'y a, lui non plus, AUCUN test de classe/état côté AP.**
+→ La différence « unlock accepté (§8, VÉRIFIÉ n≥8) vs change_secret refusé (−13) **sur le même keybag** » est donc
+**100 % une politique interne SEPOS**, PAS une distinction visible dans le code AP (les deux ops remplissent une struct et
+soumettent ; seuls diffèrent le sélecteur fil `w1` et la struct). **DÉDUIT (fort, appuyé VU)** : SEPOS autorise de
+**déverrouiller** un keybag frais « sans secret » (rien à vérifier → unlock libre), mais **refuse d'y POSER un passcode
+utilisateur** (`change_secret` = op « passcode user » du monde session per-uid, §15) sur une classe qui n'est pas prévue
+pour ça. **Non tranchable davantage hors-ligne.**
+
+### §19.5 VERDICT mission — piste `type=0` MORTE ; pas de script j33 honnête
+- **La piste `type=0`/non-system pour `change_secret` est MORTE** : J27 l'a jouée exactement (create `type=0`, pas de
+  `make_system`) → −13 ; J28 a ajouté un ancien secret non vide → −13. Le −13 n'est **ni** « classe system », **ni**
+  « ancien secret manquant » : c'est une **politique SEPOS** sur la classe de keybag fabricable nativement. **Je NE rédige
+  PAS de `pending/j33_*`** : ce serait reconstruire J27/J28 sur une prémisse déjà réfutée (même erreur que §9.6.1).
+- **Leviers VRAIMENT inexplorés, mais sans valeur attendue** (honnête) : (i) **balayage d'autres `type`** sur `create_keybag`
+  op 0x01 v1 — valeurs INCONNU, non nommées dans le kext ; le seul `type` « connu » (0x400000) est un **autre op**
+  (`identity_create` v2), pas transposable ; (ii) **`generation_option`≠0** — mais le désassemblage (§14.1) montre que ce
+  chemin route vers `generation()` qui **rotationne la clé d'appareil** (retours ≠ −13), **pas** « poser un passcode user » ;
+  (iii) **blobs auxiliaires #3/#4** — si requis, ils portent vraisemblablement un **contexte ACM/device**, ce qui **converge
+  sur le mur ACM** (err 94) déjà au dossier. Aucun de ces leviers n'est une piste « solide ».
+- **Reframe décisif (déjà acquis, à ne pas perdre)** : poser un passcode natif via `change_secret` **n'est probablement
+  PAS nécessaire** pour Touch ID — `kc_wrap` keyclass 7 (l'unique écriture de secret keystore de l'enrôlement) est
+  **ACCEPTÉ sur un keybag natif SANS passcode** (J24/J25, §11/§12), et le vrai mur natif est l'**AUTORISATION du `0x03`
+  commandStartEnroll** côté sbio (credential passcode-validé ACM), **hors EP 0x12 et non reverseable** (journal 2026-12-09).
+
+### §19.6 Points ouverts (honnêtes)
+- Sens exact de −13 (SEPOS) et liste des classes de keybag acceptant `change_secret` : **INCONNU** (aucun énum nommé dans
+  `kernel.macho` ; SEPOS-interne).
+- Balayage d'autres `type` sur `create_keybag` 0x01 v1 : **jamais fait** (valeurs INCONNU) — faisable mais **à faible
+  rentabilité** (change_secret probablement hors chemin Touch ID). Si un jour tenté : **classe neuve → go d'Albert**.
+- Rien ici n'est `vérifié` (statut matériel) : **`source: kext`** (VU désassemblage indépendant) + **`source: trace`**
+  (VU octets J27/J28) ; DÉDUIT/INCONNU explicites.
+
+*Reverseur, 2026-12-13. VU kext : `change_password`@0x9958ee4 + `__ipc_change_secret_v1`@0x996e098 = wrappers minces,
+0 immédiat −13 (aucun test de classe AP) ; `change_lock_state`@0x9958e70 = wrapper aussi mince (sél. `w1=#4`) → la
+différence unlock-OK/change_secret-−13 est 100 % SEPOS. VU trace : J27 create_keybag(type=0, SANS make_system) → −13 ;
+J28 (P1, blob#1=a1a2a3a4a5a6 non vide) → −13. Piste `type=0` REFUTÉE. Pas de j33. Liens : §9, §9.6, §9.6.1, §13.7, §14,
+§11/§12 ; journal 2026-12-07 (J24), 2026-12-09 (J31 / mur 0x03).*

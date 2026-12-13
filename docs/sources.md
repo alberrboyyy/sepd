@@ -170,3 +170,26 @@ Source : https://raw.githubusercontent.com/apple-oss-distributions/xnu/xnu-8796.
 - Aucun post/issue/chat public nommant la panic exacte `rootvp not authenticated ... @bsd_init.c` sous HV m1n1
   (moteurs bloqués par challenge anti-bot le 2026-12-05 ; recherche non concluante, pas « absent »).
 - Aucune option de run_guest.py / m1n1 documentée pour désactiver l'auth du root volume côté HV.
+
+## apple-oss-distributions (GitHub, miroir opensource.apple.com) — ACM / AppleKeyStore / scrd (lu le 2026-12-13)
+Détail complet dans `docs/acm_public_sources.md`. Source autorisée (code open source Apple publié).
+- **Aucun dépôt public** pour `AppleKeyStore` (le kext), `AppleCredentialManager` (ACM kernel), `coreauthd`,
+  `biometrickitd`, `LocalAuthenticationCredentialServices` — vérifié par absence sur les 509 dépôts de l'organisation
+  et les arbres complets de `Security` (17280 fichiers) et `xnu` (6072 fichiers). 0 occurrence de « scrd » dans les deux.
+- Les headers privés qui porteraient le format/les codes d'erreur (`libaks.h`, `libaks_acl_cf_keys.h`,
+  `Kernel/IOKit/crypto/AppleKeyStoreDefs.h`) sont **absents** de l'arbre `Security`/`xnu` — seulement référencés via
+  `#include <...>`/`__has_include` par du code qui, lui, est public (`OSX/utilities/SecAKSWrappers.c`,
+  `keychain/securityd/SecKeybagSupport.c`, `apple-oss-distributions/Security`).
+- **Confirmation publique indépendante** (hors reverse de kext) du vocabulaire ACL ACM : `SecAccessControlPriv.h` +
+  `SecAccessControl.m` (`apple-oss-distributions/Security`, `OSX/sec/Security/`) exposent `CFDataRef catacombUUID` et
+  `CFDataRef bioDbHash` comme paramètres publics de `SecAccessConstraintCreateBiometryAny`/`...CurrentSet`, et les
+  constantes `kACMKeyAclConstraintPolicy/UserPasscode/Bio/KofN/Watch`, `kACMKeyAclParamBioCatacombUUID/BioDatabaseHash` —
+  mêmes noms que `bio_catacomb_uuid`/`bio_database_hash` trouvés en VU dans `kernel.macho` (`acm_token.md` §2.3).
+  **Seulement les noms de symboles, jamais les valeurs DER/octet.**
+- `SecKeybagSupport.c` : noms des codes `kAKSReturnSuccess/BadArgument/NoPermission/NotPrivileged/NotFound/Error/
+  DecodeError/InvalidPersona/PolicyError/BadPassword/PolicyInvalid/InternalError` — **aucune valeur numérique**
+  publiée (header privé). Un commentaire du fichier source dit explicitement ne pas vouloir s'appuyer sur ces codes
+  même en interne chez Apple. → **impossible de relier -13/-11/94 (nos traces) à un nom connu depuis une source
+  publique.**
+- **Verdict** : cette piste (chercher un header public donnant le format du `CredentialSet` ou les codes d'erreur)
+  est **fermée** — vérifiée par absence exhaustive, pas supposée.

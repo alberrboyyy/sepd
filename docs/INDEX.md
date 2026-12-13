@@ -26,7 +26,8 @@ Ordre conseillé, du plus utile au contexte :
 | `kext_sepmanager.md` | Protocole AP↔SEP extrait des kexts macOS 13.5 (sbio, xART, SKS) — `source: kext`. | canonique (tout `hypothèse (kext)`, 2 sous-points `vérifié` §13b/§13c) | messages.md, driver_plan.md |
 | `driver_plan.md` | Plan d'architecture du futur pilote Linux Touch ID (phase 2, aucun code). | canonique (planification) | kext_sepmanager.md §7, verification_status.md |
 | `sensor_hw.md` | Matériel du capteur Mesa (contrôleur SPI, broches, ADT). | canonique (plusieurs points `inconnu`/`hypothèse`) | public_linux_state.md §2 |
-| `sources.md` | Faits **publics** autorisés (1 fait = énoncé + source exacte + date). Aujourd'hui : guide « Apple Platform Security ». | canonique (faits publics) | public_linux_state.md §H–L |
+| `sources.md` | Faits **publics** autorisés (1 fait = énoncé + source exacte + date). Guide « Apple Platform Security », doc Asahi, et (2026-12-13) apple-oss-distributions (ACM/AppleKeyStore : rien de publié). | canonique (faits publics) | public_linux_state.md §H–L, acm_public_sources.md |
+| `acm_public_sources.md` | Recherche exhaustive (2026-12-13) dans apple-oss-distributions/GitHub : rien de publié pour ACM/AppleKeyStore/scrd/codes d'erreur -13/-11/94 — piste publique fermée. | exploration-fermée | sources.md, acm_token.md, sks_keybag_unlock.md |
 | `public_linux_state.md` | État **public** côté Linux (SEP, SPI, AOP, capteur) d'après m1n1/linux-asahi/doc Asahi. | canonique (public, `[public]`/`[déduit]`/`[trace]`) | sources.md, voie_nonce.md |
 
 ## Exploration (voies)
