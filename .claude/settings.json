@@ -14,7 +14,15 @@
       "Bash(git -C m1n1 switch:*)",
       "Bash(ls:*)",
       "Bash(wc:*)",
-      "Bash(git push origin master)"
+      "Bash(git push origin master)",
+      "Bash(git push origin master:*)",
+      "Bash(git commit:*)",
+      "Bash(git add:*)",
+      "Bash(git pull --rebase)",
+      "Bash(git push origin master:*)",
+      "Bash(git commit:*)",
+      "Bash(git add:*)",
+      "Bash(git pull --rebase)"
     ],
     "deny": [
       "Bash(python3 m1n1/proxyclient/:*)",

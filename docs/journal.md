@@ -4640,3 +4640,30 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - **PROCHAIN** : pas de run avant qu'une capture RO montre un `.gl` dont le sha DIFFÈRE de `99804233…` (L2/L3/ce jour).
   En attendant, revenir aux pistes qui ne dépendent pas de l'époque macOS (enrôlement natif muré à l'ACM, ou creuser
   (c)/(d) de la revue sceptique — cooldown SEPOS / handle mal câblé — par relecture de trace plutôt que par un run).
+
+## 2026-12-13 — INCIDENT : macOS ne boote plus (plante après chargement, reboot vers Linux), REPRODUCTIBLE (Albert, ALARM)
+- **VU (rapporté par Albert)** : tentative de boot macOS (choix dans le sélecteur de démarrage) → l'écran affiche un
+  chargement qui dure longtemps → puis reboot (retombe sur Linux, qui lui démarre normalement). **Reproduit
+  plusieurs fois**, y compris après au moins un reboot/power-cycle. Linux (ALARM) intact et utilisable (c'est depuis
+  là qu'Albert écrit ce message) — PAS le scénario catastrophique de `docs/RECUPERATION_MAC.md` (nov. 2026) où même
+  le menu de démarrage et la récupération 1TR étaient morts : ici seul macOS spécifiquement échoue à charger.
+- **Pas encore déterminé** : écran de panic visible ou non (symptôme actuel = chargement long puis reboot, pas un
+  message d'erreur lu par Albert) ; si un VRAI power-cycle physique (extinction complète, pas juste un redémarrage
+  logiciel) a été fait entre les tentatives ; si le menu de récupération/1TR macOS est lui-même accessible.
+- **Précédent similaire dans ce projet** (contexte DIFFÉRENT) : `panic: rootvp not authenticated after mounting
+  @bsd_init.c:953` (journal 2026-12-08 22:55, `traces/20261208-225451_hv-13_7_8-reuse-enroll-fresh`) — mais ce
+  panic-là venait d'un contexte HV/m1n1 précis (iBoot ≠ volume attendu), PAS de ce qu'on a fait aujourd'hui (route
+  100% Linux native, aucun m1n1/hyperviseur impliqué). Lien de cause à effet avec le travail du jour **NON établi** —
+  toutes les écritures SEP d'aujourd'hui (runs match-after-unlock, match-probe, J32) ont `save_ack=0` et montrent
+  **0 SAVE acquitté** sur l'intégralité des logs (`logs/202612{11,12}*/kernel.log`) : aucune mutation de l'état
+  scellé n'a été VUE. Reste possible (NON vérifié) : un état RUNTIME du SEP laissé inhabituel par les nombreux
+  chargements/déchargements du module natif aujourd'hui, qu'un simple reboot logiciel ne nettoierait pas aussi
+  proprement qu'un vrai power-cycle matériel (cf. CLAUDE.md : « un reboot normal (SMC) remet le SEP en ROM », validé
+  entre deux runs NATIFS, PAS explicitement validé pour la transition Linux→macOS après une longue session native).
+- **AUCUNE action de récupération lancée.** Pas de DFU restore proposé/entamé : `docs/RECUPERATION_MAC.md` efface les
+  4 partitions du disque, y compris **la partition Linux PRINCIPALE actuelle** (pas une partition de test jetable
+  comme au moment où ce doc a été écrit, le contexte a changé depuis le 2026-11-22) — à ne considérer qu'après avoir
+  confirmé l'état de la sauvegarde et épuisé les étapes non destructives (power-cycle réel, recovery/1TR macOS).
+- **PROCHAIN** : ne plus retenter de booter macOS en boucle (consigne du projet : ne pas insister). Clarifier avec
+  Albert : (1) power-cycle physique réel déjà fait ou non, (2) recovery/1TR macOS accessible ou non, (3) état de la
+  sauvegarde Linux avant d'envisager toute étape plus lourde.

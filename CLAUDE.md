@@ -21,7 +21,13 @@ objectif à terme : Touch ID sous Linux. Lis `README.md` pour le contexte et le 
   Sous **Linux natif**, un `reboot` normal (SMC) remet le SEP en ROM : il suffit entre deux runs (VU n=7, `docs/sep_reconnect.md`,
   journal 2026-11-23) ; le reboot reste une action d'Albert.
 - **Le hardware passe uniquement par `tools/*.sh`.** Pas d'appel direct à `m1n1/proxyclient`, pas de script Python ad hoc qui ouvre `/dev/ttyACM*`.
-- **Jamais** : `bputil`, `kmutil`, `csrutil`, `nvram`, partitionnement, `dd`, `sudo`. Boot policy et install de m1n1 = Albert, à la main.
+- **Jamais** : `bputil`, `kmutil`, `csrutil`, `nvram`, partitionnement. Boot policy et install de m1n1 = Albert, à la main.
+- **`dd`/`sudo` — assoupli par Albert (2026-12-13), cas étroit : incident de récupération disque (macOS ne boote plus).**
+  Claude peut lancer `dd`/`sudo` lui-même **uniquement** pour copier des données vers un espace **vide/non occupé**
+  (ex. : image de sauvegarde d'une partition vers le PC ; restauration d'une image vers une partition fraîchement
+  créée après un DFU restore). **Jamais** vers un espace déjà occupé (écraserait des données existantes) — dans le
+  doute sur l'état de la cible, s'abstenir et demander. Ne couvre PAS partitionnement / boot policy / m1n1 (toujours
+  interdits, ligne au-dessus inchangée).
 - **Rien ne sort de ce repo vers Asahi** (issues, PR, doc, IRC/Matrix). Projet privé.
 - **`traces/` est en lecture seule après capture.** On ne modifie jamais un log brut ; les analyses vont dans `docs/`.
 
@@ -110,7 +116,8 @@ passer aux tâches hors hardware (analyse, outillage).
   - **tout 1er run d'une classe neuve OU d'un script neuf = « go » d'Albert** (cf. règle lancement SEP) ; les re-runs d'un script déjà éprouvé = autonomes.
   - **power-cycle physique = toujours Albert.**
   - **JAMAIS** le Secure Element « Stockholm » en direct (brick définitif).
-- **Toujours interdit même là :** partitionner, `dd`, `bputil`/`kmutil`/`csrutil`/`nvram`, toucher à **m1n1** (install/upgrade), à la **boot policy** ou à **macOS** ; rien vers Asahi ; aucun matériel Apple leaké.
+- **Toujours interdit même là :** partitionner, `bputil`/`kmutil`/`csrutil`/`nvram`, toucher à **m1n1** (install/upgrade), à la **boot policy** ou à **macOS** ; rien vers Asahi ; aucun matériel Apple leaké.
+  (`dd`/`sudo` : voir l'assouplissement étroit du 2026-12-13 dans les lignes rouges — vide uniquement, jamais sur de l'occupé.)
 
 ## Écriture dans docs/guide/
 - Lire docs/guide/STYLE.md avant toute modification du guide.
