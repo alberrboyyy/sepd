@@ -1779,6 +1779,122 @@ Le cadrage actuel est binaire (a) bit2 / (b) liaison-gabarit. Deux lectures supp
   plus simples — mais elles **collent aussi** aux données actuelles (n=1, pas de contrôle). Un sceptique doit les
   garder ouvertes tant qu'aucune expérience ne les a éliminées.
 
+## (c)/(d) creusées à partir des traces existantes — 2026-12-12 (agent sceptique, aucun hardware lancé)
+
+Relecture chronologique des 8 runs `match-probe-L` du 2026-12-11 (`logs/20261211-115949_…` →
+`logs/20261211-143543_…`, `sbiod_run.out` + `sbiod.log` + `kernel.log` de chacun) et du code `driver/rust/sep-proto/
+src/sbio_gate.rs` + `driver/rust/sbiod/src/lib.rs` (construction du `0x06`/handle). Conclusion : **les deux pistes
+reculent nettement**, pour des raisons différentes et avec un niveau de preuve différent.
+
+### (c) compteur de rejet/cooldown SEPOS — HYPOTHÈSE FORTEMENT AFFAIBLIE (pas réfutée, mais quasi sans appui)
+
+**Le chiffre de départ (« 8 runs avant le code 1 ») est le mauvais chiffre.** Relu run par run (chronologique) :
+
+| run | trace | a atteint `0x65`+image ? | `0x07` | `0x09` envoyé ? | code `0x09` |
+|---|---|---|---|---|---|
+| #1 `115949` | `sbiod_run.out` L275 | non (Halt au `0x06`, bug buffer) | — | non | — |
+| #2 `121333` | id. L8157 | non (pas de doigt, timeout 90 s) | — | non | — |
+| #3 `122513` | id. (attente doigt, capteur jamais armé) | non | — | non | — |
+| #4 `125551` | id. L297-298 | oui (image relayée) | Halt **noyau** (EIO) sur l'écriture `0x07` — pas une réponse SEP | non | — |
+| #5 `131840` | id. L292-298 | oui | `TAG=0xff` « réponse courte » (SEP répond, mais sans résultat) | non (Halt noyau sur `0x28`) | — |
+| #6 `133219` | `kernel.log` L469-470 | oui | `TAG=0xff` « réponse courte » (échec, même constat) | **oui — FORCÉ par le code d'alors** (le gating « ne pas émettre 0x09 si 0x07 a échoué » a été ajouté APRÈS ce run, journal 2026-12-11 « ÉTAPE 2 ») | **`0x191`** |
+| #7 `140214` | id. L298-299 | oui | `TAG=0xff` « réponse courte » | **non** (gating déjà corrigé : 0x09 sauté) | — |
+| #8 `143543` | `kernel.log` L470 | oui | **`TAG=0xfc`, 0xc0 o, `imageForMatching=1` (succès)** | oui | **`1`** |
+
+**Donc le nombre réel de fois où le SEP a reçu un `0x09` (quel que soit le résultat) sur ces 8 runs est de
+**2**, pas 8 — et un seul (#8) est une tentative *légitime* (image traitée avec succès avant le verdict) ; l'autre
+(#6) est un appel **forcé par un bug de notre propre pilote** (gating pas encore écrit) sur un `0x07` qui avait déjà
+échoué, et le SEP l'a d'ailleurs traité différemment : code `0x191` (domaine « pas d'image traitée », cf.
+`match_0x191.md`) contre code `1` pour #8 (domaine « verdict », `match_code1.md`). Donc avant le run qui a produit
+le code `1`, **zéro** tentative *légitime* de match n'avait jamais abouti à un `0x09` pour cet uid en natif — ni ce
+jour-là, ni avant (les seules occurrences antérieures de `handleMatch`/`match_info_t` dans le projet sont des
+**captures macOS** sur Mac, pas des tentatives natives, cf. `docs/journal.md` L764-4128, bien avant J31/les runs
+natifs). **Un compteur de cooldown a besoin de plusieurs échecs RÉELS pour s'épuiser ; il n'y en a eu aucun avant
+le code `1`.** (Le seuil public connu pour le lockout biométrique Apple est de l'ordre de 5 échecs consécutifs —
+connaissance générale `source: public`, non spécifique au SEP — très au-dessus de notre n=0 réel.)
+
+**Renfort supplémentaire, VU cette fois (pas supposé) :** chaque run est un **boot SEPOS froid distinct**. Les 8
+`kernel.log` montrent chacun `allow_boot=1 : séquence de boot m1n1 (GET_STATUS/TZ0/GET_STATUS/IMG4+SET_SHMEM)` puis
+`BOOT_IMG4 ack 0x6A … DATA 0x0 (OK)` (ex. run #1 L13/L24, run #8 L13/L24 — mêmes lignes, sha `.ko`/sepfw différents
+à chaque fois). Ce n'est **pas** un simple reboot AP (SMC) : c'est le pilote `sep_native` qui envoie lui-même
+`BOOT_IMG4` à **chaque `insmod`**. Donc les « 8 runs » sont en réalité **8 démarrages SEPOS indépendants**, et même
+si un compteur de cooldown existait et survivait à un cold-boot SEPOS (ce qui n'est **pas** établi, VU nulle part
+dans ce projet pour un tel compteur — seule la valeur de `lockState` **après** saisie de mot de passe, `0x0228`,
+est VU comme persistant à travers une session, `d2_gating_verdict.md` L37-40), il n'y aurait eu, au plus, **un seul
+essai à compter par boot** — jamais d'accumulation intra-boot.
+
+**Signal de corroboration (faible mais cohérent) :** le projet a lui-même VU, dans une trace macOS réelle (C11), un
+`lockState` **`0x0045` « après trop d'échecs »** (`d2_gating_verdict.md` L37-39, source: trace) — donc le mécanisme
+public existe bel et bien et laisse une trace observable par l'AP. Dans nos deux envois de `0x09` (runs #6 et #8),
+le `lockState` annoncé pour l'uid 501 (notification `< EP=0x08 TAG=0x01`, `kernel.log` L414-416 des deux runs)
+reste **identique** : `0x0015` (bit2=1, boot normal), **sans aucune transition vers un état de type `0x0045`**,
+ni avant ni après le `0x09`. Ce n'est pas une preuve (une seule tentative peut très bien ne rien déclencher), mais
+c'est cohérent avec « aucun compteur de rejet n'a été franchi » plutôt que l'inverse.
+
+**Verdict (c) : HYPOTHÈSE FORTEMENT AFFAIBLIE.** Avec n=0 échec légitime avant le code `1` (et n=1 échec légitime
+au total, qui EST le code `1`), l'explication « trop de tentatives » n'a tout simplement pas la matière pour
+s'appliquer. Elle n'est pas formellement réfutée (on n'a jamais fait, dans le MÊME boot, plusieurs tentatives
+légitimes de suite pour voir si le code change), mais elle **ne doit plus être traitée à égalité avec (a)/(b)** :
+c'est désormais la lecture la **moins** soutenue des quatre.
+- **Expérience qui la trancherait (AUTO via `tools/`, EXPÉRIENCE HUMAINE pour le doigt, pas de classe neuve)** :
+  rejouer `pending/match_probe_go.sh` **tel quel** (script déjà éprouvé) **2-3 fois de suite dans le MÊME boot
+  SEPOS** (sans recharger le module, sans power-cycle), doigt posé chaque fois, et comparer le code du `0x09` entre
+  la 1re et la 3e tentative. **Si vraie** (cooldown) : le code devrait changer/s'aggraver à la 2e ou 3e tentative
+  même si rien d'autre n'a changé. **Si fausse** : le code `1` reste strictement identique à chaque répétition dans
+  le même boot (cohérent avec un mur d'état constant D2/liaison-gabarit, pas un compteur qui s'incrémente).
+
+### (d) handle de corrélation mal câblé — QUASI RÉFUTÉ pour le rôle de cause du code `1` (VU trace répété), un gap de journalisation à part
+
+**Le mécanisme du handle est VU, pas supposé, et répété :** `docs/match_capturedata.md` §2bis (reverse kext,
+adresses précises : création `mach_absolute_time()` @`0x97833e8`, écriture dans le `0x06` @`0x978648c`) **et**
+`docs/match_pass_wire.md` §3-bis (« `+0x44` : recopie du `0x06 +0x40` » — **VU sur 9/9 instances de la capture C8
+ET 6/6 instances de C6**, donc **15 occurrences tracées**, pas une lecture isolée) convergent : le handle est un
+**horodatage choisi par l'AP**, que le SEP **recopie tel quel** dans la réponse `0x07` à `+0x44`, sans jamais le
+valider contre un objet interne. `match_capturedata.md` L124-125 le dit explicitement : « le SEP ne reçoit aucune
+autre référence de ce handle que l'écho » — il n'existe, dans tout ce qui a été désassemblé, **aucun point où le
+SEP relit ce handle pour le comparer à quoi que ce soit**.
+
+**Notre propre code suit déjà cette lecture** (`driver/rust/sbiod/src/lib.rs` L1177, `MATCH_SESSION_HANDLE: u64 =
+1`) : une constante non nulle fixe, choisie précisément parce que la doc dit « toute valeur non nulle convient ».
+Le run #8 (le seul où `0x07` a réussi) l'utilise, et `0x07` **a réussi** (`imageForMatching=1`) avec ce `handle=1` :
+si le SEP exigeait un handle correspondant à un vrai objet de capture interne (la lecture (d)), une valeur
+arbitraire comme `1` aurait dû, a minima, perturber ce traitement — elle ne l'a pas fait.
+
+**Argument plus fort encore, propre à l'endroit où le code `1` apparaît :** le `0x09` (`handleMatch`, celui qui rend
+le code `1`) part avec une **charge VIDE** (VU, `match_pass_wire.md` §1/L40 : `in=NULL @0x9795a4c`, confirmé
+`match_code1.md` §0 : « charge nulle (`x2=x3=0`) »). **Il n'y a tout simplement aucun handle dans la requête
+`0x09`** — rien à « mal câbler » à cette étape précise. Le handle n'existe que dans le `0x06` (en amont, déjà
+traité avec succès au `0x07`) ; au moment où le SEP répond `1` au `0x09`, la question du handle est close depuis
+deux étapes.
+
+**Le seul point honnêtement NON vérifié (lacune de journalisation, pas un résultat) :** nos logs du run #8
+(`sbiod_run.out`/`sbiod.log`/`kernel.log`) tronquent l'affichage de la réponse `0x07` (192 o) aux 8 premiers octets
+(`00 00 00 00 00 00 01 01`) — l'octet `+0x44` (où devrait apparaître l'écho de notre `handle=1`) n'est **affiché
+dans aucun log de ce run**. On n'a donc pas, pour CE run précis, la confirmation octet-à-octet que le SEP a bien
+recopié `1` à `+0x44` (seulement la confirmation, 15/15 ailleurs sur macOS, que c'est le comportement normal). Ce
+manque ne ressuscite pas (d) comme cause du code `1` (l'argument « le `0x09` n'a pas de charge » tient quel que
+soit le contenu de `+0x44`), mais c'est une case à cocher peu coûteuse pour la prochaine capture : journaliser
+`+0x40..+0x48` du `0x07` en entier (ce sont des octets de protocole, pas du biométrique).
+
+**Verdict (d) : QUASI RÉFUTÉ comme explication du code `1`.** Deux arguments indépendants convergent — (1) VU
+répété (15 instances tracées + reverse kext adressé) que le SEP ne valide jamais ce handle, et (2) le `0x09` qui
+rend le code `1` n'a **structurellement aucun handle à vérifier** (charge vide). Il reste un angle mort mineur
+(l'écho octet-à-octet non journalisé pour CE run), sans incidence sur la conclusion.
+- **Pas d'expérience à prévoir pour (d)** : la question est tranchée par la lecture du protocole lui-même (le
+  `0x09` est vide), pas par une mesure qui manquerait. Seule action utile, non bloquante : ajouter la journalisation
+  de `+0x40..+0x48` de la réponse `0x07` dans `sbiod` pour fermer l'angle mort documentaire au prochain run (pas une
+  classe d'écriture nouvelle, juste plus de `log()` côté lecture).
+
+### Conséquence sur le classement (a)/(b)/(c)/(d)
+
+Avant cette relecture, le texte ci-dessus classait (c) et (d) « pas à égalité avec (a)/(b), mais collant aussi aux
+données ». Après relecture des traces et du code : **(d) est quasi réfuté, (c) est fortement affaibli** (n=0 échec
+légitime antérieur, codes sémantiquement distincts et liés à l'état du `0x07` plutôt qu'à un rang de tentative,
+8 boots SEPOS froids indépendants). **(a) D2 bit2 et (b) liaison-gabarit restent, à ce jour, les deux seules
+lectures qui tiennent la route**, toujours à égalité de preuve entre elles (aucune trace ne les sépare encore) —
+ce qui **confirme**, plutôt qu'il ne change, le plan déjà écrit plus bas (lever bit2 puis rejouer le `0x09`
+identique, classe neuve → `pending/` + go Albert).
+
 ## Le plan actuel (`match_after_unlock_go.sh`) a un défaut d'ordre qui l'empêche de vraiment trancher
 
 Le script (jamais lancé) fait, **dans cet ordre** : (1) sert xART, (2) **unlock natif** (`sks_setenv --unlock`), puis
