@@ -4,6 +4,27 @@ Priorités : **P0** = bloqueur du moment · **P1** = haute · **P2** = moyenne �
 Statut : [EN COURS] / [BLOQUEUR] / [À FAIRE] / [RÉSERVE] / [ACQUIS]. Détail → `docs/journal.md` + docs cités.
 
 ## P0 — débloquer le verdict de match (sans ça, pas de Touch ID du tout)
+- [RÉSULTAT NEUF, 2026-12-14 — à consolider] **RUN J32 fait (allow_sks=21, ordre inverse) POST-DFU : le blocage a CHANGÉ de nature.**
+  Nouvelle époque L4 reconstruite+servie FRAÎCHE (DFU + ré-enrôlement + capture RO juste avant, 0 boot macOS intercalaire),
+  catacombe L4 copiée depuis `/Library/Catacomb/74980DEE-…` (PAS `~/Library` — chemin HYPOTHÈSE réfuté). Déroulé VU :
+  2 imports `0x6d` ACQUITTÉS, unlock natif différé OK (`change_lock_state` → DÉVERROUILLÉ), doigt lu (image 0x7200 propre).
+  **PUIS le SEP émet un SAVE MASTER xART (EP 0x13 type 0x01) → Halt fail-closed AVANT l'évaluation du doigt** (le SAVE part
+  à 21:44:12, le doigt est lu à 21:44:15). On n'atteint donc PAS le `0x09` ce run. Époque L4 PRÉSERVÉE (0 SAVE acquitté,
+  `diff` store propre), macOS/disque intacts. Inconnues LEVÉES : ordre inverse catacombe→unlock TOLÉRÉ par SEPOS ; unlock
+  ne dépend pas de l'EP 0x12 préalable. D2 grille : INCONCLUSIF (pas de nouvelle notif 501 EP 0x08 entre T0/T1, pas de 0x09).
+  Détail : `docs/journal.md` 2026-12-14, logs `logs/20261214-214358_j32-catacomb-first/`, conception suite `docs/j33_savemaster_design.md`.
+  - **NOUVEAU BLOCAGE = ce SAVE master.** En ordre 20 (unlock PUIS catacombe) on atteignait `0x09 code 1` ; en ordre 21
+    (catacombe PUIS unlock) on bute AVANT, sur une demande d'écriture du maître xART (= sceller la liaison gabarit↔keybag ?).
+    6 sous-agents lancés le 2026-12-14 pour trancher : (1) contenu du SAVE + contraste ordre 20 ; (2) pourquoi le master SAVE
+    part à l'unlock-après-catacombe ; (3) macOS émet-il ce SAVE master au match (captures HV) ? ; (4) le 0x09 code 1 exige-t-il
+    un xART scellé (même cause que le SAVE ?) ; (5) fidélité octet du relais jusqu'au 0x23 ; (6) connaissance publique seal xART.
+  - **DÉCISION ALBERT (ouverte)** : dépasser ce SAVE = l'**ACKer** (`allow_xart_save_ack=1` ciblé) = CLASSE D'ÉCRITURE NEUVE +
+    **avance l'état scellé** (casse probablement Touch ID macOS + FileVault, récupérable DFU, accepté 2026-11-22). AVANT de
+    brûler L4 : attendre le verdict des agents (l'ACK mène-t-il vraiment au 0x09 ?). L4 reste servable après le power-cycle
+    (non scellée) → re-run possible sans nouveau DFU tant qu'aucun boot macOS n'intervient.
+- [RÉSOLU pour L4, 2026-12-14] ~~[BLOQUEUR OPÉRATIONNEL] **Fraîcheur xART**~~ : L4 FRAÎCHE construite+servie sans escale macOS,
+  le run J32 a bien franchi `fetch_master` (lockers SERVED, pas de Halt à la lecture) — la fenêtre de fraîcheur a tenu. Le
+  principe ci-dessous reste la règle pour TOUT futur run.
 - [BLOQUEUR OPÉRATIONNEL, avant tout nouveau run] **Fraîcheur xART CONFIRMÉE (vérifiée, 2026-12-12)** : le compteur
   de fraîcheur vit dans l'état LIVE du SEP, pas dans le `.gl` écrit sur disque — un boot macOS l'avance même quand
   le fichier xART resynchronisé est byte-identique. Conséquence : **aucune capture RO n'est servable après le moindre
