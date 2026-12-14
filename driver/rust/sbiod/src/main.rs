@@ -23,7 +23,9 @@ struct Logger(RefCell<Option<File>>);
 
 impl Logger {
     fn line(&self, s: &str) {
-        let t = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        let t = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
         let l = format!("{}.{:03} {s}", t.as_secs(), t.subsec_millis());
         eprintln!("{l}");
         if let Some(f) = self.0.borrow_mut().as_mut() {
@@ -42,14 +44,24 @@ struct Preflight {
 fn preflight(dev: Option<&Path>, log: &Logger) -> Result<Preflight, String> {
     let bufsiz = hw::spidev_bufsiz()?;
     if bufsiz < hw::NEED_BUFSIZ {
-        return Err(format!("spidev bufsiz = {bufsiz} < {} (modprobe spidev bufsiz=65536)", hw::NEED_BUFSIZ));
+        return Err(format!(
+            "spidev bufsiz = {bufsiz} < {} (modprobe spidev bufsiz=65536)",
+            hw::NEED_BUFSIZ
+        ));
     }
     let spidev = hw::find_spidev()?;
     let gpio = hw::find_gpio0()?;
     if let Some(d) = dev.filter(|d| !d.exists()) {
-        return Err(format!("{} absent (sep_native allow_sbio_relay=1 et VERDICT sbio : VIVANT ?)", d.display()));
+        return Err(format!(
+            "{} absent (sep_native allow_sbio_relay=1 et VERDICT sbio : VIVANT ?)",
+            d.display()
+        ));
     }
-    log.line(&format!("preflight OK : spidev bufsiz {bufsiz}, {}, gpio0 = {}", spidev.display(), gpio.display()));
+    log.line(&format!(
+        "preflight OK : spidev bufsiz {bufsiz}, {}, gpio0 = {}",
+        spidev.display(),
+        gpio.display()
+    ));
     Ok(Preflight { spidev, gpio })
 }
 
@@ -63,7 +75,10 @@ impl Drop for Power<'_> {
     fn drop(&mut self) {
         let r = self.line.set(false);
         std::thread::sleep(Duration::from_millis(hw::PWR_OFF_MS));
-        self.log.line(&format!("capteur éteint (gpio0 {} = 0) : {r:?}", hw::PWR_LINE));
+        self.log.line(&format!(
+            "capteur éteint (gpio0 {} = 0) : {r:?}",
+            hw::PWR_LINE
+        ));
     }
 }
 
@@ -79,7 +94,12 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let cmd = args.next().unwrap_or_default();
     let (mut dev, mut logf) = (PathBuf::from("/dev/sep_sbio"), None::<PathBuf>);
-    let (mut upto, mut calibf, mut from, mut out) = (Upto::Patch, None::<PathBuf>, None::<PathBuf>, None::<PathBuf>);
+    let (mut upto, mut calibf, mut from, mut out) = (
+        Upto::Patch,
+        None::<PathBuf>,
+        None::<PathBuf>,
+        None::<PathBuf>,
+    );
     let mut enroll_uid: Option<u32> = None;
     let mut catacombdir: Option<PathBuf> = None;
     let usage = || -> ! {
@@ -120,7 +140,10 @@ fn main() {
             None => usage(),
         }
     }
-    let log = Logger(RefCell::new(logf.and_then(|p| OpenOptions::new().create(true).append(true).open(p).ok())));
+    let log =
+        Logger(RefCell::new(logf.and_then(|p| {
+            OpenOptions::new().create(true).append(true).open(p).ok()
+        })));
     let die = |code: i32, s: &str| -> ! {
         log.line(&format!("STOP : {s}"));
         exit(code)
@@ -131,11 +154,20 @@ fn main() {
         }
         "power-off" => power_off(&log).unwrap_or_else(|e| die(2, &e)),
         "calib-prepare" => {
-            let (Some(from), Some(out)) = (from, out) else { usage() };
+            let (Some(from), Some(out)) = (from, out) else {
+                usage()
+            };
             let blob = calib_from_c12(&from).unwrap_or_else(|e| die(2, &e));
             let tmp = out.with_extension("tmp");
-            std::fs::write(&tmp, &blob).and_then(|()| std::fs::rename(&tmp, &out)).unwrap_or_else(|e| die(2, &format!("{} : {e}", out.display())));
-            log.line(&format!("calibration écrite : {} ({} o, sha256 {})", out.display(), blob.len(), sbiod::CALIB_SHA256));
+            std::fs::write(&tmp, &blob)
+                .and_then(|()| std::fs::rename(&tmp, &out))
+                .unwrap_or_else(|e| die(2, &format!("{} : {e}", out.display())));
+            log.line(&format!(
+                "calibration écrite : {} ({} o, sha256 {})",
+                out.display(),
+                blob.len(),
+                sbiod::CALIB_SHA256
+            ));
         }
         "run" => {
             // Calibration file checked before anything is opened (nothing sent on error).
@@ -151,34 +183,62 @@ fn main() {
             };
             // Catacomb store loaded and LTFC-validated before anything is opened (import-catacomb / match-probe).
             let imports = if matches!(upto, Upto::ImportCatacomb | Upto::MatchProbe) {
-                let d = catacombdir.as_deref().unwrap_or_else(|| die(2, "--upto import-catacomb|match-probe exige --catacomb DIR"));
+                let d = catacombdir.as_deref().unwrap_or_else(|| {
+                    die(2, "--upto import-catacomb|match-probe exige --catacomb DIR")
+                });
                 let v = sbiod::load_catacomb_store(d).unwrap_or_else(|e| die(2, &e));
-                log.line(&format!("catacombe : {} blob(s) LTFC chargés depuis {} (ordre d'import)", v.len(), d.display()));
+                log.line(&format!(
+                    "catacombe : {} blob(s) LTFC chargés depuis {} (ordre d'import)",
+                    v.len(),
+                    d.display()
+                ));
                 v
             } else {
                 Vec::new()
             };
             log.line(&format!("cible : {upto:?}"));
             let p = preflight(Some(&dev), &log).unwrap_or_else(|e| die(2, &e));
-            let f = OpenOptions::new().read(true).write(true).open(&dev).unwrap_or_else(|e| die(2, &format!("{} : {e}", dev.display())));
+            let f = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&dev)
+                .unwrap_or_else(|e| die(2, &format!("{} : {e}", dev.display())));
             let spi = Spi::open(&p.spidev).unwrap_or_else(|e| die(2, &e));
             let ready = Line::request(&p.gpio, hw::READY_LINE, None)
-                .inspect_err(|e| log.line(&format!("broche prête indisponible ({e}) : pauses fixes seulement")))
+                .inspect_err(|e| {
+                    log.line(&format!(
+                        "broche prête indisponible ({e}) : pauses fixes seulement"
+                    ))
+                })
                 .ok();
-            let pwr = Line::request(&p.gpio, hw::PWR_LINE, Some(false)).unwrap_or_else(|e| die(2, &e));
+            let pwr =
+                Line::request(&p.gpio, hw::PWR_LINE, Some(false)).unwrap_or_else(|e| die(2, &e));
             // Power on (mesa_power_on): low 40 ms, high, 60 ms. From here the guard powers off in every path.
             std::thread::sleep(Duration::from_millis(hw::PWR_PRE_MS));
-            let power = Power { line: pwr, log: &log };
+            let power = Power {
+                line: pwr,
+                log: &log,
+            };
             if let Err(e) = power.line.set(true) {
                 drop(power);
                 die(2, &e);
             }
             std::thread::sleep(Duration::from_millis(hw::PWR_ON_MS));
-            log.line(&format!("capteur alimenté (gpio0 {} = 1), spi 8 MHz mode 1", hw::PWR_LINE));
+            log.line(&format!(
+                "capteur alimenté (gpio0 {} = 1), spi 8 MHz mode 1",
+                hw::PWR_LINE
+            ));
             let mut sensor = HwSensor::new(spi, ready, &power.line);
             let (mut l1, mut l2) = (|s: &str| log.line(s), |s: &str| log.line(s));
-            let mut sep = SepDev { f, log: &mut l1, rx: None };
-            let mut m = Mesa { s: &mut sensor, log: &mut l2 };
+            let mut sep = SepDev {
+                f,
+                log: &mut l1,
+                rx: None,
+            };
+            let mut m = Mesa {
+                s: &mut sensor,
+                log: &mut l2,
+            };
             let v = run(&mut sep, &mut m, upto, calib.as_deref(), &imports);
             drop(sensor);
             drop(power);
