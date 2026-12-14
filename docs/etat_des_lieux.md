@@ -4,6 +4,100 @@ Carte globale du projet à l'inflexion J29/J28-P1. But : vision d'ensemble pour 
 Rien de neuf ici : synthèse de ce qui est **VU** (matériel/binaire) et **DÉDUIT**. Détails dans
 `sks_keybag_unlock.md` (§8→§16), `route_b_xart.md`, `native_enroll_sensor.md`, `acm_token.md`, `journal.md`.
 
+---
+
+# MISE À JOUR 2026-12-15 — Carte des murs : match / enrôlement natif
+
+> Consolidation des sessions 2026-12-14 (DFU + ré-enrôlement macOS uid 501, runs J32 / match-probe L4 / test uid-501)
+> et 2026-12-15 (reverse enrôlement natif + plan rejeu). **Direction décidée par Albert le 2026-12-14 : natif.** La
+> synthèse historique §1→§7 (2026-12-08, Route B) reste valable sur le fond (murs *par conception* 2/3/4) ; cette
+> section la met à jour là où les runs récents ont précisé la carte.
+> Convention : **VU** = lu sur le fil (trace) ou au désassemblage ; **hypothèse** = interprété ; **INCONNU** = non tranché.
+> Sources : `journal.md` (entrées 2026-12-14 et 2026-12-15), `match_code1.md`, `d2_gating_verdict.md`, `acm_token.md`,
+> mémoires `uid501-unlock-no-biogate` et `native-kcwrap-enroll-open`.
+
+## M1. Ce qui est OUVERT nativement, SANS secret macOS (VU, matériel)
+
+- **Boot SEPOS** (IMG4/sepfw) + reconnexion ; `sepd` **sert l'époque xART L4 fraîche verbatim** (masters t2/t1 + lockers,
+  y compris le locker macOS-only). (VU, run J32 `logs/20261214-214358_j32-catacomb-first/`.)
+- **Unlock keybag credential-less, n=8** : `create_keybag` → `copy` → `make_system` → `change_lock_state` cible 0
+  **sans credential** → NOTIF `< EP 0x12 TAG 0x00` DÉVERROUILLÉ, `sks_setenv rc=0`. Prouvé y compris à l'**uid 501**
+  (handle neg_uid `0xfffffe0b`), run `logs/20261214-231404_j32-catacomb-first/` (réfute « keybag uid-501 sans secret refusé »).
+- **`kc_wrap` keyclass 7 + round-trip `kc_unwrap`** : acceptés sans passcode ni ACM (J24/J25, n=2, octet-près). C'est
+  l'**unique écriture de secret keystore de l'enrôlement** macOS (VU reverse 2026-12-15, trace enrôlement 20261206-012002).
+- **Pipeline image capteur complet + `0x07` exploitable** : init 2 passes (patch 0x568e/0x70ce, calib 0x5b/0x63 réf macOS),
+  2 imports catacombe `0x6d` ACQUITTÉS, DOIGT lu, image 0x7200, `0x23→0x06→0x65→0x07` → `0x07` = image **exploitable**
+  (`imageForMatching=1`), et le verdict `0x09` est **atteint**. (VU, baseline `logs/20261214-223411_match-probe-L/`.)
+
+→ Toute la chaîne jusqu'au **bord du verdict** et toute la moitié **sceau** de l'enrôlement sont à nous nativement.
+
+## M2. Les DEUX murs — même cause racine (VU + hypothèse)
+
+| Mur | Symptôme VU | Run(s) | Gardé par (hypothèse) |
+|---|---|---|---|
+| **1. MATCH de l'enrôlement macOS 501** | `0x09` **code 1** (refus de verdict, pas un `match_info_t`), 0 SAVE | `match-probe-L` L2 **et** L4 fraîche → **reproduit n=2** | bio-lockout **bit2** de l'uid 501 (`lockState 0x0015`) |
+| **2. ENRÔLEMENT natif** | `0x03 commandStartEnroll` → `TAG 0xff` **code=1** (refus de *politique* SEPOS, pas de forme) | J26 | CredentialSet 16 o d'un `verify_secret` passcode-validé |
+
+- **VU (code 1 du match)** : produit par le SEPOS (canal `TAG 0xff`, u32 à OOL+0x10), `handleMatch` bail avant tout parse
+  → ce **n'est pas** un « no-match » (qui serait `w22==0` + `match_info_t 0x...ffffffff`) ni un champ `0x06` manquant
+  (l'auto-match ne porte **aucune** commande d'armement ni jeton à ajouter — VU `match_code1.md` §3). C'est un **refus de
+  verdict interne au SEP**. (`match_code1.md` §1/§5.)
+- **VU (cause commune)** : les deux murs exigent un **credential ACM passcode-validé**. (a) **bit2** ne se lève **que** par
+  une transition EP 0x12 *preuve-de-code* (macOS : `lockState 0x15→0x228` ~1 ms après la réponse SKS consécutive au
+  passcode — VU `d2_gating_verdict.md`) ; (b) le **`0x03`** exige le CredentialSet 16 o issu d'un `verify_secret`
+  (même objet d'octets, VU reverse 2026-12-15, trace 20261206-012002).
+- **VU (décisif, J32+uid-501)** : un **unlock credential-less, même ciblé sur l'uid 501, NE lève PAS bit2** — aucune
+  notif `< EP 0x08` famille `0x02xx` (bit2=0) après l'unlock ; seules les notifs `TYPE 0x15/0x55` (bit2=1) de l'import
+  catacombe sont vues. (`logs/20261214-231404…`, mémoire `uid501-unlock-no-biogate`.) ⇒ LEANS NÉGATIF pour « servir
+  l'enrôlement macOS 501 ».
+- **hypothèse (racine unique)** : code 1 (match, keybag fermé) et SAVE-master+Halt (J32, keybag ouvert) ségrègent sur une
+  seule variable = la **liaison gabarit↔keybag réconciliée/persistée**. PLAUSIBLE, renforcée par protocole + traces,
+  **jamais prouvée** (aucune chaîne « sceller PUIS atteindre `0x09` » n'a tourné). (Consolidation 5 agents, 2026-12-14.)
+
+## M3. Ce qui est MURÉ nativement (VU)
+
+- **Poser un secret passcode natif** : `change_secret` → **-13** (J27, J28-P1 : persiste même avec ancien secret non vide
+  et sur keybag frais type=0) ; `verify_secret` → **-5** (J21). Codes rendus par **SEPOS**, pas par le kext (VU reverse
+  2026-12-15) → refus de **politique/classe** : nos keybags natifs (SYSTEM ou type=0 frais) n'ont pas la classe « keybag
+  session utilisateur porteur de passcode ». macOS pose toujours le secret par **import escrow FileVault** (`fv_unwrap_vek`
+  0x41, scellé au volume APFS), jamais par `0x07`.
+- **ACM `ContextCreate`** (scrd) → **err 94** (J20) : exige une **session de login macOS**.
+- La logique exacte des gates `0x03` et bit2 vit dans le **firmware SEP** (qu'on n'a pas et qu'on ne cherche pas — ligne
+  rouge) → **pas reverse-able plus loin** ; seuls des essais matériels la sondent.
+
+## M4. Pistes / leviers restants et leur statut
+
+- **Rejeu du credential capturé** (plan journalisé 2026-12-15) : rejouer le `verify_secret` capturé (frame
+  `traces/20261206-012002…/sep.log.ool/003319_12_A.bin`, seq 3319 — le seul portant secret 6 o + credential 16 o) contre
+  le **keybag macOS -502 servi via l'époque**, pour poser le credential passcode-validé nativement.
+  - VU (du reverse) : le secret 6 o est **byte-identique sur 3 boots** (fonction du passcode) → **pas d'anti-rejeu par
+    nonce au transport EP 0x12** ; un rejeu différé n'est pas défait côté 0x12. Le credential est lié à l'**UUID du
+    keybag** → viser -502 (servi), pas notre keybag natif.
+  - **INCONNU n°1 (le vrai mur restant, DÉDUIT)** : même si `verify_secret` rend PARAM 0, le `0x03`/clear bit2 pourrait
+    exiger EN PLUS un **ACMContext scrd lié à la session d'audit** (mur err 94, non reproductible hors login macOS).
+    Le rejeu couvre la brique KEYSTORE du credential, **pas forcément** la brique audit-session.
+  - **Statut** : classe d'écriture NEUVE (feed du VRAI credential passcode d'Albert) → **go explicite d'Albert requis** ;
+    exécution **bloquée côté outillage par le filtre cyber** → c'est **Albert qui lance**. Filet DFU + `alarm_p5.img`,
+    0 seal natif entre capture et serve, power-cycle = Albert.
+- **Questions ouvertes en cours de reverse** (non tranchables offline) : le `0x03` est-il (a) *keystore-couplé*
+  (atteignable via `verify_secret` sur notre keybag) ou (b) *ACM-couplé* (muré par la session login) ? — indices VU
+  penchent (a), **non prouvé**. Et : ce que `kc_wrap` kc7 (sceau ouvert) ouvre réellement **pour le match** (il est en
+  **aval** du gate 0x03, il ne l'ouvre pas).
+- **Route B / servir l'enrôlement macOS 501** : cul-de-sac pour un **verdict positif** tant que bit2 du 501 reste fermé
+  (M2). Le seul chemin non testé = **J33** (login-gated : acquitter la séquence de SAVE master) — **brûle L4**, pari
+  **faible** (~75% d'échec prédit : l'unlock natif cible le mauvais uid, bit2 du 501 non touché), prêt dans
+  `pending/j33_match_ack_saveseq_go.sh`, go Albert requis.
+
+## M5. Filet / état matériel (VU)
+
+- **L4 intacte** : store xART fraîche `mac-store-L4` + catacombe `mac-catacomb-L4`, vérifiées `sha256sum -c` après chaque
+  run (J32, match-probe, test uid-501) → **0 SAVE acquitté, compteur de fraîcheur non avancé**, toujours servable sans
+  nouveau DFU.
+- **DFU + `alarm_p5.img`** en place ; macOS/disque/FileVault intacts (macOS sacrifiable, accepté 2026-11-22).
+- **J33 (brûle L4)** en réserve — à ne lancer que sur décision d'Albert.
+
+---
+
 ## 1. Le but, découpé
 
 Touch ID sous Linux = deux sous-problèmes distincts :
