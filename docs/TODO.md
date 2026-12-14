@@ -13,8 +13,12 @@ Statut : [EN COURS] / [BLOQUEUR] / [À FAIRE] / [RÉSERVE] / [ACQUIS]. Détail �
   `diff` store propre), macOS/disque intacts. Inconnues LEVÉES : ordre inverse catacombe→unlock TOLÉRÉ par SEPOS ; unlock
   ne dépend pas de l'EP 0x12 préalable. D2 grille : INCONCLUSIF (pas de nouvelle notif 501 EP 0x08 entre T0/T1, pas de 0x09).
   Détail : `docs/journal.md` 2026-12-14, logs `logs/20261214-214358_j32-catacomb-first/`, conception suite `docs/j33_savemaster_design.md`.
-  - **NOUVEAU BLOCAGE = ce SAVE master.** En ordre 20 (unlock PUIS catacombe) on atteignait `0x09 code 1` ; en ordre 21
-    (catacombe PUIS unlock) on bute AVANT, sur une demande d'écriture du maître xART (= sceller la liaison gabarit↔keybag ?).
+  - **NOUVEAU BLOCAGE = ce SAVE master.** CORRIGÉ (consolidation 5 agents, journal 2026-12-14) : contrairement à ce qui
+    était écrit, AUCUN run unlock-natif (`allow_sks=20`) n'a jamais atteint `0x09` (tous Haltés sur un SAVE court avant
+    sbiod) ; le `0x09 code 1` vient du seul `allow_sks=0` (match-probe, keybag fermé, 0 SAVE). Le SAVE master PLEIN de J32
+    (856 o, SEP-master, famille « login » …0103) est le reseal que **macOS fait lui-même au déverrouillage du keybag**
+    (VU captures HV) — pas un artefact. Il est HORS-chemin du verdict (`handleMatch` ne lit aucun xART), mais notre
+    `save_ack=0` halte dessus, donc le chemin match « login-gated » n'a jamais pu aller jusqu'au verdict.
     6 sous-agents lancés le 2026-12-14 pour trancher : (1) contenu du SAVE + contraste ordre 20 ; (2) pourquoi le master SAVE
     part à l'unlock-après-catacombe ; (3) macOS émet-il ce SAVE master au match (captures HV) ? ; (4) le 0x09 code 1 exige-t-il
     un xART scellé (même cause que le SAVE ?) ; (5) fidélité octet du relais jusqu'au 0x23 ; (6) connaissance publique seal xART.

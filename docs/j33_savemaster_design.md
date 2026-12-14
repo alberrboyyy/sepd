@@ -32,15 +32,26 @@ verdict** ou si c'est un cul-de-sac / un artefact de l'ordre inverse. Les 6 anal
 5. **Fidélité octet du relais jusqu'au 0x23** (analyste) — écarter un bug de câblage côté nous.
 6. **Connaissance publique du seal xART au match** (documentaliste).
 
-## 3. Les deux scénarios de décision (à remplir après les agents)
+## 3. Conclusions des agents (consolidé 2026-12-14, 5/6 rentrés)
 
-- **Scénario A — le SAVE master est un préalable fidèle (agents 2/3/4 convergent « oui »)** : alors l'expérience
-  J33 = re-jouer J32 avec **ACK ciblé d'EXACTEMENT ce SAVE master** (et de lui seul), pour laisser le SEP sceller
-  la liaison puis rendre le `0x09`. Conséquence assumée : l'état scellé avance → Touch ID macOS + FileVault
-  probablement cassés (récupérable DFU + ré-enrôlement ; accepté 2026-11-22). Gain : premier verdict de match natif.
-- **Scénario B — le SAVE est un artefact de l'ordre inverse (agents disent « macOS ne save pas ici »)** : alors NE
-  PAS graver. Revenir à l'ordre macOS-fidèle (unlock puis catacombe, mode 20) et rattaquer le `code 1` par la piste
-  D2/liaison avec le biolockout L4 en main — sans brûler l'époque.
+- **Le SAVE est FIDÈLE à macOS, pas un artefact** (agent lecteur-logs, captures HV) : macOS émet+ACK des SAVE
+  master au login/unlock keybag (famille SEP-xART …0103, = le SAVE J32) ET à chaque match (famille USER-xART …0007).
+  Login mot-de-passe seul = 0 SAVE. ⇒ la branche « artefact de l'ordre inverse » est ÉCARTÉE.
+- **Le SAVE est hors-chemin du verdict** (reverse `handleMatch`) : le 0x09 ne lit aucun état xART. On ne peut donc
+  PAS « débloquer » le verdict côté AP ; toute exigence de scellement est interne SEPOS.
+- **Correction factuelle** : aucun run unlock-natif (`allow_sks=20`) n'a jamais atteint 0x09 (tous Haltés sur un
+  SAVE court avant sbio). Le `code 1` vient du seul run `allow_sks=0` (match-probe, keybag fermé, 0 SAVE).
+- **ACK à 1 mot INSUFFISANT** : ACKer le SAVE SEP-master de J32 passe la réconciliation de login, mais le match
+  réclamera ensuite des SAVE master USER (…0007). Un `allow_xart_save_ack=1` doit couvrir une SÉQUENCE → brûle L4.
+- **Racine commune `code 1` ↔ SAVE** (liaison gabarit↔keybag non scellée) : PLAUSIBLE, non réfutée, jamais prouvée.
+
+### Décision qui en découle
+- **Scénario A (coûteux, go Albert)** = J33 : ACKer la SÉQUENCE de SAVE (SEP-master login PUIS USER-master match)
+  pour exercer le chemin match « login-gated » fidèle jusqu'au 0x09. Brûle L4 (Touch ID macOS + FileVault perdus,
+  accepté 2026-11-22). Peut retomber sur `code 1` (mur D2/liaison) → L4 brûlée, DFU pour recommencer.
+- **Scénario B (pas-coûteux, D'ABORD)** = baseline `allow_sks=0` sur L4 FRAÎCHE (re-run d'un script 8× éprouvé,
+  AUCUNE écriture, doigt d'Albert) : confirme si le `code 1` se reproduit sans SAVE, donne une base fraîche propre,
+  ne brûle PAS L4. À faire avant A pour ne pas gaspiller l'époque.
 
 ## 4. Garde-fous (toutes options)
 
@@ -54,7 +65,10 @@ verdict** ou si c'est un cul-de-sac / un artefact de l'ordre inverse. Les 6 anal
 
 ## 5. Prochaine action concrète (à l'ordre)
 
-1. Consolider les 6 rapports d'agents dans `docs/hypotheses.md` (le sceptique tranche A vs B).
-2. Si A : écrire `pending/j33_match_ack_savemaster_go.sh` (dérivé de `j32_…`, seul changement = ACK ciblé du
-   SAVE master), en-tête but/risque/résultat, selftest, puis **montrer à Albert et attendre go**.
-3. Si B : documenter le retour à l'ordre 20 + plan D2/liaison avec biolockout L4.
+1. **D'ABORD, sans rien brûler** : re-jouer `allow_sks=0` (match-probe) sur l'époque **L4 fraîche** (re-run d'un
+   script 8× éprouvé, 0 écriture ; re-pointer les sha L4 avec `analysis/build_epoch_store.py` ; doigt d'Albert).
+   But : voir si `code 1` se reproduit sans SAVE sur une époque fraîche = base propre, et isoler le mur du verdict.
+2. Revue sceptique formelle dans `docs/hypotheses.md` (trancher « racine commune » + cadrer l'expérience J33).
+3. **Seulement si Albert dit go pour brûler L4** : écrire `pending/j33_match_ack_saveseq_go.sh` (dérivé de `j32_…`,
+   `allow_xart_save_ack=1` couvrant la SÉQUENCE de SAVE : SEP-master login PUIS USER-master match, PAS un seul mot),
+   en-tête but/risque/résultat, selftest, **montrer à Albert et attendre go**. Analyser le payload B13 avant si possible.
