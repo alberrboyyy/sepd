@@ -1,0 +1,76 @@
+sks_setenv: cpx-encryption-mode = 2 (--cpx 2)
+sks_setenv: /dev/sep_sks ouvert
+sks_setenv: get_capabilities accepté par le noyau après 539 essai(s) EAGAIN
+sks_setenv: écrit /home/albert/Desktop/sep-touchid/logs/20261214-231404_j32-catacomb-first/sks_getcap_request.bin
+sks_setenv: set_env accepté par le noyau après 0 essai(s) EAGAIN
+sks_setenv: set_env (0x470 o) — mot > EP 0x12 TAG 0x2a TYPE 0x02 PARAM 0 DATA 0x04700000
+sks_setenv:   en-tête v2 ; 0x04 condensé v2 = 01b678681ab50252169d0b306e3fd4c5
+sks_setenv:   état 0 ; u64 1 ; blob 0x40c o : version 1, cpx-encryption-mode 2, mode 4, 0x400 o réservés nuls
+sks_setenv:   horodatage 83566373 µs ; uniqueid 0x0 ; uid 501 ; cdhash 05fe405753166f125559e7c9ac558654f107c7e9 (SHA-1 de l'uniqueid)
+sks_setenv:   +0x000 : 50 00 00 00 01 b6 78 68 1a b5 02 52 16 9d 0b 30
+sks_setenv:   +0x010 : 6e 3f d4 c5 02 00 00 00 25 1f fb 04 00 00 00 00
+sks_setenv:   +0x020 : 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+sks_setenv:   +0x030 : 00 00 00 00 f5 01 00 00 05 fe 40 57 53 16 6f 12
+sks_setenv:   +0x040 : 55 59 e7 c9 ac 55 86 54 f1 07 c7 e9 00 00 00 00
+sks_setenv:   +0x050 : 00 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00
+sks_setenv:   +0x060 : 0c 04 00 00 01 00 00 00 02 00 00 00 04 00 00 00
+sks_setenv:   +0x070 .. +0x470 : 0x400 o à zéro (réservé)
+sks_setenv: écrit /home/albert/Desktop/sep-touchid/logs/20261214-231404_j32-catacomb-first/sks_setenv_request.bin
+sks_setenv: voie identité : account « albert », uid 501, handle_y 0x1 (défauts J15 ; create → copy → make_system)
+sks_setenv: create_keybag accepté par le noyau après 0 essai(s) EAGAIN
+sks_setenv: create_keybag (0x78 o) — mot > EP 0x12 TAG 0x01 TYPE 0x03 PARAM 0 DATA 0x00780000
+sks_setenv:   en-tête v2 ; 0x04 condensé v2 = 5e611da1c8a2e631047f3bdd7a64274b
+sks_setenv:   discriminant 1 (VU capture 2026-12-06) ; handle_y 0x0000000000000001 (USERLAND, défaut 0) ; parent 0xffffffff (0x60) ; field2 0 (0x64) ; blob1 {len 6, "albert"} = nom de compte (USERLAND, NON-VIDE) ; blob2 vide
+sks_setenv:   horodatage 83575108 µs ; uniqueid 0x0 ; uid 501 ; cdhash 05fe405753166f125559e7c9ac558654f107c7e9 (SHA-1 de l'uniqueid)
+sks_setenv:   +0x000 : 50 00 00 00 5e 61 1d a1 c8 a2 e6 31 04 7f 3b dd
+sks_setenv:   +0x010 : 7a 64 27 4b 02 00 00 00 44 41 fb 04 00 00 00 00
+sks_setenv:   +0x020 : 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+sks_setenv:   +0x030 : 00 00 00 00 f5 01 00 00 05 fe 40 57 53 16 6f 12
+sks_setenv:   +0x040 : 55 59 e7 c9 ac 55 86 54 f1 07 c7 e9 00 00 00 00
+sks_setenv:   +0x050 : 00 00 00 00 01 00 00 00 01 00 00 00 00 00 00 00
+sks_setenv:   +0x060 : 00 00 00 00 ff ff ff ff 06 00 00 00 61 6c 62 65
+sks_setenv:   +0x070 : 72 74 00 00 00 00 00 00
+sks_setenv: écrit /home/albert/Desktop/sep-touchid/logs/20261214-231404_j32-catacomb-first/sks_identity_createkeybag_request.bin
+sks_setenv: copy_keybag accepté par le noyau après 1 essai(s) EAGAIN
+sks_setenv: copy_keybag (0x64 o) — mot > EP 0x12 TAG 0x02 TYPE 0x04 PARAM 0 DATA 0x00640000
+sks_setenv:   en-tête v2 ; 0x04 condensé v2 = 9a0dc477caf659d885b63ba7f68466fd
+sks_setenv:   état 0 (VU trace 001763_12_A.bin 2026-12-06) ; handle_y 0x0000000000000001 (USERLAND) ; handle chargé 0x00000000 (0 = placeholder, posé par le noyau = handle de create) ; relecture du keybag frais
+sks_setenv:   horodatage 83599049 µs ; uniqueid 0x0 ; uid 501 ; cdhash 05fe405753166f125559e7c9ac558654f107c7e9 (SHA-1 de l'uniqueid)
+sks_setenv:   +0x000 : 50 00 00 00 9a 0d c4 77 ca f6 59 d8 85 b6 3b a7
+sks_setenv:   +0x010 : f6 84 66 fd 02 00 00 00 c9 9e fb 04 00 00 00 00
+sks_setenv:   +0x020 : 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+sks_setenv:   +0x030 : 00 00 00 00 f5 01 00 00 05 fe 40 57 53 16 6f 12
+sks_setenv:   +0x040 : 55 59 e7 c9 ac 55 86 54 f1 07 c7 e9 00 00 00 00
+sks_setenv:   +0x050 : 00 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00
+sks_setenv:   +0x060 : 00 00 00 00
+sks_setenv: écrit /home/albert/Desktop/sep-touchid/logs/20261214-231404_j32-catacomb-first/sks_identity_copykeybag_request.bin
+sks_setenv: make_system_keybag accepté par le noyau après 1 essai(s) EAGAIN
+sks_setenv: make_system_keybag (0x6c o) — mot > EP 0x12 TAG 0x0d TYPE 0x04 PARAM 0 DATA 0x006c0000
+sks_setenv:   en-tête v2 ; 0x04 condensé v2 = 9bc9581838a26aa5ad5531d4e169b8a1
+sks_setenv:   état 0 (VU capture) ; handle_y 0x0000000000000001 (USERLAND) ; handle chargé 0x00000000 (0 = placeholder, posé par le noyau) ; neg_uid 0xfffffe0b (USERLAND, = -uid) ; blob vide
+sks_setenv:   horodatage 83619727 µs ; uniqueid 0x0 ; uid 501 ; cdhash 05fe405753166f125559e7c9ac558654f107c7e9 (SHA-1 de l'uniqueid)
+sks_setenv:   +0x000 : 50 00 00 00 9b c9 58 18 38 a2 6a a5 ad 55 31 d4
+sks_setenv:   +0x010 : e1 69 b8 a1 02 00 00 00 8f ef fb 04 00 00 00 00
+sks_setenv:   +0x020 : 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+sks_setenv:   +0x030 : 00 00 00 00 f5 01 00 00 05 fe 40 57 53 16 6f 12
+sks_setenv:   +0x040 : 55 59 e7 c9 ac 55 86 54 f1 07 c7 e9 00 00 00 00
+sks_setenv:   +0x050 : 00 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00
+sks_setenv:   +0x060 : 00 00 00 00 0b fe ff ff 00 00 00 00
+sks_setenv: écrit /home/albert/Desktop/sep-touchid/logs/20261214-231404_j32-catacomb-first/sks_identity_mskb_request.bin
+sks_setenv: déverrouillage natif : keybag neg_uid 0xfffffe0b, handle_y 0x0000000000000001 ; A1 : short name seul, sans secret (replay VU 001769)
+sks_setenv: change_lock_state accepté par le noyau après 1 essai(s) EAGAIN
+sks_setenv: change_lock_state (0x74 o) — mot > EP 0x12 TAG 0x04 TYPE 0x06|0x07 PARAM 0 DATA 0x00740000
+sks_setenv:   en-tête v2 ; 0x04 condensé v2 = 6bc67dea649fced8857b4a0304b786f2
+sks_setenv:   état 0 (branche unlock, VU 001769) ; handle_y 0x0000000000000001 (session, USERLAND) ; neg_uid 0xfffffe0b (= handle keybag = -uid, VU 001769) ; cible 0 = UNLOCK (VU) ; blob nom de compte {len 6, "albert"} — PAS de credential (A1 = replay byte-exact de l'unlock macOS capturé)
+sks_setenv:   succès attendu = NOTIF < TAG 0x00 (déverrouillage) ; horodatage 83641831 µs ; uniqueid 0x0 ; uid 501 ; cdhash 05fe405753166f125559e7c9ac558654f107c7e9 (SHA-1 de l'uniqueid)
+sks_setenv:   +0x000 : 50 00 00 00 6b c6 7d ea 64 9f ce d8 85 7b 4a 03
+sks_setenv:   +0x010 : 04 b7 86 f2 02 00 00 00 e7 45 fc 04 00 00 00 00
+sks_setenv:   +0x020 : 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+sks_setenv:   +0x030 : 00 00 00 00 f5 01 00 00 05 fe 40 57 53 16 6f 12
+sks_setenv:   +0x040 : 55 59 e7 c9 ac 55 86 54 f1 07 c7 e9 00 00 00 00
+sks_setenv:   +0x050 : 00 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00
+sks_setenv:   +0x060 : 0b fe ff ff 00 00 00 00 06 00 00 00 61 6c 62 65
+sks_setenv:   +0x070 : 72 74 00 00
+sks_setenv: écrit /home/albert/Desktop/sep-touchid/logs/20261214-231404_j32-catacomb-first/sks_change_lock_state_request.bin
+sks_setenv: écrit /home/albert/Desktop/sep-touchid/logs/20261214-231404_j32-catacomb-first/sks_unlock_outcome.bin
+sks_setenv rc=0 (0 = keybag DÉVERROUILLÉ [NOTIF < TAG 0x00, T1] ; 1 = non déverrouillé/secret requis ; 2 = rien écrit)
