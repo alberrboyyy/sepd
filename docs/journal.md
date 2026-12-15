@@ -3639,7 +3639,7 @@ TAG fil 0x01 NU, pas `load_keybag`), le squelette J10 a été recodé.
 - Rappel format (corrige l'ancienne lecture « TYPE=opcode ») : EP 0x12, **TAG = opération** (table kext,
   `applekeystored_identity.md` §2 / `sks_ipc_negotiation.md`), **TYPE = compteur de transaction**, **DATA bits 16-31 = longueur**,
   réponse = `TAG|0x80` même TYPE, **PARAM = code d'erreur** (0x00 = OK ; 0xff/0xfd/0xf3… = −1/−3/−13).
-- **VU — CRÉATION de keybag enfin réussie (fenêtre 03, 1re connexion au nouveau compte local « anjali ») :**
+- **VU — CRÉATION de keybag enfin réussie (fenêtre 03, 1re connexion au nouveau compte local « ffffff ») :**
   - L3136 `> 0x12 TAG=0x01 (create_keybag) TYPE=0x61 DATA=0x00780000` (req 0x78 o) → L3139 `< TAG=0x81 PARAM=0x00 DATA=0x005c0000`
     = **PARAM=0x00 OK**, handle 0x5c o rendu. **PAS de −0xb ni −0xd.** (macOS lui-même crée le keybag ; c'est la
     référence qui manquait face à nos essais natifs J10 −0xd / J13 −0xb.)
@@ -3651,7 +3651,7 @@ TAG fil 0x01 NU, pas `load_keybag`), le squelette J10 a été recodé.
     ⇒ **création ⇔ `create_keybag`(0x01)+`copy_keybag`(0x02) ; ouverture d'un existant ⇔ `load_keybag`(0x03)**. Les deux
     finissent par `make_system_keybag`(0x0d). Le 0x678 du LOAD ≈ ce que le CREATE+copy a produit (0x654) → persistance disque.
   - OOL de la requête create_keybag (`sep.log.ool/001759_12_A.bin`, 0x78 o) : en-tête IPC u32=0x50, un champ 0xffffffff,
-    puis un blob {len=6,"anjali"} (short name du compte). Forme = corps versionné (cf. `applekeystored_identity.md` §8,
+    puis un blob {len=6,"ffffff"} (short name du compte). Forme = corps versionné (cf. `applekeystored_identity.md` §8,
     variante 4) ; non ré-décodé octet-à-octet ici.
 - **VU — ENRÔLEMENT Touch ID (fenêtre 04, 299 msg EP 0x08 + 62 EP 0x12 ; le capteur a répondu sous HV) :**
   - EP 0x08 = transactions mailbox `TAG=0xfc`, **TYPE = opcode sbio** (réponse TAG 0xfc/0xfe/0xfd/0xff). Séquence ordonnée :
@@ -3672,7 +3672,7 @@ TAG fil 0x01 NU, pas `load_keybag`), le squelette J10 a été recodé.
 - **VU — VERDICT du match (fen.06 déverrouillage RÉUSSI vs fen.07 REFUSÉ, doigt non enrôlé) :** l'en-tête mailbox du
   match `0x09` est IDENTIQUE dans les deux cas (`fc 09 PARAM=0x00 DATA=0x00000000`). Le verdict est dans l'OOL de réponse
   (buf B, `match_info_t` 0xca2 o), au **début de la charge (fichier offset 0x1c, après l'en-tête gt_packet 0x1c o)** :
-  succès = `0x000001f6` (uid 502 « anjali ») + id gabarit `6013adda f73f4aca 8f8ef4ac 38b968d5` (16 o), nz~738 ;
+  succès = `0x000001f6` (uid 502 « ffffff ») + id gabarit `6013adda f73f4aca 8f8ef4ac 38b968d5` (16 o), nz~738 ;
   refus = `0xffffffff` + zéros, nz~85 (5/5 tentatives). L'id `6013adda…` est **identique** en enrôlement (fen.04 seq
   3567) et en déverrouillage (fen.06 seq 4415) → gabarit du doigt enrôlé. Côté keybag : succès → notif SEP `< 0x12
   TAG=0x00 DATA=0xfffffe0a` (handle −502) = keybag ouvert + `fv_unwrap_vek`×6/`kc_unwrap`×2 ; refus → **0 notif**, keybag
@@ -3722,7 +3722,7 @@ TAG fil 0x01 NU, pas `load_keybag`), le squelette J10 a été recodé.
   au boot de trace2 mais pas de trace1 (compte vierge) → INTERPRÉTÉ : re-push gabarit côté AP au boot.
 
 ## 2026-12-06 — analyste — formalisation protocole enroll+match (octet-près) pour le relais J5/J6
-- Trace `20261206-012002…newacct-keybag-enroll` (compte neuf uid 502 « anjali »). Lecture seule, 0 hardware. Outil neuf :
+- Trace `20261206-012002…newacct-keybag-enroll` (compte neuf uid 502 « ffffff »). Lecture seule, 0 hardware. Outil neuf :
   `analysis/enroll_match_seq.py` (séquence ordonnée EP 0x08 par fenêtre marks, total `gt_packet_t` + verdict 0x09). Résultats
   détaillés : `docs/j6_enroll_match_protocol.md` §8 (nouveau) et `docs/messages.md` section C-bis (2026-12-06).
 - **VU — enroll canonique (fen.04)** : PAS de `0x03 commandStartEnroll` sur le fil. 7 passes, chacune
@@ -3743,12 +3743,12 @@ TAG fil 0x01 NU, pas `load_keybag`), le squelette J10 a été recodé.
   EXIGE un keybag ouvert → pour J5/J6 natif, keybag (EP 0x12) d'abord, puis enroll, puis match. Rien `vérifié` (0 run hors macOS).
 
 ## 2026-12-06 — agent reverseur (Opus 4.8) : create_keybag RÉUSSI décodé (HV 13.7.8)
-Trace `traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll/`, fenêtre `03_login_newaccount` (compte neuf « anjali »,
+Trace `traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll/`, fenêtre `03_login_newaccount` (compte neuf « ffffff »,
 uid 502). Décodage octet-à-octet des OOL (lecture seule). Détail complet dans `docs/messages.md` (section EP 0x12
 « séquence de création de keybag réussie »). **VU (source: trace)** :
 - **`create_keybag` (seq 1759, TAG 0x01, len 0x78) est de VARIANTE 1** (disc @0x54 = **1**), **pas** variante 4 comme
   le disait le reverse 27.2.1 (`applekeystored_identity.md` §8.3/§8.5). Corps : disc=1, handle_y@0x58=résidu(ignoré),
-  **classe@0x60 = 0xffffffff (-1)**, field2@0x64=0, **blob1@0x68 = {len 6, "anjali"}** (= short name du compte),
+  **classe@0x60 = 0xffffffff (-1)**, field2@0x64=0, **blob1@0x68 = {len 6, "ffffff"}** (= short name du compte),
   blob2@0x74 vide. → le create EXIGE un blob non vide (confirme la déduction §9.4 « BadArgument -0xb sur blob nul »).
 - **Handle rendu à l'offset 0x58** de la réponse (seq 1761 : 0x54=1, 0x58=1) — le code natif lisait 0x6c (FAUX).
 - **`make_system_keybag` (seq 1765, TAG 0x0d, len 0x6c)** : state@0x54=**0**, handle@0x60=1, **type@0x64 = -502 = -(uid)**,
@@ -3766,7 +3766,7 @@ octet-à-octet du reverseur) + `docs/messages.md` (EP 0x12 2026-12-06) + `docs/a
 
 Vu / fait :
 - Le -0xb/-0xd de nos 3 essais natifs (J10/J10b/J13) = corps à **blobs VIDES** ; le vrai `create_keybag` exige **UN blob
-  non vide = le nom de compte** (short name « anjali » dans la capture). Détails et nouveau gabarit : `sks_native_plan.md`
+  non vide = le nom de compte** (short name « ffffff » dans la capture). Détails et nouveau gabarit : `sks_native_plan.md`
   §13 (nouvelle sous-section J14).
 - `driver/rust/sep-proto/src/sks_keybag.rs` réécrit au corps réel : `create_keybag` (disc 1, parent 0xffffffff, blob
   nom de compte, 0x78 o), `OFF_RESP_HANDLE` → 0x58, `make_system_keybag` (état 0, neg_uid @0x64, blob vide, 0x6c o, plus
@@ -3806,7 +3806,7 @@ Vu / fait :
   `logs/20261206-043709_j14-sks-create-keybag-real/sks_sweep_01_albert_request.bin` (notre requête refusée). Hors matériel.
 - Détail complet : `docs/sks_native_plan.md` §J15. Décodage octet-à-octet confronté.
 - **VU (source: trace)** : create_keybag macOS (0x78 o) = disc@0x54=1, **handle_y@0x58=0x2db5b3bb4fa8e750 (NON NUL)**,
-  **@0x60=0**, **@0x64=0xffffffff (-1)**, blob@0x68 « anjali ». Notre requête = 0x58=**0**, @0x60=**-1**, @0x64=**0** :
+  **@0x60=0**, **@0x64=0xffffffff (-1)**, blob@0x68 « ffffff ». Notre requête = 0x58=**0**, @0x60=**-1**, @0x64=**0** :
   **TROIS écarts, dont 0x60/0x64 INVERSÉS.** L'inversion vient d'une erreur de la table §11 d'`applekeystored_identity.md`
   (le −1 est en 0x64, pas 0x60) — octets à l'appui.
 - **VU** : le tracer (`changed=`) montre que macOS n'écrit PAS 0x58 ni 0x64 pour le create — ce sont des **résidus** de
@@ -4122,11 +4122,11 @@ hypothèses du journal précédent.
 - **VERDICT (honnête)** : l'**enrôlement natif via ACM est muré** par la session de login macOS (audit + keystore per-uid), non reproductible par scrd/EP 0x12 seuls. Pièce octet restante = `LocalAuthentication`/`libACM` (cache dyld 13.7.8). Acquis solides conservés : scrd piloté, enveloppe VU, unlock keybag natif (n=5). **Pivot à décider avec Albert** : (1) reverse `libACM` (le gate est-il contournable ? indice `ignore-session-state`) ; (2) RE-CADRER vers VÉRIFICATION seule (enrôler sous macOS une fois, le driver natif ne fait que le MATCH doigt sbio — sans doute SANS ACM) ; (3) capturer un vrai enrôlement macOS sous hyperviseur.
 
 ## 2026-12-07 — analyste : captures 13.7.8 (ENR/F2) décortiquées → match-d'unlock = EP 0x08 pur, ACM muré en amont (enrôlement) — `docs/sbio_match_trace.md`
-- Traces : `traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll` (uid 502 « anjali », marks 00..07), `…-015145_2nd-finger`, `…-021229_delete-pwd`, recoupé C3 (13.5). Outils : `analysis/parse_trace.py`, `analysis/enroll_match_seq.py`, `analysis/sks_tags.py` ; lecture directe `sep.log` + OOL. **OOL capturé seulement pour EP 0x08 et 0x12** (en-tête `sep.log`) → **AUCUN OOL pour EP 0x0a (scrd)**.
+- Traces : `traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll` (uid 502 « ffffff », marks 00..07), `…-015145_2nd-finger`, `…-021229_delete-pwd`, recoupé C3 (13.5). Outils : `analysis/parse_trace.py`, `analysis/enroll_match_seq.py`, `analysis/sks_tags.py` ; lecture directe `sep.log` + OOL. **OOL capturé seulement pour EP 0x08 et 0x12** (en-tête `sep.log`) → **AUCUN OOL pour EP 0x0a (scrd)**.
 - **VU (match d'unlock, fen. 06 succès / 07 refus)** : **AUCUN armement 0x27/0x25** (auto-match `0x23…0x09`). Verdict `0x09` `match_info_t` 0xca2 : succès `+0x00=0x1f6` (uid 502) + id gabarit `6013adda…68d5` (L8103→L8115) ; refus `+0x00=0xffffffff` (L9036). Confirme §17 (le kext n'exige pas d'acmContext pour l'unlock) côté FIL.
 - **VU (keybag, D)** : keybag -502 (`0xfffffe0a`) **verrouillé** en tête de fenêtre (notif `TAG=0x01`) ; **ouvert** (`TAG=0x00`, L8109) **juste après** le verdict positif ; refus → **pas** d'ouverture. → c'est le **match réussi qui ouvre le keybag**, il n'est pas pré-ouvert. → match-d'unlock sur le fil **sans ACM scrd ni keybag pré-ouvert**.
 - **VU (scrd 0x0a, B/F)** : 0x0a actif partout (boot, login mot de passe, idle, SANS match) = fond. Aucune rafale scrd n'encadre la capture 0x23/0x09 d'un unlock ; les items substantiels (0xd1, 0x18→0x09) tombent APRÈS le verdict. **Contenu ContextCreate INCONNU (OOL 0x0a non capturé)** → l'erreur 94 n'est pas vérifiable sur ces traces ; il faut une capture avec OOL sur 0x0a.
-- **VU (enrôlement, I/H/G — corrige `j6…md` §8.1 « 0x03/0x27 absents »)** : **0x03 PRÉSENT** (L6003, `enroll_indata` 68 o : uid 0x1f6 + **jeton 16 o** `8e99…83f6` à +0x10) ; 7 poses `…0x08 handleEnrollment` ; puis `0x6c` export → **0x27 PRÉSENT** (L6407, acmContext 16 o = **même jeton**, + id gabarit à +0x04) → 6× auto-vérif `0x09` uid 0x1f6. Le jeton 16 o apparaît **d'abord** dans keystore EP 0x12 `verify_secret`(sel. 0x21, L5987, + handle -502 + « anjali »). **Origine (minage) du jeton = INCONNUE** (jamais dans un buffer SEP→AP capturé). 2e doigt (F2) : jeton **différent** (par-session), id gabarit par-doigt.
+- **VU (enrôlement, I/H/G — corrige `j6…md` §8.1 « 0x03/0x27 absents »)** : **0x03 PRÉSENT** (L6003, `enroll_indata` 68 o : uid 0x1f6 + **jeton 16 o** `8e99…83f6` à +0x10) ; 7 poses `…0x08 handleEnrollment` ; puis `0x6c` export → **0x27 PRÉSENT** (L6407, acmContext 16 o = **même jeton**, + id gabarit à +0x04) → 6× auto-vérif `0x09` uid 0x1f6. Le jeton 16 o apparaît **d'abord** dans keystore EP 0x12 `verify_secret`(sel. 0x21, L5987, + handle -502 + « ffffff »). **Origine (minage) du jeton = INCONNUE** (jamais dans un buffer SEP→AP capturé). 2e doigt (F2) : jeton **différent** (par-session), id gabarit par-doigt.
 - **VERDICT** : match-pour-déverrouillage = plausiblement reproductible nativement **sans refaire d'ACM au match** (VU sur le fil), **si** un gabarit est déjà enrôlé+lié. Le mur ACM/jeton est à l'**enrôlement**, pas au match. Rien `vérifié` (aucune exp. native). Livrable : `docs/sbio_match_trace.md` (VU vs INTERPRÉTÉ, trace+ligne).
 
 ## 2026-12-07 — J21 phase 1 (probe verify_secret) : chaîne OK mais change_secret -13 bloque (verdict ACM NON concluant)
@@ -4166,7 +4166,7 @@ hypothèses du journal précédent.
 
 ## 2026-12-07 — J21 : « va voir dans le repo » (Albert) → la forme était DÉJÀ là ; reframe de J22 (c9)
 - Rappel d'Albert : on réinvente trop ce qu'on a déjà. **Vérifié dans le repo AVANT de reverser** (reverseur create_keybag ARRÊTÉ — tâche redondante). Ce qu'on avait déjà :
-  - **`create_keybag` user = décodé byte-exact** (`messages.md`, capture 13.7.8, `001759_12_A.bin`) : variante 1, `0x60=0`, `0x64=0xffffffff`, blob1 = short name « anjali ». **Il n'y a PAS de champ `type` séparé à balayer** — c'est déjà la forme du keybag user de macOS. Notre kmod (`sks_keybag.rs` CKB_0X60/CKB_0X64) **émet exactement ces octets** → notre create est fidèle, **ce n'est pas lui la cause de la mauvaise classe**.
+  - **`create_keybag` user = décodé byte-exact** (`messages.md`, capture 13.7.8, `001759_12_A.bin`) : variante 1, `0x60=0`, `0x64=0xffffffff`, blob1 = short name « ffffff ». **Il n'y a PAS de champ `type` séparé à balayer** — c'est déjà la forme du keybag user de macOS. Notre kmod (`sks_keybag.rs` CKB_0X60/CKB_0X64) **émet exactement ces octets** → notre create est fidèle, **ce n'est pas lui la cause de la mauvaise classe**.
   - **CORRECTION doc** : la table `messages.md` avait **0x60/0x64 PERMUTÉS** (notait 0x60=0xffffffff, 0x64=0) — relu le dump : **0x60=0, 0x64=0xffffffff**. Corrigé. (C'est l'incohérence que le reverseur a flashée ; c'était une erreur de DOC, pas du kmod.)
 - **REFRAME décisif (VU capture 13.7.8, vérité-terrain)** : pour établir le keybag user -502 AVEC passcode, **macOS n'émet JAMAIS `change_secret` (0x07)** sur EP 0x12 (0 occurrence sur toute la capture). La séquence réelle = `create_keybag`(0x01) → `copy_keybag`(0x02) → `make_system_keybag`(0x0d) → `change_lock_state`(0x04) [dont variante len 0x74 → rend handle -502]. **C'est exactement notre chaîne native** (unlock déjà OK n=6). Le secret/credential du compte entre par la voie **FileVault `fv_unwrap_vek`(0x41)** (déjà noté non-copiable, journal 2026-12-06), **pas** par change_secret.
 - **Conséquence pour J22** : le `change_secret −13` n'est pas un mur — c'est **une op que macOS ne joue pas ici** ; on l'avait ajoutée nous-mêmes (A2). Le `verify_secret −5` vient de ce qu'**aucun secret n'est posé** sur notre keybag frais (macOS, lui, en a un via FileVault/compte). **La vraie question ouverte n'est donc NI la forme de create_keybag (faite), NI change_secret (hors-sujet macOS) : c'est "comment poser un secret/credential sur un keybag NATIF (sans compte macOS) pour que `verify_secret` réussisse".** Candidats dans le repo : `fv_unwrap_vek`(0x41) avec NOS octets, ou le blob credential de `change_lock_state` (§7.3 @+0x68). **À décider avec Albert avant de coder** (ne pas repartir sur un balayage `type` inexistant).

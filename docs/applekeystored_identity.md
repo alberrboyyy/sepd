@@ -705,7 +705,7 @@ donnée client optionnelle sous une autre clé. Si rien n'est fourni → dict vi
 ## 11. CORRECTION par CAPTURE LIVE (HV 13.7.8) : `create_keybag` est VARIANTE 1, pas 4 — `source: trace`
 
 Ajout 2026-12-06 (agent reverseur, Opus 4.8). Un `create_keybag` **RÉUSSI** (PARAM=0x00) a enfin été capturé sous HV
-macOS **13.7.8** : `traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll/`, compte neuf « anjali » (uid 502), seq
+macOS **13.7.8** : `traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll/`, compte neuf « ffffff » (uid 502), seq
 1759/1761. Décodage octet-à-octet (détail complet : `docs/messages.md`, section EP 0x12 2026-12-06). **La capture
 CONTREDIT les §8/§9 ci-dessus sur plusieurs points.** Les §8/§9 restent valides comme reverse du **kernelcache 27.2.1**
 (`source: kext`), mais le **chemin natif doit suivre la capture 13.7.8** (`source: trace`), pas le reverse 27.2.1. Écarts :
@@ -721,7 +721,7 @@ CONTREDIT les §8/§9 ci-dessus sur plusieurs points.** Les §8/§9 restent vali
 | handle rendu (réponse) | OOL 0x6c | **OOL 0x58** |
 
 **Le -0xb (BadArgument) des essais J10→J13 est expliqué et tranché** : la §9.4 avait DÉDUIT « le create exige un blob
-de données non vide » — **CONFIRMÉ (source: trace)** : blob1 = le **short name du compte** ("anjali", 6 o). Nos blobs
+de données non vide » — **CONFIRMÉ (source: trace)** : blob1 = le **short name du compte** ("ffffff", 6 o). Nos blobs
 vides + mauvaise variante (4) + mauvais mots 0x60/0x64 cumulaient les causes de rejet.
 
 **CORRECTION J15 (2026-12-06) — les deux mots 0x60/0x64 étaient INVERSÉS dans la 1re version de ce tableau.** Au

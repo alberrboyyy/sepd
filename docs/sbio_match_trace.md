@@ -13,7 +13,7 @@ passivement suffisent-ils ?** Lecture seule sur `traces/` ; aucune clé/secret e
 
 | étiq | dossier | SEP | remarque |
 |---|---|---|---|
-| **ENR** | `traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll` | **13.7.8** | enrôlement complet : compte neuf « anjali » uid 502, keybag, 1 doigt ; marks 00..07 ; OOL présent |
+| **ENR** | `traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll` | **13.7.8** | enrôlement complet : compte neuf « ffffff » uid 502, keybag, 1 doigt ; marks 00..07 ; OOL présent |
 | **F2** | `traces/20261206-015145_hv-13_7_8-2nd-finger` | **13.7.8** | 2e doigt (même uid 502) ; OOL présent |
 | **DEL** | `traces/20261206-021229_hv-13_7_8-delete-pwd` | **13.7.8** | suppression doigt 2 ; OOL présent |
 | C3 | `traces/20261107-035930_c3-touchid` | 13.5 | 8 déverrouillages doigt + 12 refus (sans OOL) ; référence historique |
@@ -264,7 +264,7 @@ Le jeton 16 o `8e99…83f6` **apparaît pour la 1re fois sur le fil** dans une r
   (nom `source: kext`, via `analysis/sks_tags.py`). Longueur 0x8c (plus grande que les `verify_secret` de login
   mot de passe, len 0x7c — L898/L2067/L3068 — qui **ne portent pas** le jeton).
 - **Contenu VU du buffer `003319_12_A.bin`** : `+0x5c` = `0a fe ff ff` (**handle keybag 0xfffffe0a = -502**) ;
-  `+0x60` = `06 00 00 00` + `"anjali"` (**nom de compte**, longueur 6) ; `+0x70` = `10 00 00 00` +
+  `+0x60` = `06 00 00 00` + `"ffffff"` (**nom de compte**, longueur 6) ; `+0x70` = `10 00 00 00` +
   **jeton 16 o** `8e99…83f6` à `+0x74`. (Repère ASCII `"TFA$"` à `+0x3c` — rôle INCONNU.)
 
 **Ordre exact VU : EP 0x12 `verify_secret`(0x21, +jeton, L5987) → EP 0x08 `0x03`(enroll, L6003) → … → `0x6c` export

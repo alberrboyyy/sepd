@@ -595,7 +595,7 @@ Après l'en-tête IPC, little-endian (offsets **fil**, base = début du corps da
 | +0x58 | handle / session-lot (arg1 `u64`) | u64 `__lword` | 0x2db5b3bb4fa8e750 (lot, rédigé-neutre) | VU |
 | **+0x60** | **CLASSE (`type`, arg2 w2)** | u32 `__word` | **0x00000000** | VU (codec 0x60→`__word`) + VU trace |
 | +0x64 | requête de handle / « alloue neuf » (arg8 int) | u32 `__word` | **0xffffffff (−1)** | VU + VU trace |
-| +0x68 / +0x6c | **blob#1 {len, data}** (b1) | `__blob` (0x68=len, 0x70=ptr côté struct) | len=6, **« anjali » = short name** | VU + VU trace |
+| +0x68 / +0x6c | **blob#1 {len, data}** (b1) | `__blob` (0x68=len, 0x70=ptr côté struct) | len=6, **« ffffff » = short name** | VU + VU trace |
 | +0x72… | **blob#2 {len, data}** (b2) | `__blob` | **len = 0 (VIDE)** | VU + VU trace |
 
 Le codec (branche variant 1 `@0x9975c6c`) sérialise **dans cet ordre** : u64 handle (0x58), word classe (0x60), word
@@ -605,7 +605,7 @@ ne couvre donc PAS le create. §7.2 n'a jamais identifié la classe user : elle 
 
 **(4) « Secret/passcode dans le blob de création » = REFUTÉ — VU trace.**
 L'**unique** `create_keybag` requête de toute la capture (`001759_12_A.bin`) est celui qui crée le keybag user **−502** :
-`type`=0, handle u64 = lot de session, arg8 = −1 (alloue), **b1 = short name « anjali » (6 o, identifiant NON secret,
+`type`=0, handle u64 = lot de session, arg8 = −1 (alloue), **b1 = short name « ffffff » (6 o, identifiant NON secret,
 déjà documenté §6.2/§10)**, **b2 = VIDE (len 0)**. → **aucun secret/passcode n'est posé dans le create.** Le passcode du
 keybag −502 est arrivé **ailleurs** : `verify_secret` (0x21, `003319`) avec un **credential binaire 16 o dérivé ACM**
 (§10.4), c.-à-d. **exactement le chemin ACM bloqué nativement** (err 94). `AppleKeyStoreHelper::secretFromInput`

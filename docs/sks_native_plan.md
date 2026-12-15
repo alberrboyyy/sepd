@@ -609,7 +609,7 @@ Rédigé le 2026-12-06 (agent driver, session ALARM). **Source autoritative : la
 octet-à-octet par le reverseur. Elle **SUPERSÈDE** la lecture AP-kernelcache de §9 (« variante 4 », 3 blobs vides,
 uuid 16 o dans make_system), FAUSSE pour 13.7.8. **Cause enfin comprise du -0xb/-0xd de J10/J10b/J13** : nos corps
 natifs envoyaient des **blobs VIDES** ; le vrai `create_keybag` exige **UN blob1 NON VIDE = le nom de compte (short
-name)** (« anjali » dans la capture). `source: trace` ; rien lancé ; rien `vérifié` matériel.
+name)** (« ffffff » dans la capture). `source: trace` ; rien lancé ; rien `vérifié` matériel.
 
 **Corps RÉEL (VU capture, little-endian ; corps après l'en-tête IPC v2 0x54 o) :**
 - `create_keybag` (TAG 0x01, 0x78 o pour un nom de 6 o, **DATA 0x00780000**) : disc/état u32 = **1** @0x54,
@@ -646,7 +646,7 @@ ne s'auto-exécute pas** : il REFUSE de tourner tant que les sha256 des binaires
 territoire gigalocker/xART) → **1er run = « go » explicite d'Albert** (ligne rouge CLAUDE.md). Fail-closed ; filet
 alarm_p5.img + backup + DFU ; power-cycle = Albert.
 
-**INCONNU (matériel, go Albert)** : (a) quel identifiant exact mettre dans le blob sous Linux natif — « anjali » était
+**INCONNU (matériel, go Albert)** : (a) quel identifiant exact mettre dans le blob sous Linux natif — « ffffff » était
 le short name macOS ; le reverse l'INTERPRÈTE comme un simple label non vide (défaut = utilisateur ALARM), mais si le
 SEP **lie l'enrôlement au short-name/-uid exact** posé à la création, il faudra le bon (docs/applekeystored_identity.md
 §11). (b) `copy_keybag` est-il OBLIGATOIRE entre create et make_system (VU dans la séquence, pas prouvé requis). (c) les
@@ -659,7 +659,7 @@ OOL `sep.log.ool/`). Confronte le `create_keybag` RÉUSSI de macOS (seq 1759, `0
 0x61 PARAM 0 DATA 0x00780000) à NOTRE requête refusée (`logs/20261206-043709_j14-sks-create-keybag-real/`
 `sks_sweep_01_albert_request.bin`, -0xb). **`source: trace`** sauf mention contraire.
 
-### J15.1 Séquence SKS fenêtre 03, du login « anjali » au create_keybag — VU
+### J15.1 Séquence SKS fenêtre 03, du login « ffffff » au create_keybag — VU
 Mark `03_login_newaccount` = 1796516865.64 ; 1re op SKS = seq ~1711 (TYPE 0x48). Ops (TYPE = compteur txn ; TAG = op ;
 len = DATA>>16 ; PARAM resp) juste avant create_keybag :
 
@@ -690,7 +690,7 @@ uid@0x34=0x186a1, cdhash@0x38 (20 o). Corps (DATA len 0x78) :
 | **0x60 u32** | **0** | **0xffffffff (-1)** | **DIFFÈRE — INVERSÉ** |
 | **0x64 u32** | **0xffffffff (-1)** | **0** | **DIFFÈRE — INVERSÉ** |
 | 0x68 u32 (blob len) | 6 | 6 | OK |
-| 0x6c blob | « anjali » | « albert » | OK (label, §J15.4) |
+| 0x6c blob | « ffffff » | « albert » | OK (label, §J15.4) |
 
 ⇒ **NOTRE requête a TROIS écarts, pas un.** Le plus net et le plus sûrement forgeable : **0x60 et 0x64 sont INVERSÉS**
 — macOS pose **0x60 = 0** et **0x64 = 0xffffffff (-1)** ; notre driver pose l'inverse (−1 en 0x60, 0 en 0x64). Cet écart
@@ -734,7 +734,7 @@ bug de notre côté.
    0x1a0/0x186a1 — self-cohérents via le condensé, donc peu probables sauf politique SEP), ou un contexte d'identité
    que seul macOS pose (piste « macOS crée+enrôle, Linux SERT » via `copy_keybag`).
 
-Le blob « anjali » = short name du compte (VU) ; notre « albert » est un label non vide de même forme → **pas** une
+Le blob « ffffff » = short name du compte (VU) ; notre « albert » est un label non vide de même forme → **pas** une
 cause du -0xb (reste l'INCONNU §11 : le SEP lie-t-il l'enrôlement au short-name/-uid exact ?).
 
 ### J15.5 Points ouverts (honnêtes)
@@ -780,7 +780,7 @@ Chaque champ a été relu au hexdump RÉEL (`sep.log.ool/*.bin`), PAS à la tabl
 
 | op | fichier req | corps (après en-tête IPC v2 0x54 o) | longueur | réponse |
 |----|-------------|--------------------------------------|----------|---------|
-| `create_keybag` (TAG 0x01) | `001759_12_A.bin` | 0x54 disc **1** ; 0x58 handle_y (résidu AP `0x2db5b3bb4fa8e750`) ; 0x60 **0** ; 0x64 **0xffffffff** ; 0x68 blob1 len 6 ; 0x6c « anjali » ; 0x74 blob2 len 0 | 0x78 | `001761` TAG 0x81 PARAM 0, **handle 1 à +0x58** |
+| `create_keybag` (TAG 0x01) | `001759_12_A.bin` | 0x54 disc **1** ; 0x58 handle_y (résidu AP `0x2db5b3bb4fa8e750`) ; 0x60 **0** ; 0x64 **0xffffffff** ; 0x68 blob1 len 6 ; 0x6c « ffffff » ; 0x74 blob2 len 0 | 0x78 | `001761` TAG 0x81 PARAM 0, **handle 1 à +0x58** |
 | `copy_keybag` (TAG 0x02) | `001763_12_A.bin` | 0x54 **état 0** ; 0x58 handle_y (MÊME résidu) ; 0x60 **handle chargé 1 = handle de create** | 0x64 | `001764` TAG 0x82 PARAM 0, **keybag SÉRIALISÉ** (0x580 o, tags DATA/VERS/TYPE/UUID), PAS de handle |
 | `make_system_keybag` (TAG 0x0d) | `001765_12_A.bin` | 0x54 **état 0** ; 0x58 handle_y (MÊME résidu) ; 0x60 **handle chargé 1** ; 0x64 **neg_uid 0xfffffe0a** (uid 502) ; 0x68 blob len 0 | 0x6c | `001766` TAG 0x8d PARAM 0 **DATA 0x00580001** = marqué system |
 
