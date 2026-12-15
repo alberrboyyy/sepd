@@ -217,7 +217,7 @@ qu'un probe sans doigt révèle à moindre coût.
 ## 8. 2026-12-06 — PREMIER enrôlement capturé de bout en bout (compte neuf uid 502), VU
 
 > **Lève le caveat du §0/§4** : « AUCUNE trace d'enrôlement n'existe » n'est plus vrai. Trace :
-> `traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll/` (HV macOS 13.7.8, compte local neuf « anjali » uid 502).
+> `traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll/` (HV macOS 13.7.8, compte local neuf « ffffff » uid 502).
 > Marks : `04_touchid_enroll`, `06_touchid_unlock` (succès), `07_touchid_refus` (doigt non enrôlé). 2e doigt :
 > `traces/20261206-015145_hv-13_7_8-2nd-finger/`. Outils : `analysis/enroll_match_seq.py`, `analysis/sks_tags.py`,
 > `analysis/sbio_gt_packet.py`. **VU** = lu dans l'OOL (offset/longueur/ordre) ; noms d'op = `source: kext` ;

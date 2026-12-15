@@ -13,7 +13,7 @@ Lecture seule (traces + kext). Rien ici n'est `vérifié` au sens matériel (auc
 - Tout le contenu est `source: kext` ou `source: trace` — jamais `vérifié` natif.
 
 ## Sources
-- **ENR** = `traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll/` (HV macOS **13.7.8**, compte neuf « anjali »
+- **ENR** = `traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll/` (HV macOS **13.7.8**, compte neuf « ffffff »
   uid 502, OOL présent pour EP 0x08/0x12). Fenêtres `marks.txt` : `06_touchid_unlock` (succès), `07_touchid_refus`
   (5 refus). **C'est la source primaire** : 13.7.8 = la version EXACTE du SEP piloté en natif (cf. `sbio_match_trace.md`).
 - **C11/C20** = `traces/…_c11-doigt-tranchant`, `…_c20-doigt-spi` (macOS **13.5**) — recoupement historique.

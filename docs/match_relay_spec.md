@@ -17,7 +17,7 @@ gabarit extrait. Rien n'est envoyé au matériel ici. Aucune copie de code Apple
 
 ## Sources (lecture seule)
 - **ENR** = `traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll/` (HV macOS **13.7.8** = la version EXACTE du SEP
-  piloté en natif ; compte « anjali » uid **502 = 0x1f6**). Fenêtres `marks.txt` : `06_touchid_unlock` (succès, n=30),
+  piloté en natif ; compte « ffffff » uid **502 = 0x1f6**). Fenêtres `marks.txt` : `06_touchid_unlock` (succès, n=30),
   `07_touchid_refus` (5 refus, n=124). **Source primaire, byte-exact** (en-têtes `gt_packet` relus ce jour).
 - **kext** = `AppleMesaSEPDriver` (`asyncCaptureHandler` 0x9778d90/0x9785f10, `handleMatch` 0x9794da4,
   `commandStartMatch` 0x9783c0c) + `AppleSEPGenericTransfer` (fragmentation). Détail dans `docs/sbio_match.md`.

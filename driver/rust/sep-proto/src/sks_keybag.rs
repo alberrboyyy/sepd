@@ -9,7 +9,7 @@
 //! byte-for-byte by the reverse engineer. This SUPERSEDES the earlier AP-kernelcache reading (`applekeystored_identity`
 //! §6/§8 "variant 4", 3 empty blobs, 16-byte uuid in make_system) which is WRONG for 13.7.8. The three native attempts
 //! (J10/J10b/J13) failed with -0xb/-0xd precisely because they sent empty blobs; the real `create_keybag` carries ONE
-//! NON-EMPTY blob = the account short name (the capture's was "anjali").
+//! NON-EMPTY blob = the account short name (the capture's was "ffffff").
 //!
 //! No allocation, no `std`: this file is also included as is by the kernel module (`kmod/sep_native.rs`), which uses
 //! it to CHECK the requests written by userspace and to finalize the handle (plug in the handle `create_keybag`
@@ -65,7 +65,7 @@ pub const UUID_LEN: usize = 16;
 //   0x60 u32 = CKB_0X60 (0)            — VU trace 001759_12_A.bin 2026-12-06, ground truth; NAMED, easy to adjust
 //   0x64 u32 = CKB_0X64 (0xffffffff)   — VU trace 001759_12_A.bin 2026-12-06, ground truth (J14 had 0x60/0x64 SWAPPED)
 //   0x68 u32 = blob1 length = len(account short name)
-//   0x6c     = blob1 data   = the account short name (any NON-EMPTY label; "anjali" in the capture), 4-byte aligned
+//   0x6c     = blob1 data   = the account short name (any NON-EMPTY label; "ffffff" in the capture), 4-byte aligned
 //   then u32 = 0 (blob2 length, EMPTY) → END. NO 3rd blob, NO fv_data, NO final u64.
 pub const OP_CREATE_KEYBAG: u8 = 0x01;
 /// Third transaction of the native boot (get_capabilities = 1, set_env = 2, create_keybag = 3). NOTE: the capture's
@@ -73,12 +73,12 @@ pub const OP_CREATE_KEYBAG: u8 = 0x01;
 /// a captured constant, so it stays 3 here (it is not in the digested OOL body).
 pub const CKB_TXN: u8 = 0x03;
 /// Account short-name length bounds for the FIXED 0x78 frame: a name of 5..=8 bytes aligns (align4) to an 8-byte blob1
-/// data region (0x6c..0x74), with blob2's length u32 at 0x74 → total 0x78 (the captured length for the 6-byte "anjali").
+/// data region (0x6c..0x74), with blob2's length u32 at 0x74 → total 0x78 (the captured length for the 6-byte "ffffff").
 /// Names ≤4 or >8 bytes would change the frame length and are not representable in this fixed-length skeleton.
 pub const CKB_ACCOUNT_MIN: usize = 5;
 pub const CKB_ACCOUNT_MAX: usize = 8;
 /// Body length for a 5..=8-byte account short name: header 0x54 + discriminant 4 + handle_y 8 + parent 4 + field2 4 +
-/// blob1 len 4 + blob1 data 8 (align4 of 5..8) + blob2 len 4 = 0x78 (VU capture 2026-12-06, "anjali" = 6 bytes).
+/// blob1 len 4 + blob1 data 8 (align4 of 5..8) + blob2 len 4 = 0x78 (VU capture 2026-12-06, "ffffff" = 6 bytes).
 pub const CKB_LEN: usize = 0x78;
 pub const CKB_DATA: u32 = (CKB_LEN as u32) << 16;
 /// Discriminant / state word (OOL 0x54). VU capture 2026-12-06 = **1** (NOT the 4 the AP-kernelcache §8 predicted —
@@ -733,14 +733,14 @@ const fn align4(n: usize) -> usize {
 
 // --- change_lock_state (TAG fil 0x04) — unlock OUR native keybag (A1 / A2 final step) ------------------------------
 // **GROUND TRUTH VU on the wire** (`traces/20261206-012002…/sep.log.ool/001769_12_A.bin`, the macOS change_lock_state of
-// account "anjali", seq 1769): the body after the 0x54-byte IPC v2 header is BYTE-IDENTICAL in shape to make_system —
+// account "ffffff", seq 1769): the body after the 0x54-byte IPC v2 header is BYTE-IDENTICAL in shape to make_system —
 //   0x54 u32 = 0            état (unlock branch)
 //   0x58 u64 = handle_y     session handle (capture = 0x2db5b3bb4fa8e750, the SAME residual AP token as J16 create/copy/
 //                           make_system; under Linux we put OUR identity handle_y here, like J16)
 //   0x60 u32 = neg_uid      the KEYBAG handle = two's complement of the account uid (capture = 0xfffffe0a for uid 502)
 //   0x64 u32 = 0            lock target = UNLOCK
 //   0x68 u32 = len(name)    blob length = length of the account short name
-//   0x6c     = short name   account short name, ASCII, 4-byte aligned ("anjali" in the capture)
+//   0x6c     = short name   account short name, ASCII, 4-byte aligned ("ffffff" in the capture)
 // This SUPERSEDES the earlier (wrong) "handle u64 @0x58 + flag @0x60 + credential blob @0x68" reading. There is NO
 // credential blob and NO flag word: the unlock carries ONLY the short name (exactly as the capture — macOS's unlock
 // only carried the short name because `fv_unwrap_vek` (0x41) had pre-authenticated the session; A1 tests whether OUR
@@ -760,13 +760,13 @@ pub const OFF_CLS_HANDLE_Y: usize = OFF_ARG; // 0x58 (u64 session handle_y, VU 0
 pub const OFF_CLS_NEGUID: usize = 0x60; // u32 keybag handle = neg_uid of the account uid (VU 001769 = 0xfffffe0a)
 pub const OFF_CLS_TARGET: usize = 0x64; // u32 = 0 UNLOCK (VU 001769)
 pub const OFF_CLS_BLOBLEN: usize = 0x68; // u32 = len(short name) (VU 001769 = 6)
-pub const OFF_CLS_ACCOUNT: usize = 0x6c; // short name ASCII, align4 (VU 001769 = "anjali")
+pub const OFF_CLS_ACCOUNT: usize = 0x6c; // short name ASCII, align4 (VU 001769 = "ffffff")
 /// Account short-name length bounds: 5..=8 bytes align4 to an 8-byte region (0x6c..0x74), like create_keybag. The same
-/// account as the identity chain (create_keybag). The captured "anjali" was 6 bytes.
+/// account as the identity chain (create_keybag). The captured "ffffff" was 6 bytes.
 pub const CLS_ACCOUNT_MIN: usize = 5;
 pub const CLS_ACCOUNT_MAX: usize = 8;
 /// Fixed body length: header 0x54 + état 4 + handle_y 8 + neg_uid 4 + target 4 + blob len 4 + name 8 (align4 of 5..=8)
-/// = 0x74 (VU 001769, "anjali" = 6 bytes). DATA 0x00740000.
+/// = 0x74 (VU 001769, "ffffff" = 6 bytes). DATA 0x00740000.
 pub const CLS_LEN: usize = 0x74;
 pub const CLS_DATA: u32 = (CLS_LEN as u32) << 16;
 /// Reply TAG, if the SEP pairs one (= request | 0x80). Unlock is really signalled by a NOTIFICATION, see below.
@@ -1671,7 +1671,7 @@ mod tests {
     // ARBITRARY example values — « exemple de test, PAS les vraies » (the real account short name/uid are unknown).
     const EX_TS: u64 = 0x1122_3344_5566_7788;
     const EX_HANDLE_Y: u64 = 0x4242_4242_4242_4242;
-    const EX_ACCOUNT: &[u8] = b"tester"; // 6 bytes, like the captured "anjali"
+    const EX_ACCOUNT: &[u8] = b"tester"; // 6 bytes, like the captured "ffffff"
     const EX_UID: u32 = 502;
     const EX_NEGUID: u32 = 0xffff_fe0a; // neg_uid(502), VU capture 2026-12-06
     fn ex_uuid() -> [u8; UUID_LEN] {
@@ -2111,10 +2111,10 @@ mod tests {
 
     #[test]
     fn change_lock_state_layout_reread_and_digest() {
-        // Byte layout VU in capture 001769 (change_lock_state, account "anjali", uid 502 → neg_uid 0xfffffe0a):
+        // Byte layout VU in capture 001769 (change_lock_state, account "ffffff", uid 502 → neg_uid 0xfffffe0a):
         // state 0 @0x54, handle_y u64 @0x58, neg_uid u32 @0x60, target 0 @0x64, {len,account} @0x68/0x6c. NO credential.
         let f = fields();
-        let b = encode_change_lock_state(&f, EX_HANDLE64, 0xffff_fe0a, b"anjali").unwrap();
+        let b = encode_change_lock_state(&f, EX_HANDLE64, 0xffff_fe0a, b"ffffff").unwrap();
         assert_eq!(b.len(), 0x74);
         assert_eq!(le32(&b, 0x00).unwrap(), 0x50); // header length
         assert_eq!(le32(&b, 0x14).unwrap(), 2); // v2
@@ -2123,13 +2123,13 @@ mod tests {
         assert_eq!(le32(&b, 0x60).unwrap(), 0xffff_fe0a); // keybag handle = neg_uid (VU 001769)
         assert_eq!(le32(&b, 0x64).unwrap(), 0); // target = 0 = UNLOCK
         assert_eq!(le32(&b, 0x68).unwrap(), 6); // account blob length
-        assert_eq!(&b[0x6c..0x72], b"anjali"); // short name
+        assert_eq!(&b[0x6c..0x72], b"ffffff"); // short name
         assert_eq!(&b[0x72..0x74], &[0, 0]); // padding to 0x74
         // v2 digest base = SHA-256 of OOL 0x14.., truncated to 16.
         assert_eq!(&b[0x04..0x14], &sha256(&b[0x14..0x74])[..16]);
         let r = check_change_lock_state(&b).unwrap();
         assert_eq!((r.fields, r.handle_y, r.neg_uid, r.account_len), (f, EX_HANDLE64, 0xffff_fe0a, 6));
-        assert_eq!(&r.account[..r.account_len], b"anjali");
+        assert_eq!(&r.account[..r.account_len], b"ffffff");
         // OUR account: "albert", uid 1000 → neg_uid 0xfffffc18.
         let ours = encode_change_lock_state(&f, 1, 0xffff_fc18, b"albert").unwrap();
         assert_eq!(le32(&ours, 0x60).unwrap(), 0xffff_fc18);
@@ -2142,7 +2142,7 @@ mod tests {
     #[test]
     fn change_lock_state_gate_refuses_constant_changes() {
         let f = fields();
-        let good = encode_change_lock_state(&f, EX_HANDLE64, 0xffff_fe0a, b"anjali").unwrap();
+        let good = encode_change_lock_state(&f, EX_HANDLE64, 0xffff_fe0a, b"ffffff").unwrap();
         // state (0x54), target (0x64) and header constants are checked (others are digest-protected).
         for &o in &[0x00usize, 0x14, 0x20, 0x24, 0x4c, 0x54, 0x64] {
             let mut b = good.to_vec();

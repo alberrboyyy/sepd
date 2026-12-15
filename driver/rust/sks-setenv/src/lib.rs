@@ -1345,7 +1345,7 @@ mod tests {
         assert_eq!(change_secret_verdict(&encode_outcome(OUT_NOT_SENT, 0, &[0; OUT_SNAP])).unwrap().0, ChangeSecretVerdict::NotSent);
 
         // change_lock_state build + describe (A1 = short name, no credential, layout VU 001769).
-        let cls = sks_keybag::encode_change_lock_state(&keybag_fields(123, 0, 0, CdhashMode::Sha1), 0xffff_ffff_ffff_fe0a, 0xffff_fe0a, b"anjali").unwrap();
+        let cls = sks_keybag::encode_change_lock_state(&keybag_fields(123, 0, 0, CdhashMode::Sha1), 0xffff_ffff_ffff_fe0a, 0xffff_fe0a, b"ffffff").unwrap();
         assert!(describe_change_lock_state(&cls).is_ok());
         // Success = unlock NOTIF < TAG 0x00 (DATA = handle). c12 L707 shape.
         let unlock = 0xbacd_d03f_0001_0012u64; // EP 0x12 TAG 0x00 TYPE 0x01 PARAM 0x01 DATA 0xbacdd03f

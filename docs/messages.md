@@ -886,12 +886,12 @@ DATA bits 16-31 = longueur (`0xLLLL0000`), réponse `TAG|0x80` même TYPE, **PAR
 0xff=−1, 0xfd=−3, 0xf3=−13).
 
 **A. create_keybag réussi — VU (réponse n°1 de la mission).** Fenêtre 03 (1re connexion au nouveau compte local,
-short name « anjali » lu dans l'OOL). C'est la **1re fois qu'on voit `create_keybag` rendre OK** (nos essais natifs :
+short name « ffffff » lu dans l'OOL). C'est la **1re fois qu'on voit `create_keybag` rendre OK** (nos essais natifs :
 J10 −0xd, J13 −0xb « mur keybag »). Ici c'est **macOS** qui le pilote → la référence byte-connue qui manquait.
 
 | EP | Dir | TAG(op) | TYPE | PARAM | DATA | Vu | Rôle (hyp., source: kext) | Statut | Source | Date |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 0x12 | > | 0x01 `create_keybag` | compteur | 0 | 0x00780000 | L3136, req OOL 0x78 o (`001759_12_A.bin`) : en-tête IPC u32=0x50, champ 0xffffffff, blob {len=6,"anjali"} | créer un keybag à neuf (pas de blob stocké en entrée) | hypothèse | trace:ce dossier (fen.03) | 2026-12-06 |
+| 0x12 | > | 0x01 `create_keybag` | compteur | 0 | 0x00780000 | L3136, req OOL 0x78 o (`001759_12_A.bin`) : en-tête IPC u32=0x50, champ 0xffffffff, blob {len=6,"ffffff"} | créer un keybag à neuf (pas de blob stocké en entrée) | hypothèse | trace:ce dossier (fen.03) | 2026-12-06 |
 | 0x12 | < | 0x81 (`create_keybag` reply) | = | **0x00 OK** | 0x005c0000 | L3139, **PARAM=0x00**, handle 0x5c o | succès : le SEP rend un handle de keybag | hypothèse | trace (fen.03) | 2026-12-06 |
 | 0x12 | > / < | 0x02 `copy_keybag` | = | 0x00 | 0x00640000 → 0x05dc0000 / 0x06540000 | L3142/L3229/L3261/L3269 ; réponses 0x5dc puis 0x654 o (nz~1132) | l'AP relit le keybag FRAIS pour le persister sur disque | hypothèse | trace (fen.03) | 2026-12-06 |
 | 0x12 | > / < | 0x0d `make_system_keybag` | = | 0x00 | 0x006c0000 → 0x00580001 | L3146, OK, 0x58 o ; **présent aussi fen.01** | lie l'identité d'appareil au keybag (étape finale, VU dans les 2 fenêtres) | hypothèse | trace (fen.03, fen.01) | 2026-12-06 |
@@ -930,7 +930,7 @@ mot mailbox. Il est dans l'**OOL de réponse (buffer B, `match_info_t`, taille t
 
 | charge +0x00 (fichier 0x1c) | +0x04 (16 o, id gabarit) | nz buf B | cas |
 |---|---|---|---|
-| **`0x000001f6` = 502** (uid du compte « anjali ») | `6013adda f73f4aca 8f8ef4ac 38b968d5` | ~738 | **succès** (fen.06 seq 4415 ; = enrôlement fen.04 seq 3567/3587) |
+| **`0x000001f6` = 502** (uid du compte « ffffff ») | `6013adda f73f4aca 8f8ef4ac 38b968d5` | ~738 | **succès** (fen.06 seq 4415 ; = enrôlement fen.04 seq 3567/3587) |
 | **`0xffffffff` = −1** | zéros | ~85 | **refus** (fen.07 seq 4900/4929/4958/4987/5020, 5/5) |
 
 VU, reproductible : 1 succès + 5 refus dans cette capture, plus l'id `6013adda…` **identique** entre enrôlement (fen.04)
@@ -1008,7 +1008,7 @@ multi-slot » n'est **pas** soutenue par la charge (aucune liste de slots/ids). 
 ## EP 0x12 (SKS) — séquence de CRÉATION DE KEYBAG RÉUSSIE sous HV — 2026-12-06 (agent reverseur, Opus 4.8)
 
 Trace : `traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll/` (macOS **13.7.8** sous HV m1n1), fenêtre
-`03_login_newaccount` (compte local neuf « anjali », **uid 502**). Décodage **octet-à-octet** des OOL
+`03_login_newaccount` (compte local neuf « ffffff », **uid 502**). Décodage **octet-à-octet** des OOL
 (`sep.log.ool/*.bin`). `source: trace` = octets lus dans le dump ; `INTERPRÉTÉ` = sens déduit. En-tête IPC AP = 0x54 o
 (mot longueur 0x50 @0x00, condensé SHA-256/16 @0x04, version=2 @0x14, horodatage @0x18, drapeaux=0 @0x1c, bloc
 processus/cdhash) ; le **corps** commence à OOL **0x54** (= ctx+0x50). **Longueur utile = DATA>>16** : tout octet
@@ -1030,7 +1030,7 @@ Fichier `001759_12_A.bin`. Corps (après en-tête, petit-boutien) — **source: 
 | 0x60 | 4 | `00 00 00 00` | field1 = **0** (CORRIGÉ 2026-12-07 : la table avait 0x60/0x64 PERMUTÉS ; relu dans `001759_12_A.bin` offset 0x60 = `00 00 00 00`. Le kmod `sks_keybag.rs` CKB_0X60=0 était, lui, correct.) |
 | 0x64 | 4 | `ff ff ff ff` | **0xffffffff (-1)** — INTERPRÉTÉ : « aucune classe/parent » (keybag utilisateur par défaut). (CORRIGÉ 2026-12-07 : était à tort noté 0 ici / 0xffffffff en 0x60.) |
 | 0x68 | 4 | `06 00 00 00` | **blob1 : longueur = 6** |
-| 0x6c | 6 | `61 6e 6a 61 6c 69` = "anjali" | **blob1 données = short name du compte** (uid 502), bourrage jusqu'à 0x74 |
+| 0x6c | 6 | `61 6e 6a 61 6c 69` = "ffffff" | **blob1 données = short name du compte** (uid 502), bourrage jusqu'à 0x74 |
 | 0x74 | 4 | `00 00 00 00` | blob2 : longueur = 0 (vide) → fin |
 
 → corps variante 1 = disc + handle_y(u64) + classe(u32) + field2(u32) + blob1{len,data} + blob2{len=0}. **Pas** de
@@ -1064,7 +1064,7 @@ dynamiquement (§7.1) ; ici la valeur VU = **-uid**.
 
 ### Suite (TAG 0x04 et au-delà) — aperçu (source: trace)
 Après make_system, rafale de **TAG 0x04** (set/get_configuration par keybag, nom non mappé) : 1767 (`0x60`=-502,
-`0x64`=-1), 1769 (`0x60`=-502, blob "anjali" @0x68, len 0x74), etc. — toutes référencent le keybag par **type -502**
+`0x64`=-1), 1769 (`0x60`=-502, blob "ffffff" @0x68, len 0x74), etc. — toutes référencent le keybag par **type -502**
 et parfois le short name. Intercalées : notifications SEP non sollicitées `< TAG=0x00/0x04 TYPE=0x01 DATA=0xfffffe0a`
 (= -502, notification de (dé)verrouillage du keybag -502, cf. §1.2 `sks_protocol.md`). Les ops nommées par la consigne
 (set_configuration 0x24, unload_keybag 0x05, create_signing_key 0x27, sign_remote_signing_key 0x28, copy_keybag_uuid
