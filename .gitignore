@@ -9,6 +9,10 @@ __pycache__/
 xart_store_*/
 /restore_*.log
 
+# OOL EP 0x12 (keystore) des captures : peuvent contenir des valeurs sensibles
+# (secret passcode / short name) → jamais suivis/poussés (gardés locaux pour l'analyse).
+traces/*/sep.log.ool/*_12_A.bin
+
 # clangd (chemins propres à la machine)
 driver/linux/compile_commands.json
 driver/linux/.clangd
