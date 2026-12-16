@@ -193,3 +193,35 @@ Détail complet dans `docs/acm_public_sources.md`. Source autorisée (code open 
   publique.**
 - **Verdict** : cette piste (chercher un header public donnant le format du `CredentialSet` ou les codes d'erreur)
   est **fermée** — vérifiée par absence exhaustive, pas supposée.
+
+## Revenir au boot macOS natif quand m1n1 est l'objet de boot (lu le 2026-12-16)
+Question : Albert a posé m1n1 comme objet de boot de « Macintosh HD » via `kmutil configure-boot ... -c m1n1.macho`
+et veut rebooter le VRAI macOS natif, puis éventuellement remettre m1n1.
+
+- **m1n1 user guide** (asahilinux.org/docs/sw/m1n1-user-guide/) :
+  - Install stage 1 : `kmutil configure-boot -c m1n1-stage1.bin --raw --entry-point 2048 --lowest-virtual-address 0 -v <OS volume>`
+    (forme Mach-O `-c m1n1-stage1.macho` « not recommended »). L'install « is intended to run from **1TR** ».
+  - **Aucune procédure de retrait/revert dédiée.** Seule mention : repasser en **Full Security via `csrutil enable`
+    (choisir full security) DÉSINSTALLE m1n1** (section backdoor proxy mode). Donc Full Security retire l'objet de boot custom.
+  - Pas de boot/chainload macOS par défaut ni après timeout documenté : le fallback de m1n1 est le **proxy mode**
+    (pas un boot de macOS natif) ; son « timeout » ne concerne que ses propres payloads.
+- **m1n1 hypervisor** (asahilinux.org/docs/sw/m1n1-hypervisor/) : m1n1 ne « chaîne » PAS vers macOS natif — il boote
+  XNU comme **invité de son hyperviseur** via `run_guest.py <kernelcache.macho>`. `chainload.py build/m1n1.macho` sert
+  à resynchroniser l'ABI, pas à lancer macOS. Recommande un **second volume APFS** pour éviter de poser l'objet de boot
+  sur l'install principale. Aucune étape de revert donnée.
+- **Asahi platform security** (asahilinux.org/docs/platform/security/) : chaque container APFS a une Boot Policy
+  enrôlée dans le SEP ; **1TR** (One True Recovery) ne s'obtient qu'à froid (maintien power → Options) + credentials
+  Machine Owner, et la démotion en Permissive Security ne se fait **que depuis 1TR**. Depuis macOS 12, **1TR ouvre le
+  snapshot recoveryOS APPAIRÉ du container blessé**, qui **doit rester signé Apple même en Permissive** → le recoveryOS
+  boote donc indépendamment de l'objet de boot custom posé sur le volume OS. Pas de procédure de revert détaillée
+  (renvoie à open-os-interop / #asahi).
+- **Apple support startup options** (support.apple.com/en-us/HT201255) : recoveryOS = maintenir le bouton power au
+  démarrage → relâcher à l'écran des options → icône « Options ». L'écran d'options liste les disques de démarrage.
+- **Apple Startup Security Utility** (support.apple.com/guide/mac-help/mchl768f7291) : dans Recovery, Utilitaires →
+  Utilitaire de sécurité au démarrage → choisir le système → Politique de sécurité → **Full Security / Reduced Security**.
+  Full Security = « only your current OS, or signed OS software Apple currently trusts, can run ». Pas de mention de
+  bputil/kmutil (outil graphique uniquement).
+- **NON TROUVÉ publiquement** : aucune source ne donne la commande exacte `kmutil configure-boot` pour **réinstaller
+  le kernelcache macOS** comme objet de boot (restauration), ni ne confirme que l'Utilitaire de disque de démarrage de
+  recoveryOS suffit à écraser un objet de boot custom. Le mécanisme documenté pour retirer m1n1 = **repasser en Full
+  Security depuis 1TR** (graphique Startup Security Utility, ou `bputil` côté man page Xcode déjà noté l.155-158).
