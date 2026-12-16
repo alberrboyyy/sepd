@@ -73,13 +73,13 @@
 #   RÉEL (root, APRÈS go Albert + build) : J5_KO_SHA=<sha du .ko buildé> pending/match_probe_go.sh
 set -euo pipefail
 
-J5=${J5:-/home/albert/kbuild/j5}
+J5=${J5:-/home/albert/kbuild/j34}
 # sep_native.ko = build AVEC allow_sbio_match (buildé 2026-12-11 contre linux-asahi-7.3.7). Défaut épinglé ci-dessous ;
 # surchargeable via J5_KO_SHA. Le .ko doit être déployé sous $J5 (cp driver/rust/kmod/sep_native.ko $J5/).
-WANT_KO_SHA=${J5_KO_SHA:-169147c43122f3b1102dbdb0b852545928b1ae387c430d497333fd0db4623189}
-STORE=/home/albert/mac-store-L4                 # époque xART macOS L4 FRAÎCHE (post-DFU 2026-12-14) — repointé 12/14
+WANT_KO_SHA=${J5_KO_SHA:-f7aa745ab584278d487c75175c8ff26176a6c5cf650a287ff62fb626594199d7}
+STORE=/home/albert/mac-store-L6                 # époque xART macOS L6 (boot HV 2026-12-16 20:04, cohérente catacombe+keybag L6)
                                                  # pour le test diagnostic allow_sks=0 vs 20 (docs/journal.md 12/12 04:07)
-STORE_CAT=/home/albert/mac-catacomb-L4          # catacombe LTFC de L4 FRAÎCHE (post-DFU 2026-12-14)
+STORE_CAT=/home/albert/mac-catacomb-L6          # catacombe LTFC L6 (extraite trace 0x6d, même boot)
 CALIB=${CALIB:-$J5/calib_c12.bin}               # calibration capteur (sha vérifié par sbiod : CALIB_SHA256 d5a6117d…)
 OS_UUID_FILE="$STORE/os_uuid"
 LINUX_SERVICE_UUID=4c494e55580000000000000000000000
@@ -90,12 +90,12 @@ REPO=/home/albert/Desktop/sep-touchid
 INSMOD_ARGS="allow_boot=1 allow_xart=1 allow_xart_save_ack=0 allow_sbio=1 allow_sbio_relay=1 sbio_open=1 allow_sbio_params=3 allow_catacomb=1 allow_sbio_match=1 allow_sks=0"
 
 # sha256 ÉPINGLÉS des 2 masters xART de L3 — double garde en plus de $STORE/SHA256SUMS.
-WANT_M1_SHA=5ef5b03ba33770c6456c2ee7903d37876b341ecce2359301fcfd17c22a8d196f
-WANT_M2_SHA=5be3d84ca1ec3aec6723dfc12616cb44d637e98533ec8df190364ab3e4731a33
+WANT_M1_SHA=ad31e0cb88d4c7315422119cd216eaf3aecb5489e5fe89d562f6f586372f41fb
+WANT_M2_SHA=a7a857ea6d85e1c388a5bfe7ebd64c11d27c4ad843f2d3984e8f8bd992f8341b
 # sha256 ÉPINGLÉS des 3 fichiers catacombe de L — double garde en plus de $STORE_CAT/SHA256SUMS.
-WANT_CAT_NONE_SHA=84d5cafdf1aa52daafb075241b25b85db07bd03a7c8a2b332172aa181f19b034
-WANT_CAT_501_SHA=d7ae7017b5713430687023f922b7337cd90427bedb58da03070fe5ab8f7753f3
-WANT_BIOLOCKOUT_SHA=4d609a59e618f5a49db5db7922153ee38fc27eb93f529f3e1fb6f18848971944
+WANT_CAT_NONE_SHA=46bb382e9c08b275f05da21193abb68599eda476a978d3058040e34e77ae5948
+WANT_CAT_501_SHA=10dc2b7890012e098dcc519c7160fcafdf5fac3346f7d30f2436323ff9874f9f
+WANT_BIOLOCKOUT_SHA=f71455e48e6112a753a0d7eb191c0d69ebb22b40e07d004c49aa531eecea0f67
 
 # DISCRIMINANT EP 0x13 : UUID de locker macOS-only (absents du store natif ; un FETCH SERVED prouve le chargement de
 # l'époque macOS). Les 4 device-stables (407e94c4/e01e3b5e/2438821b/9133c5d5) ne comptent pas (présents aussi natif).
