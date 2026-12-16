@@ -76,7 +76,7 @@ set -euo pipefail
 
 J5=${J5:-/home/albert/kbuild/j34}
 # sep_native.ko = build depuis la source COURANTE (allow_sks niveau 22 / J34), contre linux-asahi-7.3.7.
-WANT_KO_SHA=${J5_KO_SHA:-713ac9e7e6ee6d99308c80754761f912c8cb42de65a5491a1b6c2f69304a5d3a}  # buildé + déployé 2026-12-16 (Claude, build.sh KDIR=linux-asahi-7.3.7)
+WANT_KO_SHA=${J5_KO_SHA:-f7aa745ab584278d487c75175c8ff26176a6c5cf650a287ff62fb626594199d7}  # buildé + déployé 2026-12-16 (Claude, build.sh KDIR=linux-asahi-7.3.7 ; inclut le fix validation catacomb allow_sks=22)
 WANT_SBIOD_SHA=${J5_SBIOD_SHA:-20bb4ebc3d0ea00d597c3790e1bee73d3bbe98f43fb53dbfaa0bccf57b1bff0e}   # sbiod (run --upto match-probe)
 WANT_SKS_SHA=${J5_SKS_SHA:-a0707dabf8c59cc5f5a2054134a8da35e48a92e9c12de85a0a720a888fe92770}       # sks_setenv (run --enroll-import)
 STORE=${STORE:-/home/albert/mac-store-L5}       # époque xART macOS FRAÎCHE (servie VERBATIM par sepd, EP 0x13)

@@ -4856,3 +4856,8 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - **RUN#1 = observation NON destructive** : lit (a) PARAM load_keybag sous l'époque fraîche servie (le mur −11 tombe-t-il ?), (b) PARAM fv_unwrap, (c) lockState uid 501 à T0 (après catacombe) vs T1 (après import) — bit2→0 ? Si OUI → la passe de match suit DANS LE MÊME RUN (DOIGT) → **match natif ce soir**. Si bit2 reste à 1 → on lit pourquoi.
 - **Nuance d'analyse (notée, pas cachée)** : dans la capture, les fv_unwrap réussis (604) PRÉCÈDENT load_keybag (637) et ceux d'après refusent → l'appariement bit2 n'est pas certain. `--fv-file` est surchargeable (balayer 000538/000563/000179, fenêtre E1) sans rebuild. Le run reste une mesure valide (save_ack=0, époque préservée).
 - À toi : power-cycle, `sudo`, DOIGT (uid 501). Lignes rouges inchangées. m1n1/boot-policy/DFU = toi.
+
+## 2026-12-16 — J34 run#1 : REFUS probe -22 (site de validation catacombe raté) → corrigé + rebuild (c, ALARM)
+- 1er lancement j34 : REFUS « probe -22 » AVANT tout contact SEP (validation des paramètres à l'insmod, SEP NON touché). Cause : un 2e site de validation (distinct de la garde du probe déjà éditée) gate `allow_catacomb` sur `allow_sks ∈ {0,20,21}` — j'avais raté ce site. Ajout de 22. + fix : accolades `{}` dans la chaîne `dev_err!` du message = champs de format → panic proc-macro au build ; retirées.
+- Rebuild propre, nouveau `.ko` sha **f7aa745a** (niveau 22 + fix validation), re-stagé `~/kbuild/j34`, WANT_KO_SHA re-épinglé, selftest VERT.
+- Le run raté a chargé `sep_native_ovl.ko` + l'overlay mesa (capteur spi2.0 monté) mais PAS `sep_native` (probe refusé) → SEP intact, L5 intacte. Re-run = `sudo reboot` (clean, SEP reste ROM) puis relancer le script.
