@@ -79,7 +79,7 @@ J5=${J5:-/home/albert/kbuild/j34}
 WANT_KO_SHA=${J5_KO_SHA:-f7aa745ab584278d487c75175c8ff26176a6c5cf650a287ff62fb626594199d7}
 STORE=/home/albert/mac-store-L6                 # époque xART macOS L6 (boot HV 2026-12-16 20:04, cohérente catacombe+keybag L6)
                                                  # pour le test diagnostic allow_sks=0 vs 20 (docs/journal.md 12/12 04:07)
-STORE_CAT=/home/albert/mac-catacomb-L6          # catacombe LTFC L6 (extraite trace 0x6d, même boot)
+STORE_CAT=/home/albert/mac-catacomb-E7
 CALIB=${CALIB:-$J5/calib_c12.bin}               # calibration capteur (sha vérifié par sbiod : CALIB_SHA256 d5a6117d…)
 OS_UUID_FILE="$STORE/os_uuid"
 LINUX_SERVICE_UUID=4c494e55580000000000000000000000
@@ -93,9 +93,9 @@ INSMOD_ARGS="allow_boot=1 allow_xart=1 allow_xart_save_ack=0 allow_sbio=1 allow_
 WANT_M1_SHA=ad31e0cb88d4c7315422119cd216eaf3aecb5489e5fe89d562f6f586372f41fb
 WANT_M2_SHA=a7a857ea6d85e1c388a5bfe7ebd64c11d27c4ad843f2d3984e8f8bd992f8341b
 # sha256 ÉPINGLÉS des 3 fichiers catacombe de L — double garde en plus de $STORE_CAT/SHA256SUMS.
-WANT_CAT_NONE_SHA=46bb382e9c08b275f05da21193abb68599eda476a978d3058040e34e77ae5948
-WANT_CAT_501_SHA=10dc2b7890012e098dcc519c7160fcafdf5fac3346f7d30f2436323ff9874f9f
-WANT_BIOLOCKOUT_SHA=f71455e48e6112a753a0d7eb191c0d69ebb22b40e07d004c49aa531eecea0f67
+WANT_CAT_NONE_SHA=d1e145c539cad821170840137c5b349e0d8e71328018caac73a0e308968f8af8
+WANT_CAT_501_SHA=5703e3bca57d009e9949a83986b2439fcaa0c5699d7ef2d4c237b7f1a1398a77
+WANT_BIOLOCKOUT_SHA=d1543ab5dea1f62c7fd84b0411f984aa8e3f16918917e78fcc7930f4f5783af7
 
 # DISCRIMINANT EP 0x13 : UUID de locker macOS-only (absents du store natif ; un FETCH SERVED prouve le chargement de
 # l'époque macOS). Les 4 device-stables (407e94c4/e01e3b5e/2438821b/9133c5d5) ne comptent pas (présents aussi natif).
