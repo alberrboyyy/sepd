@@ -329,6 +329,53 @@ relais entre le SEP et un client user-client (commandes `PrepareSaveCatacomb`/`C
 file exists at boot » / commande `TemplatesExistsAtBoot` indique un fichier de gabarits géré par le daemon ; nom et
 chemin hors du kext). Idem pour l'enregistrement de blocage (`SaveBioLockoutRecord` 0x70 / `LoadBioLockoutRecord` 0x71).
 
+#### LoadCatacomb (0x6d) + LoadBioLockoutRecord (0x71) — séquence boot observée (source: trace, 2026-12-16)
+
+Capture HV `~/hv-capture-l6/` (boot macOS 13.5 « L6 », login + Touch ID). Extracteur reproductible :
+`analysis/extract_catacomb_trace.py` (lecture seule des OOL, aucune écriture SEP). Les blobs AP→SEP sont les OOL
+**buf A** (`dir=>`) des messages **EP=0x08** ; chaque OOL porte l'en-tête `gt_packet_t` de 0x1c o déjà `vérifié`
+ci-dessus (+0x00=1, +0x04 longueur totale, +0x08 offset du fragment, +0x14 opcode, +0x18 longueur du fragment,
++0x1c charge). Le corps scellé commence au magic (`LTFC` catacombe / `HRLB` biolockout) à +0x1c. **VU** (lu dans les .bin).
+
+Séquence (ts ≈ 1797447913.8–914.2, juste après l'init sbio, avant l'unlock keybag) :
+
+| seq | mot (`>`) | opcode (+0x14) | total | off (+0x08) | fraglen (+0x18) | charge +0x1c | réponse SEP |
+|---|---|---|---|---|---|---|---|
+| 390 | `> TAG=0xfc TYPE=0x6d DATA=0` | 0x6d | 236 | 0 | 236 | `LTFC 08.. uid=0xffffffff` | seq391 `< TAG=0xfc TYPE=0x6d` (ACK) |
+| 404 | `> TAG=0xfc TYPE=0x6d DATA=0` | 0x6d | 26243 | 0 | 16356 | `LTFC 08.. uid=0x1f5` (début) | seq405 `< TAG=0xfe TYPE=0x6d` (= encore) |
+| 406 | `> TAG=0xfd TYPE=0x6d DATA=0x10000` | 0x6d | 26243 | 16356 | 9887 | (suite, pas de magic) | seq407-409 notifs `<01/15`,`<01/55`,`<02/01` DATA=0x1f5 ; seq410 `< TAG=0xfc TYPE=0x6d` (ACK final) |
+| 435 | `> TAG=0xfc TYPE=0x71 DATA=0` | 0x71 | 105 | 0 | 105 | `HRLB 01..` | seq436 notif `<01/11` DATA=0x1f5 ; seq437 `< TAG=0xfc TYPE=0x71` (ACK) |
+
+Faits **VU** (lus dans les buffers) :
+- Trois imports distincts : `catacomb_uid_none` (0x6d, uid 0xffffffff, 236 o, 1 message) ; `catacomb_uid_501`
+  (0x6d, uid 0x1f5=501, 26243 o, **2 fragments**) ; `biolockout` (0x71, `HRLB`, 105 o, 1 message).
+- L'uid est à la charge +0x08 (après le magic `LTFC` +0, le groupe `08000000` +4). `HRLB` n'a pas de champ uid.
+- Fragmentation (buffer OOL = 0x4000) : uid_501 découpé en off=0 (16356 o, remplit jusqu'à 0x4000) puis off=16356
+  (9887 o) ; 16356+9887 = 26243 = total. Réassemblage par (total, offset, fraglen).
+- Les gros buf A voisins seq 338/340/342/344 sont **opcode 0x5b** (total 0xfc99, 4 fragments), **pas** de la catacombe
+  (pas de magic LTFC/HRLB) — écartés par la sélection sur magic + opcode.
+- Les `LTFC`/`HRLB` vus en **buf B** (SEP→AP : seq 688, 693, 1516, 1587, 1597) sont des relectures/retours du SEP,
+  **pas** à rejouer (le rejeu `sbiod --catacomb` envoie AP→SEP, donc buf A). → hypothèse « buf A » **confirmée (VU)**.
+
+**INTERPRÉTÉ** (déduit, non prouvé par expérience) :
+- TAG `0xfc` = message OOL complet ou 1er fragment ; `0xfd` = fragment de continuation ; réponse `0xfe` = « envoie la
+  suite », `0xfc` = ACK final. (Cohérent avec la séquence mais non isolé expérimentalement.)
+- Les notifications `<01/..` DATA=0x1f5 pendant/après l'import = états keybag de l'utilisateur 501 (cf. TAG 0x01 plus
+  bas), pas un verdict biométrique.
+
+Cohérence de structure avec la référence `~/mac-catacomb-L4/` (époque précédente, extraite des `.cat` disque) :
+en-têtes identiques (`LTFC 08000000 ffffffff` / `LTFC 08000000 f5010000` / `HRLB 01000000`), tailles uid_none=236 et
+biolockout=105 **identiques** aux deux époques ; uid_501 diffère (24512 L4 vs 26243 L6) — attendu (gabarits d'époque
+différente). Le **contenu** (corps scellé) diffère par époque et n'est pas interprété.
+
+Extraction (reproductible = **VU**) vers `~/mac-catacomb-L6/` :
+- `catacomb_uid_none.bin` 236 o sha256 `46bb382e9c08b275f05da21193abb68599eda476a978d3058040e34e77ae5948`
+- `catacomb_uid_501.bin` 26243 o sha256 `10dc2b7890012e098dcc519c7160fcafdf5fac3346f7d30f2436323ff9874f9f`
+- `biolockout.bin` 105 o sha256 `f71455e48e6112a753a0d7eb191c0d69ebb22b40e07d004c49aa531eecea0f67`
+
+**PAS vérifié** (expérience à faire) : que le SEP natif **accepte** ces blobs L6 rejoués par `sbiod --catacomb`
+(cohérence avec l'époque xART/keybag L6 du même boot). Rejeu = AP→SEP → relève de la discipline écriture SEP.
+
 **Messages SEP → AP hors 0xfc (Mesa `handleSEPMessage`, source: kext)** : le kext lit request = TAG (bits 8-15),
 un u16 = bits 16-31 (TYPE + PARAM·0x100), info = DATA (bits 32-63), et répartit sur TAG 1..4 :
 - TAG 0x01 : transmis à IOBiometricFamily `sksQueueEnqueue` (u32 DATA + u16) puis traité par `sksQueueProcess`, qui
