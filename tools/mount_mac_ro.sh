@@ -36,6 +36,12 @@ for v in 0 1 2 3 4 5 6 7; do
                 found="$cat"
             fi
         done
+        # Balayage par NOM (métadonnées, rapide) : tout 'Catacomb' ou l'UUID catacombe, où qu'il soit sur ce volume.
+        hits=$(find "$mp" -maxdepth 7 \( -iname '*atacomb*' -o -iname '74980DEE*' \) 2>/dev/null | head -20)
+        if [ -n "$hits" ]; then
+            echo "  >>> trouvé(s) par nom sur vol $v :"; echo "$hits" | sed 's/^/      /'
+            found="${found:-$hits}"
+        fi
         umount "$mp" 2>/dev/null
     else
         echo "=== vol $v : non monté ($(tr -d '\n' </tmp/mac-ro-err.$v | cut -c1-120)) ==="
