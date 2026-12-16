@@ -21,7 +21,12 @@ objectif à terme : Touch ID sous Linux. Lis `README.md` pour le contexte et le 
   Sous **Linux natif**, un `reboot` normal (SMC) remet le SEP en ROM : il suffit entre deux runs (VU n=7, `docs/sep_reconnect.md`,
   journal 2026-11-23) ; le reboot reste une action d'Albert.
 - **Le hardware passe uniquement par `tools/*.sh`.** Pas d'appel direct à `m1n1/proxyclient`, pas de script Python ad hoc qui ouvre `/dev/ttyACM*`.
-- **Jamais** : `bputil`, `kmutil`, `csrutil`, `nvram`, partitionnement. Boot policy et install de m1n1 = Albert, à la main.
+- **`bputil`, `kmutil`, `csrutil`, `nvram`, partitionnement, boot policy, install/config de m1n1 = Albert, à la main.**
+  Portée précisée par Albert (2026-12-16) : l'interdit vise **l'EXÉCUTION par Claude** (directe ou via `tools/`), **jamais**
+  le fait d'en parler, d'expliquer, ou de **fournir les commandes exactes pour qu'Albert les lance lui-même**. Claude PEUT
+  donc donner ces commandes (avec avertissement de risque brick), mais ne les lance pas et ne les met pas dans un script
+  qu'il exécute. Si Claude n'est pas sûr de la commande sûre (risque brick), il le dit et sort la procédure publique Asahi
+  plutôt que d'inventer.
 - **`dd`/`sudo` — assoupli par Albert (2026-12-13), cas étroit : incident de récupération disque (macOS ne boote plus).**
   Claude peut lancer `dd`/`sudo` lui-même **uniquement** pour copier des données vers un espace **vide/non occupé**
   (ex. : image de sauvegarde d'une partition vers le PC ; restauration d'une image vers une partition fraîchement
