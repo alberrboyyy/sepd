@@ -7297,7 +7297,7 @@ mod drv {
                         || (param_sbio_bio() != 0 && !j18_enroll_probe && !j26_enroll_probe)
                         || (param_allow_relay() && !j17_identity_plus_sensor && !j26_identity_plus_sensor && !j20match_identity_plus_sensor && !j32_identity_plus_sensor && !j34match_identity_plus_sensor)))
             {
-                dev_err!(pdev, "allow_sks vaut 0..21 ; allow_sks>=1 exige allow_sbio=1, sbio_open=1, allow_sbio_relay=0 (sauf J17 : +allow_sbio_relay=1 allow_sbio_params=3 ; J18 : +allow_sbio_bio=1 ; J26 allow_sks=17 : +allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=2, sonde d'enrôlement sous keybag déverrouillé ; J-match allow_sks=20 : +allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=0 allow_catacomb=1 allow_sbio_match=1, unlock natif PUIS passe de match ; J32 allow_sks=21 : mêmes exigences que 20, mais catacombe PUIS unlock PUIS match ; J19 allow_sks=10/11, J20-A allow_sks=12, J21 phase 1 allow_sks=13, J22 allow_sks=14, J24 allow_sks=15, J25 allow_sks=16, J27 allow_sks=18, J29 allow_sks=19 : relais/bio TOUJOURS interdits) : refus\n");
+                dev_err!(pdev, "allow_sks vaut 0..22 ; allow_sks>=1 exige allow_sbio=1, sbio_open=1, allow_sbio_relay=0 (sauf J17 : +allow_sbio_relay=1 allow_sbio_params=3 ; J18 : +allow_sbio_bio=1 ; J26 allow_sks=17 : +allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=2, sonde d'enrôlement sous keybag déverrouillé ; J-match allow_sks=20 : +allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=0 allow_catacomb=1 allow_sbio_match=1, unlock natif PUIS passe de match ; J32 allow_sks=21 : mêmes exigences que 20, mais catacombe PUIS unlock PUIS match ; J34 allow_sks=22 : mêmes exigences que 21, mais IMPORT du vrai keybag/escrow macOS différé PUIS match ; J19 allow_sks=10/11, J20-A allow_sks=12, J21 phase 1 allow_sks=13, J22 allow_sks=14, J24 allow_sks=15, J25 allow_sks=16, J27 allow_sks=18, J29 allow_sks=19 : relais/bio TOUJOURS interdits) : refus\n");
                 return Err(EINVAL);
             }
             if (param_allow_xart() && param_allow_boot() == 0)
@@ -7311,19 +7311,20 @@ mod drv {
                 || (param_sbio_bio() != 0 && param_sbio_params() != 3)
                 || param_allow_catacomb() > 1
                 // J31 catacombe : allow_sks=0 (match pur, époque macOS seule), allow_sks=20 (J-match : unlock natif PUIS
-                // import + match, TODO.md P0) OU allow_sks=21 (J32 : import + match ENCADRANT l'unlock différé, revue
-                // sceptique D2). Tout autre allow_sks reste interdit avec la catacombe.
+                // import + match, TODO.md P0), allow_sks=21 (J32 : import + match ENCADRANT l'unlock différé, revue
+                // sceptique D2) OU allow_sks=22 (J34 : IMPORT du vrai keybag/escrow macOS différé PUIS match). Tout autre
+                // allow_sks reste interdit avec la catacombe.
                 || (param_allow_catacomb() != 0
                     && (param_sbio_params() != 3
                         || !param_allow_relay()
                         || param_sbio_bio() != 0
-                        || (param_allow_sks() != 0 && param_allow_sks() != 20 && param_allow_sks() != 21)))
+                        || (param_allow_sks() != 0 && param_allow_sks() != 20 && param_allow_sks() != 21 && param_allow_sks() != 22)))
                 || param_allow_sbio_match() > 1
                 || (param_allow_sbio_match() != 0 && param_allow_catacomb() == 0)
             {
                 dev_err!(
                     pdev,
-                    "allow_xart exige allow_boot=1, allow_xart_save_ack et allow_sbio exigent allow_xart=1, allow_sbio_relay exige allow_sbio=1, allow_sbio_params (0 à 3) exige allow_sbio_relay=1, sbio_open vaut 0 ou 1, allow_sbio_bio (0 ou 1) exige allow_sbio_params=3, allow_catacomb (0 ou 1) exige allow_sbio_params=3 allow_sbio_relay=1 allow_sbio_bio=0 allow_sks=0 OU allow_sks=20 (J-match), allow_sbio_match (0 ou 1) exige allow_catacomb=1 : refus\n"
+                    "allow_xart exige allow_boot=1, allow_xart_save_ack et allow_sbio exigent allow_xart=1, allow_sbio_relay exige allow_sbio=1, allow_sbio_params (0 à 3) exige allow_sbio_relay=1, sbio_open vaut 0 ou 1, allow_sbio_bio (0 ou 1) exige allow_sbio_params=3, allow_catacomb (0 ou 1) exige allow_sbio_params=3 allow_sbio_relay=1 allow_sbio_bio=0 allow_sks=0 ou 20 (J-match) ou 21 (J32) ou 22 (J34), allow_sbio_match (0 ou 1) exige allow_catacomb=1 : refus\n"
                 );
                 return Err(EINVAL);
             }
