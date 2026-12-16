@@ -77,7 +77,7 @@ J5=${J5:-/home/albert/kbuild/j34}
 # sep_native.ko = build AVEC allow_sbio_match (buildé 2026-12-11 contre linux-asahi-7.3.7). Défaut épinglé ci-dessous ;
 # surchargeable via J5_KO_SHA. Le .ko doit être déployé sous $J5 (cp driver/rust/kmod/sep_native.ko $J5/).
 WANT_KO_SHA=${J5_KO_SHA:-f7aa745ab584278d487c75175c8ff26176a6c5cf650a287ff62fb626594199d7}
-STORE=/home/albert/mac-store-L6                 # époque xART macOS L6 (boot HV 2026-12-16 20:04, cohérente catacombe+keybag L6)
+STORE=/home/albert/mac-store-E7
                                                  # pour le test diagnostic allow_sks=0 vs 20 (docs/journal.md 12/12 04:07)
 STORE_CAT=/home/albert/mac-catacomb-E7
 CALIB=${CALIB:-$J5/calib_c12.bin}               # calibration capteur (sha vérifié par sbiod : CALIB_SHA256 d5a6117d…)
@@ -91,7 +91,7 @@ INSMOD_ARGS="allow_boot=1 allow_xart=1 allow_xart_save_ack=0 allow_sbio=1 allow_
 
 # sha256 ÉPINGLÉS des 2 masters xART de L3 — double garde en plus de $STORE/SHA256SUMS.
 WANT_M1_SHA=ad31e0cb88d4c7315422119cd216eaf3aecb5489e5fe89d562f6f586372f41fb
-WANT_M2_SHA=a7a857ea6d85e1c388a5bfe7ebd64c11d27c4ad843f2d3984e8f8bd992f8341b
+WANT_M2_SHA=521cf0a8ecada6406ff63d7f616bb2bb78548606d7c9e9af45ae610d67927240
 # sha256 ÉPINGLÉS des 3 fichiers catacombe de L — double garde en plus de $STORE_CAT/SHA256SUMS.
 WANT_CAT_NONE_SHA=d1e145c539cad821170840137c5b349e0d8e71328018caac73a0e308968f8af8
 WANT_CAT_501_SHA=5703e3bca57d009e9949a83986b2439fcaa0c5699d7ef2d4c237b7f1a1398a77
