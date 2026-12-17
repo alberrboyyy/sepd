@@ -9,6 +9,10 @@ __pycache__/
 xart_store_*/
 /restore_*.log
 
+# État de travail SEP (xART dumps, stores d'époque, catacombes .cat) : rattaché au repo
+# mais JAMAIS versionné (données scellées de l'appareil / catacombes). Local uniquement.
+/state/
+
 # OOL EP 0x12 (keystore) des captures : peuvent contenir des valeurs sensibles
 # (secret passcode / short name) → jamais suivis/poussés (gardés locaux pour l'analyse).
 traces/*/sep.log.ool/*_12_A.bin
