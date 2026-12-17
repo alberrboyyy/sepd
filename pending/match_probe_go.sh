@@ -77,25 +77,25 @@ J5=${J5:-/home/albert/kbuild/j34}
 # sep_native.ko = build AVEC allow_sbio_match (buildé 2026-12-11 contre linux-asahi-7.3.7). Défaut épinglé ci-dessous ;
 # surchargeable via J5_KO_SHA. Le .ko doit être déployé sous $J5 (cp driver/rust/kmod/sep_native.ko $J5/).
 WANT_KO_SHA=${J5_KO_SHA:-f7aa745ab584278d487c75175c8ff26176a6c5cf650a287ff62fb626594199d7}
-STORE=/home/albert/mac-store-E7
-                                                 # pour le test diagnostic allow_sks=0 vs 20 (docs/journal.md 12/12 04:07)
-STORE_CAT=/home/albert/mac-catacomb-E7
+STORE=/home/albert/Desktop/sep-touchid/state/store
+                                                 # époque FRAÎCHE post-DFU (2026-12-17, enroll Touch ID neuf)
+STORE_CAT=/home/albert/Desktop/sep-touchid/state/catacomb
 CALIB=${CALIB:-$J5/calib_c12.bin}               # calibration capteur (sha vérifié par sbiod : CALIB_SHA256 d5a6117d…)
 OS_UUID_FILE="$STORE/os_uuid"
 LINUX_SERVICE_UUID=4c494e55580000000000000000000000
-WANT_OS_UUID=7a22cf9cf6ec4943afe221c03c46ea06   # apfs-preboot-uuid macOS de l'époque L4 (double garde)
+WANT_OS_UUID=375ac68e71094f35a7ec8706c6a59c03   # apfs-preboot-uuid macOS de l'époque fraîche post-DFU (double garde)
 REPO=/home/albert/Desktop/sep-touchid
 
 # insmod : xART servi + ACK SAVE refusé + relais capteur (2 passes) + porte catacombe + porte MATCH. JAMAIS save_ack=1.
 INSMOD_ARGS="allow_boot=1 allow_xart=1 allow_xart_save_ack=0 allow_sbio=1 allow_sbio_relay=1 sbio_open=1 allow_sbio_params=3 allow_catacomb=1 allow_sbio_match=1 allow_sks=0"
 
 # sha256 ÉPINGLÉS des 2 masters xART de L3 — double garde en plus de $STORE/SHA256SUMS.
-WANT_M1_SHA=ad31e0cb88d4c7315422119cd216eaf3aecb5489e5fe89d562f6f586372f41fb
-WANT_M2_SHA=521cf0a8ecada6406ff63d7f616bb2bb78548606d7c9e9af45ae610d67927240
-# sha256 ÉPINGLÉS des 3 fichiers catacombe de L — double garde en plus de $STORE_CAT/SHA256SUMS.
-WANT_CAT_NONE_SHA=d1e145c539cad821170840137c5b349e0d8e71328018caac73a0e308968f8af8
-WANT_CAT_501_SHA=5703e3bca57d009e9949a83986b2439fcaa0c5699d7ef2d4c237b7f1a1398a77
-WANT_BIOLOCKOUT_SHA=d1543ab5dea1f62c7fd84b0411f984aa8e3f16918917e78fcc7930f4f5783af7
+WANT_M1_SHA=2d2d9329b2f0e8d0014af2b8252f6c176bdbe772d52be50c6064fcf34e4e03e9
+WANT_M2_SHA=3d605f158884cd6b1d7100c2d951285b82ffb53f3a56bd0376a6e7c3cd6328ec
+# sha256 ÉPINGLÉS des 3 fichiers catacombe (époque fraîche post-DFU) — double garde en plus de $STORE_CAT/SHA256SUMS.
+WANT_CAT_NONE_SHA=d8403efc09fa5600ff1d97254dfa65e63b8dc6c98b0c6cdf4b48a6a3115d2297
+WANT_CAT_501_SHA=93004f60013c6f136fdb3983ddec210048d4325332f9b519ee9110452412f4bd
+WANT_BIOLOCKOUT_SHA=a14d59432a2c5694386ae135e888357d340adb1d2d736d6d86b4989bd037b42b
 
 # DISCRIMINANT EP 0x13 : UUID de locker macOS-only (absents du store natif ; un FETCH SERVED prouve le chargement de
 # l'époque macOS). Les 4 device-stables (407e94c4/e01e3b5e/2438821b/9133c5d5) ne comptent pas (présents aussi natif).
