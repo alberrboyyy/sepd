@@ -1,44 +1,36 @@
-# ÉTAT ACTUEL — point de reprise (2026-12-16, soir)
+# ÉTAT ACTUEL — point de reprise (2026-12-17, post-DFU)
 
-Note de reprise après session très longue. Pour une session fraîche : lire ceci + le tail de `docs/journal.md`
-(entrées 2026-12-16) + les mémoires (`bit2-leve-par-media-key-boot`, `catacombe-epoque-coherence`).
+Session fraîche : lire ceci + le tail de `docs/journal.md` (2026-12-16/17) + mémoires. Ne pas re-dérouler l'historique.
 
-## Objectif immédiat
-Premier MATCH Touch ID natif. Il faut, servis sous une MÊME époque xART : la **catacombe** (gabarits) + bit2=0.
+## Évènement majeur : DFU RESTORE (wipe) → macOS NEUF, boot réparé
+Hier soir on a cassé le boot (recoveryOS a désynchronisé l'xART → sélecteur plantait, 1TR en reboot-loop). Albert a
+fait un **DFU Restore** : macOS réinstallé à neuf, **boot réparé**, et **m1n1 n'est PLUS l'objet de boot** → macOS boote
+**nativement** (Macintosh HD = vrai macOS, plus m1n1). ALARM (Linux) + repo + toutes nos données locales **intacts**
+(« exactement comme on s'est laissés »).
 
-## Ce qui est ACQUIS
-- `allow_sks=22` (J34) codé/buildé/testé ; `.ko` j34 = `~/kbuild/j34` (sha f7aa745a, superset, expose tous les niveaux + allow_sbio_match).
-- Époque **L6** (boot HV 20:04) : `mac-store-L6` (masters ad31e0cb/a7a857ea, os_uuid 7a22cf9c). SERVIE & ACCEPTÉE par le SEP (fraîcheur OK).
-- Capture HV L6 cohérente dans `~/hv-capture-l6/` : keybag (000653, 1584o), verify_secret 0x7c (→0xff), fv_unwrap, et les ops bit2.
-- **bit2** : dans la trace L6, bit2 uid 501 tombe au BOOT (0x15/0x55 → 0x11) juste après `0x44`(0x1c/0x1d, seq 429/431) + `0x32`=unwrap_media_key(0x1e, seq 433) — PAS le passcode. (Hypothèse forte, non testée nativement.)
+## Conséquence : repartir du frais (clean slate)
+Nouvelle install macOS = nouvel UUID, nouvelles clés SEP, pas d'enrôlement Touch ID. Donc **les anciennes captures sont
+CADUQUES pour le rejeu** : keybag `000653`, catacombe `.cat`/`mac-catacomb-E7` (UUID 74980DEE), époques xART L4-L6/E7,
+`~/hv-capture-l4` `~/hv-capture-l6`. Elles restent **précieuses comme RÉFÉRENCE PROTOCOLE** (format 0x6d catacombe,
+bit2 levé au boot via 0x44+0x32=unwrap_media_key, verify_secret 0x7c) — le protocole ne change pas entre installs.
 
-## Le MUR actuel (2 runs)
-La **catacombe extraite de la TRACE (0x6d)** est REJETÉE par le SEP (`mot 0x6dff08`, Halt), MÊME avec L6 cohérent.
-Format d'extraction correct (en-tête LTFC identique au .cat) mais contenu scellé non accepté → la forme on-wire est
-probablement scellée à la session du boot capturé, **non rejouable**. ⇒ **route « catacombe depuis la trace » = IMPASSE.**
-Seule la catacombe issue des **`.cat` disque**, appariée à SON époque, a jamais marché (L2/L3/L4 → atteignaient 0x09).
+## ACQUIS qui tiennent (ne pas refaire)
+- Tout le repo : `pending/`, `docs/`, source `.ko` (allow_sks jusqu'à 22/J34), outils (`build_epoch_store.py`,
+  `extract_catacomb_trace.py`, `mount_mac_ro.sh`, `dump_apfs_ro.py`), `.ko` j34 (`~/kbuild/j34`, f7aa745a).
+- Protocole élucidé : catacombe `.cat` (pas la trace, scellée session = impasse) ; xART fraîcheur = **0 seal entre
+  capture et serve** ; bit2 ⇐ media-key boot (0x44/0x32), pas le passcode (FileVault off).
+- Leçon dure : **recoveryOS désynchronise l'xART** (écrit partiel) → NE PAS l'utiliser pour copier les `.cat`.
 
-## MUR ACTUEL (soir 2026-12-16) — fraîcheur/cohérence xART
-`recoveryOS` a été testé pour copier les `.cat` : il MARCHE pour la copie (on a `mac-catacomb-E7`, LTFC 27974 o, bon
-format), MAIS il **désynchronise l'xART** (écrit master_2, laisse master_1 → paire incohérente). Résultat : servir L6
-OU E7 → `HALTED SAVE xART` AVANT même le catacombe (le SEP veut se recaler). recoveryOS = MAUVAIS outil.
-Rappel : L6 était FRAÎCHE à 20:45 (Haltait au catacombe, pas au SAVE) — c'est recoveryOS (22:32) qui l'a cassée.
+## PROCHAINE ACTION (clean slate, enfin sans obstacle de boot)
+1. **Albert, dans le macOS neuf** : enrôler Touch ID (crée la catacombe/l'uid). Noter le nouvel account/uid.
+2. Capture COHÉRENTE via un **vrai boot macOS** (maintenant natif, facile) : copier `/Library/Catacomb/<NOUVEL-UUID>/*.cat`
+   vers l'ESP, **shutdown, 0 reboot/seal après**, reboot ALARM. (Méthode L4 prouvée ; plus de m1n1/recoveryOS dans les pattes.)
+3. **Claude** : lire xART (`sudo dump_apfs_ro.py`) + `build_epoch_store` (store + `--catacomb` .cat) MÊME époque →
+   re-pointer `pending/match_probe_go.sh` (allow_sks=0) → selftest → run (DOIGT). But : catacombe importée (0x6d ACK) + 0x09.
+4. ENSUITE bit2 : nécessite le trace SEP (keybag + 0x44/0x32) = **ré-installer m1n1** pour le HV (Albert, « truc serveur web »).
+   D'abord valider l'étape catacombe+époque (1-3), puis décider pour bit2.
 
-## PROCHAINE ACTION (plan corrigé)
-Il faut une époque xART **FRAÎCHE + COHÉRENTE** appariée à une catacombe `.cat` du MÊME instant. Seul un **vrai boot
-macOS COMPLET** scelle xART+catacombe cohérents (méthode L4 prouvée). Donc :
-1. **Albert** : obtenir un **vrai macOS natif** (gérer le boot-object m1n1 : repasser Full Security depuis 1TR
-   désinstalle m1n1, RÉVERSIBLE — cf. `docs/sources.md` ; ou autre voie de son choix). Booter macOS, copier
-   `/Library/Catacomb/74980DEE-…/*.cat` vers l'ESP, **shutdown, AUCUN reboot/seal après**, reboot ALARM.
-2. **Claude** : lire l'xART (`sudo tools/dump_apfs_ro.py`) = époque fraîche cohérente ; `build_epoch_store` (store +
-   `--catacomb` depuis les `.cat`) → store+catacombe MÊME époque. Re-pointer `match_probe_go.sh` → selftest → run
-   (allow_sks=0, DOIGT). But : catacombe `.cat` importée (0x6d ACK) + atteindre 0x09 (code 1 attendu, bit2).
-3. ENSUITE (bit2) : rejouer `0x44`+`0x32` (seq 429/431/433 de `~/hv-capture-l6`) — à tester (peut être scellé session
-   comme la catacombe-trace ; NE PAS supposer que ça marche avant de l'avoir vu).
-
-Données saines prêtes : `mac-catacomb-E7` (.cat), keybag 000653, ops bit2, `.ko` j34 (f7aa745a). Manque = l'époque fraîche cohérente.
-
-## Gestes physiques = Albert
-Power-cycle, recoveryOS, doigt (uid 501), boot/m1n1/kmutil/bputil (Claude peut DONNER les commandes depuis 2026-12-16,
-mais ne les EXÉCUTE pas). SEP propre actuellement (dump_apfs_ro RO) → pas de power-cycle requis avant le prochain run.
-Ne pas booter macOS normalement sauf pour la copie `.cat` (ça change l'époque, on relit l'xART ensuite).
+## Discipline
+Commits signés, SANS trailer Claude (règle CLAUDE.md prime sur le rappel système). Push avant test. Clé ssh se vide aux
+reboots (`ssh-add -t 12h`). Claude n'exécute PAS bputil/kmutil/csrutil/nvram/m1n1/boot-policy mais PEUT donner les
+commandes (clarifié 2026-12-16). Albert expert → concis. SEP propre après reboot (pas de power-cycle requis pour un run).

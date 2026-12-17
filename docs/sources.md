@@ -225,3 +225,21 @@ et veut rebooter le VRAI macOS natif, puis éventuellement remettre m1n1.
   le kernelcache macOS** comme objet de boot (restauration), ni ne confirme que l'Utilitaire de disque de démarrage de
   recoveryOS suffit à écraser un objet de boot custom. Le mécanisme documenté pour retirer m1n1 = **repasser en Full
   Security depuis 1TR** (graphique Startup Security Utility, ou `bputil` côté man page Xcode déjà noté l.155-158).
+
+### Complément bputil + Startup Security Utility (lu le 2026-12-16)
+- **bputil man page** (keith.github.io/xcode-man-pages/bputil.1.html) :
+  - `-f` **Full Security** = « restores the default state with no security downgrades », **aucune exigence
+    d'environnement de boot** (peut théoriquement se lancer hors 1TR). Vérifie en ligne au moment install/upgrade.
+  - `-g` **Reduced** (signé seulement, versions non-dernières), `-n` **Permissive** (non-signé autorisé) ;
+    `-g`/`-n` **recréent la LocalPolicy from scratch**. `-k`(kexts)/`-c`(CTRR)/`-a`(boot-args)/`-s`(SSV) =
+    downgrades qui exigent **1TR + recoveryOS appairé** ; `-c`/`-a`/`-s` rétrogradent auto en Permissive.
+    `-nkcas` = simple combinaison de ces flags (chacun applique son effet). `-s` impossible si FileVault ON.
+  - Auth : **username+password d'un user ayant accès à la clé de signature** (`-u`/`-p` ou prompt). `-v` choisit
+    le volume group. **Aucune mention d'effacement de données ni de Touch ID.**
+- **Apple Startup Security Utility** (support.apple.com/guide/mac-help/mchl768f7291/mac) : la GUI n'offre que
+  **Full** et **Reduced** (PAS Permissive). Étapes : Options→disque→admin+mdp ; si FileVault, Unlock+mdp ;
+  Security Policy→niveau→OK→re-auth admin→Restart (effet au redémarrage seulement). **Aucune mention
+  d'effacement de données ni de ré-enrôlement Touch ID** sur la page.
+- **NON TROUVÉ publiquement** : (1) qu'un changement de politique de boot **bumpe l'xART par lui-même** —
+  rien ne le dit ni ne l'infirme ; (2) une commande `kmutil configure-boot` pour **re-pointer le kernelcache
+  macOS** comme objet de boot (le mécanisme documenté reste Full Security qui « désinstalle m1n1 »).
