@@ -21,14 +21,32 @@ bit2 levé au boot via 0x44+0x32=unwrap_media_key, verify_secret 0x7c) — le pr
   capture et serve** ; bit2 ⇐ media-key boot (0x44/0x32), pas le passcode (FileVault off).
 - Leçon dure : **recoveryOS désynchronise l'xART** (écrit partiel) → NE PAS l'utiliser pour copier les `.cat`.
 
-## PROCHAINE ACTION (clean slate, enfin sans obstacle de boot)
-1. **Albert, dans le macOS neuf** : enrôler Touch ID (crée la catacombe/l'uid). Noter le nouvel account/uid.
-2. Capture COHÉRENTE via un **vrai boot macOS** (maintenant natif, facile) : copier `/Library/Catacomb/<NOUVEL-UUID>/*.cat`
-   vers l'ESP, **shutdown, 0 reboot/seal après**, reboot ALARM. (Méthode L4 prouvée ; plus de m1n1/recoveryOS dans les pattes.)
-3. **Claude** : lire xART (`sudo dump_apfs_ro.py`) + `build_epoch_store` (store + `--catacomb` .cat) MÊME époque →
-   re-pointer `pending/match_probe_go.sh` (allow_sks=0) → selftest → run (DOIGT). But : catacombe importée (0x6d ACK) + 0x09.
-4. ENSUITE bit2 : nécessite le trace SEP (keybag + 0x44/0x32) = **ré-installer m1n1** pour le HV (Albert, « truc serveur web »).
-   D'abord valider l'étape catacombe+époque (1-3), puis décider pour bit2.
+## FAIT le 2026-12-17 (clean slate reconstruit)
+- Enroll Touch ID neuf (uid 501) + `.cat` copiées via EFI p8 → `state/catacomb-src/`. xART frais lu → `state/epoch-20261217-233508`.
+- Store+catacombe appariés bâtis dans **`state/`** (gitignoré, DANS le repo) : `state/store` (os_uuid 375ac68e) + `state/catacomb`.
+- `match_probe_go.sh` repointé sur `state/` (allow_sks=0), SELFTEST VERT. `~/kbuild/j34` reconstruit (sepd/sbiod recompilés, calib d5a6117d, .ko f7aa745a). Commit `dce0a48` poussé. Détail : journal 2026-12-17.
+
+## BLOQUEUR ACTUEL = m1n1 ne réserve pas le SEPFW au boot ALARM (étape à faire par Albert)
+Le DFU a remis ALARM sur un m1n1 qui **n'expose pas le firmware SEP** : DT vivant `sep@396400000` **disabled**, pas d'alias
+`sep`, pas de `reserved-memory` sepfw → `insmod sep_native_ovl.ko` = `No such device` (dmesg : « m1n1 n'a pas vu d'alias
+sep »). Le SEP natif n'existe pas sur ce boot ⇒ **même l'import catacombe (étape 2) est bloqué** avant tout contact SEP.
+Pairing firmware intact (os-fw 13.5, stub 41EC82E6). Même symptôme que `boot-sepfw-kernel-hazard`.
+
+## ÉTAPE 2 : FAITE (run 2026-12-17 23:58, journal) ✅
+m1n1 rétabli (`update-m1n1 DTBS=.../t6001-j314c-sep.dtb`) → SEP natif boote. sepd sert l'époque fraîche 0 SAVE.
+**Catacombe `.cat` 0x6d ACQUITTÉE sur les 2 blobs** (uid 501 reconnu, notifications SEP) — 1re fois sur époque native
+fraîche, renverse L5/L6. Passe de match complète avec doigt : **image 0x7200 EXPLOITABLE relayée (0x07 OK)**. **0x09 →
+TAG 0xff code 0x1** (bit2 uid 501 = 0x15/0x55 encore à 1) = refusé faute d'autorisation. Conforme à la prédiction.
+DTB `-sep.dtb` 7.3.7 = `/home/albert/kbuild/j34/t6001-j314c-sep.dtb` (sha 8eeaefd6), à refaire à chaque MAJ noyau.
+
+## PROCHAINE ACTION — ÉTAPE 3 : lever bit2 (gate bio) avant la passe
+- bit2 (lockState uid 501) tombe en macOS au BOOT via l'unwrap **media-key `0x44(0x1c/0x1d)+0x32`** (EP 0x12), PAS le
+  passcode (FileVault off) — cf. [[bit2-leve-par-media-key-boot]]. Avec bit2=1, le SEP refuse le match (0x09 code 1).
+- Nos ops 0x44/0x32 de `~/hv-capture-l6/` sont de l'**ancien install** (caduques pour rejeu). Il faut celles de CET install.
+- **À trancher (décision Albert)** : (a) **capture HV fraîche** du boot macOS (login/unlock) → récupère les 0x44/0x32 + keybag
+  de cet install, cohérents avec l'époque ; nécessite m1n1 en objet de boot pour le HV (domaine Albert). OU (b) voie
+  keystore native (lever bit2 sans HV) — à concevoir.
+- Tout le reste est prêt (store/catacombe `state/`, `~/kbuild/j34`, pipeline capteur prouvé). Reste UNIQUEMENT l'autorisation bit2.
 
 ## Discipline
 Commits signés, SANS trailer Claude (règle CLAUDE.md prime sur le rappel système). Push avant test. Clé ssh se vide aux
