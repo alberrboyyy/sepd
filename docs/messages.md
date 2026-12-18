@@ -375,6 +375,56 @@ Extraction (reproductible = **VU**) vers `~/mac-catacomb-L6/` :
 
 **PAS vérifié** (expérience à faire) : que le SEP natif **accepte** ces blobs L6 rejoués par `sbiod --catacomb`
 (cohérence avec l'époque xART/keybag L6 du même boot). Rejeu = AP→SEP → relève de la discipline écriture SEP.
+→ Partiellement répondu pour une **autre** époque (fraîche, post-DFU) le 2026-12-17 : voir la sous-section suivante.
+Les blobs L6 eux-mêmes restent non rejoués (l'époque L6 n'existe plus après le DFU).
+
+#### LoadCatacomb (0x6d) ACCEPTÉ nativement + passe de match complète — run natif (source: trace, 2026-12-17)
+
+Run `logs/20261217-235821_match-probe-L/` (ALARM, SEP **natif** sans hyperviseur, époque **fraîche appariée**
+post-DFU : enrôlement Touch ID neuf, uid 0x1f5=501 ; catacombe importée depuis `catacomb-import/`). Fichiers cités :
+`sbiod_run.out` (journal sbiod, horodatage epoch ≈ 1797548314–319), `kernel.log` (module `sep_native`, « Dec 17 23:58:35/39 »).
+**1re fois que `0x6d` est ACCEPTÉ par le SEP natif** : avant (L5/L6/trace HV) il finissait en Halt `< TAG 0xff`.
+
+**LoadCatacomb (0x6d) — VU** (`sbiod_run.out` L260-268 ; `kernel.log` L395-419) :
+
+| import | mot (`>`) | opcode | uid (charge +0x08) | taille | frags | réponse SEP |
+|---|---|---|---|---|---|---|
+| #0 | `> TAG=0xfc TYPE=0x6d` | 0x6d | 0xffffffff | 0xec o (236) | 1 | `< TAG=0xfc TYPE=0x6d` vide = **ACQUITTÉ** (`sbiod_run.out` L261-262 ; `kernel.log` L397-399) |
+| #1 | `> TAG=0xfc`→`0xfd TYPE=0x6d` | 0x6d | 0x000001f5 | 0x50ff o (20735) | 2 | `< 0xfe` (envoie la suite, `kernel.log` L402), 3 notifs, puis `< TAG=0xfc TYPE=0x6d` vide = **ACQUITTÉ** (`sbiod_run.out` L267-268 ; `kernel.log` L417-419) |
+
+- **VU** : l'import uid 0x1f5 déclenche 3 **notifications SEP** avant l'ACK final (`sbiod_run.out` L264-266 ;
+  `kernel.log` L414-416) : `< TAG 0x01 TYPE 0x15 DATA 0x000001f5`, `< TAG 0x01 TYPE 0x55 DATA 0x000001f5`,
+  `< TAG 0x02 TYPE 0x01 DATA 0x000001f5`. L'import uid 0xffffffff n'en déclenche aucune.
+- **INTERPRÉTÉ** : les notifs `<01/15` et `<01/55` = états keybag (lockState) de l'utilisateur 501 (cf. « Messages
+  SEP → AP hors 0xfc », TAG 0x01 = userID+lockState) ; `<02/01` = TAG 0x02 (contexte utilisateur par uid, rôle non lu).
+  Pas un verdict biométrique. La taille uid_501 (20735 o) diffère de L6 (26243 o) : attendu, époque différente.
+
+**Passe de match EP 0x08 — VU** (`sbiod_run.out` L285-307 ; image capteur 0x7200 o lue, 12 tranches `80 52`, L283-284) :
+
+| ordre | mot (`>`) | charge émise | réponse SEP |
+|---|---|---|---|
+| 1 | `> 0x23` | 0 o | `< TAG=0xfc TYPE=0x23` vide (L286-287) |
+| 2 | `> 0x06` | 151 o (`00000000000000010000…`, sonde token-less) | `< TAG=0xfc TYPE=0x06` vide (L289-290) |
+| 3 | `> 0x65` | 29184 o (relais image, tête `805200800900…`) | `< TAG=0xfc TYPE=0x65` vide (L292-293) |
+| 4 | `> 0x07` | 0 o | `< TAG=0xfc TYPE=0x07`, **192 o** `00000000000001010000000100000000…` ; sbiod décode `+0x02=0`, `+0x06..=[01,01]` → **image EXPLOITABLE** (L295-297) |
+| 5 | `> 0x28` (cacheCapture) | 0 o | `< TAG=0xfc TYPE=0x28`, 1 o = `01` (L299-300) |
+| 6 | `> 0x09` (handleMatch) | 0 o | `< TAG=0xff TYPE=0x09 DATA=0x00000000`, **0 o** → match **refusé** (L302-304) |
+| 7 | `> 0x0b` | 0 o | `< TAG=0xfc TYPE=0x0b` vide (fin de passe, L306-307) |
+
+- **VU sur le 0x09** : mot final `< TAG 0xff TYPE 0x09 DATA 0x00000000` (le **DATA du mot est 0**, `sbiod_run.out` L302 /
+  `kernel.log` L459) ; réponse de 0 o (ni `match_info_t` 0xca2, ni vide conforme). Le **code d'erreur GT = 0x00000001**
+  est lu dans l'OOL à **+0x10**, pas dans le mot (`kernel.log` L470). Le module note aussi « réponse 0xff **viole le
+  compteur GT** (`got: 0, want: 1`) : journalisé, pas de Halted » (`kernel.log` L460) → la passe continue (0x0b) au lieu
+  de s'arrêter.
+- **INTERPRÉTÉ** : TAG 0xff + code 1 sur 0x09 = match refusé car bit2 (preuve passcode macOS) non levé — attendu pour ce
+  run (époque fraîche, bit2 non levé). L'enchaînement 0x23→0x06→0x65→0x07→0x28→0x09→0x0b va **au bout** nativement : la
+  seule divergence avec un succès attendu est le verdict 0x09. **Rien n'est passé `vérifié` ici** (décision du sceptique).
+
+**Init capteur (1re passe) — VU** (`sbiod_run.out`) : `> 0x5b setCalibration` 64665 o → `< TAG=0xfc TYPE=0x5b` vide =
+**ACK** (L120-122) ; `> 0x63 calibrationInfo` 0 o → `< TAG=0xfc TYPE=0x63`, 28 o
+`0300000000ac60410040000000000000090000000300000003000000` = **référence macOS** (hors `+0x08`=0x00004000 ignoré ;
+L123-127). 0x63 relu ×2 à la 2e passe, même valeur (L251-258). Confirme les opcodes 0x5b/0x63 déjà cartographiés
+(section « carte opcode↔opération » : 0x5b/0x63 = `setCalibrationData`), ici observés **nativement** et acquittés.
 
 **Messages SEP → AP hors 0xfc (Mesa `handleSEPMessage`, source: kext)** : le kext lit request = TAG (bits 8-15),
 un u16 = bits 16-31 (TYPE + PARAM·0x100), info = DATA (bits 32-63), et répartit sur TAG 1..4 :

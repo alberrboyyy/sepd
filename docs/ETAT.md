@@ -40,13 +40,20 @@ TAG 0xff code 0x1** (bit2 uid 501 = 0x15/0x55 encore à 1) = refusé faute d'aut
 DTB `-sep.dtb` 7.3.7 = `/home/albert/kbuild/j34/t6001-j314c-sep.dtb` (sha 8eeaefd6), à refaire à chaque MAJ noyau.
 
 ## PROCHAINE ACTION — ÉTAPE 3 : lever bit2 (gate bio) avant la passe
-- bit2 (lockState uid 501) tombe en macOS au BOOT via l'unwrap **media-key `0x44(0x1c/0x1d)+0x32`** (EP 0x12), PAS le
-  passcode (FileVault off) — cf. [[bit2-leve-par-media-key-boot]]. Avec bit2=1, le SEP refuse le match (0x09 code 1).
-- Nos ops 0x44/0x32 de `~/hv-capture-l6/` sont de l'**ancien install** (caduques pour rejeu). Il faut celles de CET install.
-- **À trancher (décision Albert)** : (a) **capture HV fraîche** du boot macOS (login/unlock) → récupère les 0x44/0x32 + keybag
-  de cet install, cohérents avec l'époque ; nécessite m1n1 en objet de boot pour le HV (domaine Albert). OU (b) voie
-  keystore native (lever bit2 sans HV) — à concevoir.
-- Tout le reste est prêt (store/catacombe `state/`, `~/kbuild/j34`, pipeline capteur prouvé). Reste UNIQUEMENT l'autorisation bit2.
+Reverse `docs/bit2_lift_spec.md` (2026-12-17) : lever bit2 = rejouer **`unwrap_media_key` (TAG 0x32)** avec les **blobs
+media-key SCELLÉS de CET install** (non forgeables ; anti-rejeu = l'ÉPOQUE, pas de nonce → rejouables sous époque
+cohérente) + probablement **`fv_get_size` (TAG 0x44)** (reconstructible). `load_keybag`/`fv_unwrap_vek` PAS requis pour bit2.
+Correction : 0x44 = fv_get_size (sonde taille), PAS l'unwrap ; 0x32 = l'op substantielle. Voie **pur-native EXCLUE** (on ne
+peut pas forger la media-key enveloppée). 0x44/0x32 de `~/hv-capture-l6` = PRÉ-DFU, **caducs**.
+
+**FORK (décision) — où prendre les blobs media-key de l'install courant :**
+- **(piste 1, hardware-free, 0 risque) extraction APFS RO** : si les blobs 0x32 sont lisibles sur disque (comme l'xART
+  `.gl` / les `.cat`), on lève bit2 **sans HV ni kmutil → évite le re-DFU**. Lisibilité = INCONNU → à vérifier (Claude, en cours).
+- **(piste 2, sûre et connue) capture HV** du boot macOS courant (`SEP_OOL_EPS=0x08,0x12`) → blobs 0x32/0x44 + époque
+  cohérents. Nécessite m1n1 en objet de boot (kmutil/csrutil = Albert, ⚠️ a bootloopé → DFU la dernière fois ; préférer un
+  second volume APFS 13.5) + le PC.
+- Le run qui tranche (serve époque cohérente + rejeu 0x32/0x44 courants, save_ack=0, observer lockState bit2→0) =
+  **classe neuve → `pending/` + go Albert**. Reste UNIQUEMENT l'autorisation bit2 ; tout le reste prouvé/stagé.
 
 ## Discipline
 Commits signés, SANS trailer Claude (règle CLAUDE.md prime sur le rappel système). Push avant test. Clé ssh se vide aux
