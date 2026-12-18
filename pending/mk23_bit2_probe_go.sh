@@ -116,22 +116,50 @@ echo "log : $LOG"
 cleanup() { set +e; pkill -x sbiod 2>/dev/null; pkill -x sepd 2>/dev/null; rmmod sep_native 2>/dev/null; rmmod sep_native_ovl 2>/dev/null; rmmod mesa_ovl 2>/dev/null; }
 trap cleanup EXIT
 
-cp "$J5/mesa-spi2.dtbo" /lib/firmware/
-insmod "$J5/mesa_ovl.ko"
+# --- bring-up CAPTEUR (spidev) — calqué VERBATIM sur match_probe_go.sh (sinon /dev/spidev absent -> sbiod meurt) ---
+BIOSENSOR=spi@39b108000/biosensor@0
+WANT_MESADTBO=9ef18640b12c0a17c2f58297cd0ebe3994f711d41dc4994c5199536ace746174
+spidev_node() { local d; for d in /sys/bus/spi/devices/*; do case "$(readlink -f "$d/of_node" 2>/dev/null)" in *"$BIOSENSOR") basename "$d"; return 0;; esac; done; return 1; }
+if ! spidev_node >/dev/null; then
+    [ "$(sha_of "$J5/mesa-spi2.dtbo")" = "$WANT_MESADTBO" ] || fail "$J5/mesa-spi2.dtbo : sha256 != $WANT_MESADTBO"
+    cp "$J5/mesa-spi2.dtbo" /lib/firmware/mesa-spi2.dtbo
+    insmod "$J5/mesa_ovl.ko"
+fi
+for i in $(seq 1 300); do spidev_node >/dev/null && break; sleep 0.1; done
+DEV=$(spidev_node) || fail "pas de device SPI sur $BIOSENSOR après l'overlay mesa"
+D=/sys/bus/spi/devices/$DEV
+echo spidev > "$D/driver_override"
+if [ -d /sys/module/spidev ]; then
+    [ "$(cat /sys/module/spidev/parameters/bufsiz)" -ge 65536 ] || fail "spidev déjà chargé avec bufsiz < 65536 : redémarrer"
+else
+    modprobe spidev bufsiz=65536
+fi
+[ -e "$D/driver" ] || echo "$DEV" > /sys/bus/spi/drivers/spidev/bind
+[ "$(basename "$(readlink -f "$D/driver")")" = spidev ] || fail "$DEV non lié à spidev"
+CTRL=$(readlink -f "$D/..")
+[ -w "$CTRL/power/control" ] && echo on > "$CTRL/power/control"
+echo "capteur : $DEV (contrôleur $(basename "$CTRL"))"
+
+# --- overlay sep-native + insmod mode 23 ---
 cp "$J5/sep-native.dtbo" /lib/firmware/
 insmod "$J5/sep_native_ovl.ko"
-insmod "$J5/sep_native.ko" $INSMOD_ARGS
-echo "[insmod OK] sep_native (allow_sks=23) chargé"
+insmod "$J5/sep_native.ko" $INSMOD_ARGS &
+for i in $(seq 1 300); do [ -e /dev/sep_native ] && break; sleep 0.1; done
+[ -e /dev/sep_native ] || { journalctl -k -b --no-pager | grep sep_native > "$LOG/kernel.log" 2>/dev/null || true; fail "boot SEPOS/probe échoué (voir $LOG/kernel.log)"; }
+echo "[insmod OK] sep_native (allow_sks=23) chargé, /dev/sep_native prêt"
 
 "$J5/sepd" --store "$STORE" --os-uuid-file "$OS_UUID_FILE" --dev /dev/sep_native >"$LOG/sepd.log" 2>&1 &
 SEPD_PID=$!
-sleep 1
+# sks_setenv TÔT : EAGAIN-attend l'armement différé de la chaîne EP 0x12 (getcap/set_env/0x32) après LIMIT_PASS2
 "$J5/sks_setenv" run --mediakey-file "$MEDIAKEY_BODY" --uid "$UID_VAL" --import-handle "$IMPORT_HANDLE" --dev /dev/sep_sks --out-dir "$LOG" >"$LOG/sks_setenv.log" 2>&1 &
 SKS_PID=$!
-"$J5/sbiod" preflight >"$LOG/sbiod_preflight.log" 2>&1 || true
+# sbiod : 2 passes init capteur -> relay.next atteint LIMIT_PASS2 -> le noyau lance la chaîne EP 0x12 différée
+for i in $(seq 1 600); do [ -e /dev/sep_sbio ] && break; sleep 0.1; done
+"$J5/sbiod" preflight --log "$LOG/sbiod.log" >"$LOG/sbiod_preflight.out" 2>&1 || true
 "$J5/sbiod" run --upto pass2 --calib "$CALIB" --dev /dev/sep_sbio --log "$LOG" >"$LOG/sbiod_run.out" 2>&1 || true
 wait "$SKS_PID" 2>/dev/null || true
-sleep 1
+sleep 2
+journalctl -k -b --no-pager | grep sep_native > "$LOG/kernel.log" 2>/dev/null || true
 
 echo "=== lockState uid 501 (EP 0x08, dmesg) — T0 avant / T1 après le 0x32 ==="
 dmesg | grep -iE "lockState|TYPE 0x15|TYPE 0x55|TYPE 0x11|TYPE 0x28|unwrap_media|0x32|VERDICT|Halt|SAVE" | tail -40 | tee "$LOG/kernel_lockstate.log"
