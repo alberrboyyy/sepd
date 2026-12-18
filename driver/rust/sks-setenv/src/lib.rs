@@ -1147,6 +1147,56 @@ pub fn describe_fv_unwrap_verdict(v: &FvUnwrapVerdict, raw: u64, snap: &[u8]) ->
     s
 }
 
+/// allow_sks=23 (sonde bit2 media-key) : verdict d'unwrap_media_key. Le SIGNAL de bit2 lui-même est la notif lockState
+/// uid 501 EP 0x08 (T0/T1, dans dmesg), PAS ce PARAM ; ce verdict dit seulement si le SEP a RÉPONDU au 0x32.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MediaUnwrapVerdict {
+    NotSent,
+    Silence,
+    Unwrapped,
+    Refus(String),
+}
+
+pub fn media_unwrap_verdict(rec: &[u8]) -> Result<(MediaUnwrapVerdict, u64, Vec<u8>), String> {
+    let (kind, raw, snap) = sks_ipc::decode_outcome(rec).map_err(|e| format!("enregistrement unwrap_media_key illisible : {e}"))?;
+    let snap = snap.to_vec();
+    let v = match kind {
+        sks_ipc::OUT_NOT_SENT => MediaUnwrapVerdict::NotSent,
+        sks_ipc::OUT_SILENCE => MediaUnwrapVerdict::Silence,
+        _ => {
+            let w = Word::decode(raw);
+            let rw = sks_keybag::reply_word(&w);
+            if !sks_keybag::is_media_unwrap_reply(&w) {
+                MediaUnwrapVerdict::Refus(format!("mot {raw:#018x} non apparié (EP/TAG bit 7/TYPE 0x03)"))
+            } else if rw.status == 0 {
+                MediaUnwrapVerdict::Unwrapped
+            } else {
+                MediaUnwrapVerdict::Refus(format!("PARAM {} = statut signé ≠ 0", rw.status))
+            }
+        }
+    };
+    Ok((v, raw, snap))
+}
+
+pub fn describe_media_unwrap_verdict(v: &MediaUnwrapVerdict, raw: u64, snap: &[u8]) -> String {
+    let mut s = String::new();
+    match v {
+        MediaUnwrapVerdict::NotSent => s.push_str("VERDICT sks unwrap_media_key : NON ENVOYÉ (set_env non ACCEPTÉ, ou requête manquante)\n"),
+        MediaUnwrapVerdict::Silence => s.push_str("VERDICT sks unwrap_media_key : SILENCE (aucune réponse appariée TYPE 0x03 ; le signal de bit2 est la notif lockState EP 0x08, voir dmesg)\n"),
+        MediaUnwrapVerdict::Unwrapped => {
+            let _ = writeln!(s, "VERDICT sks unwrap_media_key : DÉSENVELOPPÉ (PARAM 0 ; le SEP a accepté la media-key disque en session native) mot {raw:#018x}");
+        }
+        MediaUnwrapVerdict::Refus(reason) => {
+            let _ = writeln!(s, "VERDICT sks unwrap_media_key : REFUS ({reason}) mot {raw:#018x}");
+        }
+    }
+    if !matches!(v, MediaUnwrapVerdict::NotSent) {
+        s.push_str("instantané de B12 (0x80 o) :\n");
+        s.push_str(&dump(snap));
+    }
+    s
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

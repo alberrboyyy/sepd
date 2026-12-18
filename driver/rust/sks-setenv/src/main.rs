@@ -86,6 +86,7 @@ use sks_setenv::{
     scrd_context_verdict, setenv_fields, setenv_verdict, verify_secret_verdict, CdhashMode, ChangeLockStateVerdict, ChangeSecretVerdict,
     KcUnwrapVerdict, KcWrapVerdict, KeybagUserland, MskbVerdict, NulldkeyVerdict, ScrdContextVerdict, SetenvVerdict, VerifySecretVerdict,
     describe_fv_unwrap_verdict, describe_import_loadkeybag_verdict, fv_unwrap_verdict, import_loadkeybag_verdict, CreatekeybagVerdict, FvUnwrapVerdict,
+    describe_media_unwrap_verdict, media_unwrap_verdict, MediaUnwrapVerdict,
 };
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
@@ -214,6 +215,10 @@ struct Opts {
     /// (default 0x1c0 for the 448-byte variant, §15.2).
     fv_file: Option<PathBuf>,
     fv_len: usize,
+    /// allow_sks=23 (bit2 media-key probe): path of the 148-byte unwrap_media_key (0x32) body reconstructed offline
+    /// (gabarit `000431` + the disk media-key 40 o @0x64), read at runtime. Its presence SELECTS the media-key mode.
+    /// The media-key bytes are replayed verbatim; nothing is committed. Frame length is fixed (`proto_kb::MK_LEN`).
+    mediakey_file: Option<PathBuf>,
     /// J21: the 16-byte credential/token presented in verify_secret (and, in phase 2, in 0x03/0x27). USERLAND, AP-chosen.
     /// Default = `DEFAULT_TOKEN` (fixed non-zero example, flagged). `--token HEX` (32 hex) overrides.
     token: Option<[u8; proto_kb::VS_CRED_LEN]>,
@@ -314,6 +319,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         lkb_len: 0x678,
         fv_file: None,
         fv_len: 0x1c0,
+        mediakey_file: None,
         token: None,
         bio: None,
         secret: None,
@@ -372,6 +378,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--lkb-file" => o.lkb_file = Some(PathBuf::from(val()?)),
             "--lkb-len" => o.lkb_len = usize::try_from(num(&val()?)?).map_err(|_| "lkb-len".to_string())?,
             "--fv-file" => o.fv_file = Some(PathBuf::from(val()?)),
+            "--mediakey-file" => o.mediakey_file = Some(PathBuf::from(val()?)),
             "--fv-len" => o.fv_len = usize::try_from(num(&val()?)?).map_err(|_| "fv-len".to_string())?,
             "--import-handle" => o.handle_y = num(&val()?)?,
             "--token" | "--cred16" => {
@@ -597,6 +604,16 @@ fn build_fv_unwrap(o: &Opts) -> Result<Vec<u8>, String> {
         .map_err(|e| format!("fv_unwrap_vek reconstruction d'en-tête : {e}"))?;
     Ok(b)
 }
+/// allow_sks=23: unwrap_media_key (0x32) body = the 148-byte frame reconstructed offline (gabarit `000431` + the disk
+/// media-key 40 o @0x64), header REBUILT for our session, handle_y @0x58 = `--import-handle` (default 0). Digest
+/// recomputed inside `rebuild_media_header`; the media-key is replayed VERBATIM — never parsed, never committed.
+fn build_media_unwrap(o: &Opts) -> Result<Vec<u8>, String> {
+    let path = o.mediakey_file.as_ref().ok_or_else(|| format!("--mediakey-file manquant (corps unwrap_media_key reconstruit offline) : {USERLAND_HINT}"))?;
+    let mut b = read_capture_frame(path, proto_kb::MK_LEN)?;
+    proto_kb::rebuild_media_header(&mut b, &keybag_fields(ts_us(o)?, o.uniqueid, identity_uid(o), o.cdhash), o.handle_y)
+        .map_err(|e| format!("unwrap_media_key reconstruction d'en-tête : {e}"))?;
+    Ok(b)
+}
 
 /// J21: the 16-byte credential/token (AP-chosen) presented in verify_secret. `--token HEX` overrides the flagged default.
 fn enroll_token(o: &Opts) -> [u8; proto_kb::VS_CRED_LEN] {
@@ -715,8 +732,10 @@ fn write_request(
 
 /// `run`: returns the exit code.
 fn run(o: &Opts) -> Result<i32, String> {
-    if [o.keybag, o.nulldkey, o.mskb, o.loadkeybag, o.sweep, o.identity, o.unlock, o.unlock_secret, o.acm_context, o.enroll, o.enroll_nocs, o.enroll_kcwrap, o.enroll_roundtrip, o.enroll_probe, o.enroll_setpass, o.enroll_import].iter().filter(|x| **x).count() > 1 {
-        return Err("--keybag, --nulldkey, --mskb, --loadkeybag, --sweep, --identity, --unlock, --unlock-secret, --acm-context, --enroll, --enroll-nocs, --enroll-kcwrap, --enroll-roundtrip, --enroll-probe, --enroll-setpass et --enroll-import sont exclusifs".into());
+    let n_modes = [o.keybag, o.nulldkey, o.mskb, o.loadkeybag, o.sweep, o.identity, o.unlock, o.unlock_secret, o.acm_context, o.enroll, o.enroll_nocs, o.enroll_kcwrap, o.enroll_roundtrip, o.enroll_probe, o.enroll_setpass, o.enroll_import].iter().filter(|x| **x).count()
+        + usize::from(o.mediakey_file.is_some());
+    if n_modes > 1 {
+        return Err("--keybag, --nulldkey, --mskb, --loadkeybag, --sweep, --identity, --unlock, --unlock-secret, --acm-context, --enroll, --enroll-nocs, --enroll-kcwrap, --enroll-roundtrip, --enroll-probe, --enroll-setpass, --enroll-import et --mediakey-file sont exclusifs".into());
     }
     // J21 (--enroll) / J22 (--enroll-nocs) / J27 (--enroll-setpass) present a FIXED 6-byte secret in verify_secret, so a supplied --secret must be exactly 6 bytes.
     if o.enroll || o.enroll_nocs || o.enroll_setpass {
@@ -763,6 +782,11 @@ fn run(o: &Opts) -> Result<i32, String> {
     if o.enroll_import {
         build_loadkeybag_import(o)?;
         build_fv_unwrap(o)?;
+    }
+    // allow_sks=23 (--mediakey-file): validate/build the unwrap_media_key body offline (reads the reconstructed file,
+    // rebuilds the header) so a missing/short/malformed body fails BEFORE touching the device.
+    if o.mediakey_file.is_some() {
+        build_media_unwrap(o)?;
     }
     if o.loadkeybag && o.uuid.is_none() {
         return Err(format!("--uuid manquant (load_keybag) : {USERLAND_HINT}"));
@@ -986,6 +1010,22 @@ fn run(o: &Opts) -> Result<i32, String> {
         }
     }
 
+    // 3quinquies-quater) allow_sks=23 (--mediakey-file): native bit2 probe. Once set_env was ACCEPTÉ, ONE unwrap_media_key
+    //       (REPLAY 0x94: gabarit 000431 + the disk media-key 40 o @0x64). NO create/copy/make_system/change_lock, NO
+    //       sensor/0x08/0x03, NO catacomb, NO match, NO finger — the probe only OBSERVES bit2 (lockState uid 501 on EP
+    //       0x08: T0 after the sensor init, T1 after this write). save_ack=0 → Halt on any SAVE.
+    if o.mediakey_file.is_some() && se_accepted {
+        log(&format!(
+            "media-key : uid {}, handle_y {:#018x} ; unwrap_media_key(REPLAY {:#x} o, {}) — media-key enveloppée rejouée verbatim, en-tête reconstruit",
+            identity_uid(o), o.handle_y, proto_kb::MK_LEN,
+            o.mediakey_file.as_ref().map(|p| p.display().to_string()).unwrap_or_default()
+        ));
+        let mk_accepted = write_request(&mut f, &mut || build_media_unwrap(o), deadline, "unwrap_media_key")?;
+        if mk_accepted {
+            save(&o.out_dir, "sks_unwrap_media_key_request.bin", &build_media_unwrap(o)?);
+        }
+    }
+
     // 3sexies) J19 native unlock (--unlock A1, --unlock-secret A2): after the identity chain (only if make_system was
     //       marqué system, which the kernel enforces). A2 first posts a secret S (change_secret), then both A1/A2 emit a
     //       change_lock_state(target 0 = UNLOCK). Variable-length bodies written on the same /dev/sep_sks, lockstep.
@@ -1050,7 +1090,8 @@ fn run(o: &Opts) -> Result<i32, String> {
     } else if o.keybag || o.loadkeybag || o.enroll_import {
         // J29: getcap, set_env, load_keybag (import), fv_unwrap_vek = 4 records.
         4
-    } else if o.nulldkey || o.mskb {
+    } else if o.nulldkey || o.mskb || o.mediakey_file.is_some() {
+        // allow_sks=23 (--mediakey-file): getcap, set_env, unwrap_media_key = 3 records.
         3
     } else {
         2
@@ -1062,6 +1103,8 @@ fn run(o: &Opts) -> Result<i32, String> {
         "sks_setpass_outcome.bin"
     } else if o.enroll_import {
         "sks_import_outcome.bin"
+    } else if o.mediakey_file.is_some() {
+        "sks_unwrap_media_key_outcome.bin"
     } else if o.enroll || o.enroll_nocs {
         "sks_verify_secret_outcome.bin"
     } else if o.enroll_roundtrip {
@@ -1087,7 +1130,7 @@ fn run(o: &Opts) -> Result<i32, String> {
     };
     save(&o.out_dir, outname, &rec[..n]);
     if n < need {
-        let mode = if o.enroll_import { 19 } else if o.enroll_setpass { 18 } else if o.enroll { 13 } else if o.enroll_nocs { 14 } else if o.enroll_kcwrap { 15 } else if o.enroll_roundtrip { 16 } else if o.enroll_probe { 17 } else if o.acm_context { 12 } else if o.unlock_secret { 11 } else if o.unlock { 10 } else if o.identity { 9 } else if o.keybag { 5 } else if o.loadkeybag { 7 } else if o.nulldkey { 4 } else if o.mskb { 6 } else { 3 };
+        let mode = if o.enroll_import { 19 } else if o.mediakey_file.is_some() { 23 } else if o.enroll_setpass { 18 } else if o.enroll { 13 } else if o.enroll_nocs { 14 } else if o.enroll_kcwrap { 15 } else if o.enroll_roundtrip { 16 } else if o.enroll_probe { 17 } else if o.acm_context { 12 } else if o.unlock_secret { 11 } else if o.unlock { 10 } else if o.identity { 9 } else if o.keybag { 5 } else if o.loadkeybag { 7 } else if o.nulldkey { 4 } else if o.mskb { 6 } else { 3 };
         return Err(format!("enregistrement trop court ({n} o < {need} o) : /dev/sep_sks n'est pas dans le bon mode (allow_sks={mode})"));
     }
     let (gcv, gcraw) = getcap_verdict(&rec[..sks_ipc::OUT_SIZE])?;
@@ -1140,6 +1183,22 @@ fn run(o: &Opts) -> Result<i32, String> {
         // rc 0 = verdicts décisifs LUS (load lu, et fv lu OU load refusé → fv sans objet) ; rc 1 = mot incohérent/silence.
         let ok = lkb_read && (fv_read || !lkb_loaded);
         return Ok(if ok { 0 } else { 1 });
+    }
+    // allow_sks=23 (--mediakey-file): record 2 = unwrap_media_key (TYPE 3). Le SIGNAL de bit2 est la notif lockState uid
+    // 501 EP 0x08 (T0/T1, dans dmesg), PAS ce PARAM. rc 0 = un mot a été LU (le SEP a répondu) → lire dmesg pour bit2 ;
+    // rc 1 = SILENCE/NON ENVOYÉ. La sonde ne fait qu'OBSERVER : pas d'autre op, pas de catacombe/match/doigt.
+    if o.mediakey_file.is_some() {
+        let (mkv, mkraw, mksnap) = media_unwrap_verdict(&rec[sks_ipc::OUT_SIZE * 2..sks_ipc::OUT_SIZE * 3])?;
+        print!("{}", describe_media_unwrap_verdict(&mkv, mkraw, &mksnap));
+        let read = matches!(mkv, MediaUnwrapVerdict::Unwrapped | MediaUnwrapVerdict::Refus(_));
+        if matches!(mkv, MediaUnwrapVerdict::Unwrapped) {
+            log("media-key VERDICT : unwrap_media_key DÉSENVELOPPÉ (PARAM 0) — lire la notif lockState uid 501 EP 0x08 à T1 dans dmesg : bit2 0x15/0x55 → 0x11 = LEVÉ (le verdict bit2 est là, PAS dans ce PARAM)");
+        } else if read {
+            log("media-key VERDICT : unwrap_media_key a RÉPONDU (PARAM ≠ 0) — lecture obtenue ; comparer lockState uid 501 EP 0x08 T0/T1 dans dmesg");
+        } else {
+            log("media-key VERDICT : unwrap_media_key SILENCE/NON ENVOYÉ — rien à comparer (voir dmesg)");
+        }
+        return Ok(if read { 0 } else { 1 });
     }
     // J16/J19 identity chain (records 2..5): create_keybag, copy_keybag, make_system_keybag after copy.
     if do_identity {

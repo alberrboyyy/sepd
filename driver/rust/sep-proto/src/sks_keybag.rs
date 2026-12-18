@@ -1662,6 +1662,129 @@ pub fn import_reply_handle(snap: &[u8]) -> Result<u32> {
 pub type LoadkeybagImportGate = VarWordGate;
 pub type FvUnwrapGate = VarWordGate;
 
+// =================================================================================================================
+// allow_sks=23 — unwrap_media_key (TAG fil 0x32) : REPLAY d'un corps reconstruit offline (gabarit l4 `000431_12_A` +
+// media-key enveloppée 40 o LUE EN CLAIR SUR DISQUE @0x64), pour tester la levée native de bit2 (docs/bit2_native_probe_design.md)
+// =================================================================================================================
+// Grille VU trace `000431_12_A.bin` (gabarit l4 148 o = DATA 0x00940000) : trame FIXE (comme kc_wrap, PAS une trame
+// d'import variable). En-tête IPC v2 standard (HLEN 0x50 @0x00, condensé @0x04, version 2 @0x14, ts @0x18, uniqueid
+// @0x2c, uid @0x34, cdhash 20 o @0x38), puis le corps op : état u32 @0x54 = 1 (VU — DIFFÉRENT de kc_wrap @0x54 = 0),
+// session u64 @0x58 (handle_y, VU = 1, LIBRE), blob#1 {len u32 @0x60 = 0x28 (40), media-key enveloppée 40 o @0x64}
+// OPAQUE (jamais lue/dérivée), u32 de queue @0x8c = 0xffffffff, mot de classe u32 @0x90 = 0x0e qui ferme la trame à
+// 0x94. La media-key enveloppée est le tag 7 (40 o) du media keybag `nx_mkb_locker` lu en clair sur disque (piste 1) :
+// transportée VERBATIM comme les octets secrets de change_secret — seule la FORME est vérifiée. cdhash @0x38 = cdhash
+// du binaire (rebâti par `rebuild_media_header`, PAS un handle de session). `source: trace` 000431 (1 capture, structure
+// valide, octets d'en-tête caducs) ; aucun octet de clé recopié ; RIEN `vérifié` matériel. CLASSE NEUVE.
+/// IPC op code = TAG fil 0x32 (VU, sélecteur submit 0x32). Réponse appariée 0xb2.
+pub const OP_MEDIA_UNWRAP: u8 = 0x32;
+/// État/op @0x54 = 1 (VU 000431 ; DIFFÈRE de kc_wrap/kc_unwrap qui ont 0). Fail-closed : la porte exige exactement 1.
+pub const MK_STATE: u32 = 1;
+/// Longueur de la media-key enveloppée (VU 000431 : blob#1 len 0x28 = 40 o).
+pub const MK_BLOB_LEN: usize = 0x28;
+/// Mot de queue @0x8c (VU 000431 = 0xffffffff).
+pub const MK_TAIL1: u32 = 0xffff_ffff;
+/// Mot de classe @0x90 (VU 000431 = 0x0e).
+pub const MK_CLASS: u32 = 0x0e;
+pub const OFF_MK_STATE: usize = OFF_STATE; // 0x54 (VU = 1)
+pub const OFF_MK_HANDLE_Y: usize = OFF_ARG; // 0x58 (u64 session, VU = 1, LIBRE userland)
+pub const OFF_MK_B1LEN: usize = 0x60; // u32 = 0x28 (VU)
+pub const OFF_MK_BLOB: usize = 0x64; // 40 o media-key enveloppée (OPAQUE ; VU longueur, contenu = blob disque)
+pub const OFF_MK_TAIL1: usize = 0x8c; // u32 de queue = 0xffffffff (VU)
+pub const OFF_MK_CLASS: usize = 0x90; // u32 mot de classe = 0x0e (VU) qui ferme la trame à 0x94
+/// Longueur totale du corps = 0x94 (VU 000431 : DATA=0x00940000).
+pub const MK_LEN: usize = 0x94;
+pub const MK_DATA: u32 = (MK_LEN as u32) << 16; // 0x00940000
+pub const MK_REPLY_TAG: u8 = OP_MEDIA_UNWRAP | 0x80; // 0xb2
+/// Compteur de transaction d'unwrap_media_key dans la chaîne allow_sks=23 : getcap(1), set_env(2), **unwrap_media_key(3)**.
+/// SANS 0x44 fv_get_size (optionnel, design doc §35). INTERPRÉTÉ : le compteur natif (le gabarit macOS était à une tout
+/// autre position ; le noyau reséquence). À utiliser pour le mot émis ET le matcher de réponse.
+pub const MK_TXN: u8 = 3;
+
+const _: () = assert!(OFF_MK_HANDLE_Y + 8 == OFF_MK_B1LEN); // 0x58 + 8 = 0x60
+const _: () = assert!(OFF_MK_B1LEN + 4 == OFF_MK_BLOB); // 0x60 + 4 = 0x64
+const _: () = assert!(OFF_MK_BLOB + MK_BLOB_LEN == OFF_MK_TAIL1); // 0x64 + 0x28 = 0x8c
+const _: () = assert!(OFF_MK_TAIL1 + 4 == OFF_MK_CLASS); // 0x8c + 4 = 0x90
+const _: () = assert!(OFF_MK_CLASS + 4 == MK_LEN); // 0x90 + 4 = 0x94
+const _: () = assert!(MK_REPLY_TAG == 0xb2);
+
+/// Le mot mailbox exact d'unwrap_media_key (TAG 0x32, TYPE 3, DATA = 0x00940000). Un seul mot, une fois par boot.
+pub const fn media_unwrap_word() -> Word {
+    Word::new(EP_SKS, OP_MEDIA_UNWRAP, MK_TXN, 0, MK_DATA)
+}
+/// `true` ssi `w` est la réponse appariée à unwrap_media_key (EP 0x12, TAG bit 7, TYPE = 3). Son PARAM est le verdict
+/// (0 = désenveloppé ; le vrai signal de bit2 reste la notif lockState EP 0x08 à T1, cf. design doc §20).
+pub fn is_media_unwrap_reply(w: &Word) -> bool {
+    w.ep == EP_SKS && w.tag & 0x80 != 0 && w.ty == MK_TXN
+}
+
+/// Ce que la porte noyau relit d'une requête unwrap_media_key (journal uniquement). NE contient PAS la media-key
+/// enveloppée (secret opaque — jamais recopié dans une structure journalisée).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MediaUnwrapReq {
+    pub fields: KeybagFields,
+    pub handle_y: u64,
+    pub blob_len: usize,
+}
+
+/// Porte noyau sur les 0x94 octets (VU 000431) : longueur exacte, état @0x54 = 1, blob#1 len 0x28, queue @0x8c
+/// 0xffffffff, mot de classe @0x90 0x0e, condensé v2, forme cdhash. NON contraint : handle_y @0x58 et les 40 o de
+/// media-key enveloppée (OPAQUES, jamais lus/relevés). Fail-closed à la 1re incohérence.
+pub fn check_media_frame(b: &[u8]) -> Result<MediaUnwrapReq> {
+    if b.len() != MK_LEN {
+        return Err(Error::OutOfRange("unwrap_media_key request length (want 0x94)", b.len() as u64));
+    }
+    check_header_constants(b)?;
+    if le32(b, OFF_MK_STATE)? != MK_STATE {
+        return Err(Error::OutOfRange("unwrap_media_key état (0x54) != 1 (VU 000431)", u64::from(le32(b, OFF_MK_STATE)?)));
+    }
+    if le32(b, OFF_MK_B1LEN)? != MK_BLOB_LEN as u32 {
+        return Err(Error::OutOfRange("unwrap_media_key blob#1 len (0x60) != 0x28 (VU 000431)", u64::from(le32(b, OFF_MK_B1LEN)?)));
+    }
+    if le32(b, OFF_MK_TAIL1)? != MK_TAIL1 {
+        return Err(Error::Unexpected("unwrap_media_key queue (0x8c) != 0xffffffff (VU 000431)"));
+    }
+    if le32(b, OFF_MK_CLASS)? != MK_CLASS {
+        return Err(Error::Unexpected("unwrap_media_key mot classe (0x90) != 0x0e (VU 000431)"));
+    }
+    let d = frame_digest(b, HDR_VERSION_V2, OFF_STATE, MK_LEN)?;
+    if b[OFF_DIGEST..OFF_DIGEST + DIGEST_LEN] != d {
+        return Err(Error::Unexpected("unwrap_media_key digest (0x04) != SHA-256/16 of the v2 base (header not rebuilt?)"));
+    }
+    let fields = KeybagFields { ts_us: le64(b, OFF_TS)?, uniqueid: le64(b, OFF_UNIQUEID)?, uid: le32(b, OFF_UID)?, cdhash: read_cdhash(b) };
+    if cdhash_kind(&fields.header()) == CdhashKind::Other {
+        return Err(Error::Unexpected("unwrap_media_key cdhash (0x38) neither zeros nor SHA-1 of the unique id"));
+    }
+    Ok(MediaUnwrapReq { fields, handle_y: le64(b, OFF_MK_HANDLE_Y)?, blob_len: le32(b, OFF_MK_B1LEN)? as usize })
+}
+
+/// Userland : RECONSTRUIT l'en-tête IPC v2 d'un corps unwrap_media_key reconstruit offline (gabarit 000431 + media-key
+/// enveloppée disque @0x64) et PLUGGE `handle_y` @0x58, puis recalcule le condensé v2. Écrase [0x00..0x54] (en-tête),
+/// met l'état @0x54 = 1 (VU 000431), laisse INTACT tout le corps op @0x60.. (blob 40 o, queue 0xffffffff @0x8c, mot
+/// classe 0x0e @0x90). La media-key est OPAQUE (jamais lue/dérivée). Le condensé est recalculé sur [0x14..0x94], jamais
+/// inventé. Même mécanique que `rebuild_import_header`, mais trame fixe 0x94 et état 1 (pas 0).
+pub fn rebuild_media_header(b: &mut [u8], f: &KeybagFields, handle_y: u64) -> Result<()> {
+    if b.len() != MK_LEN {
+        return Err(Error::OutOfRange("unwrap_media_key frame length (want 0x94)", b.len() as u64));
+    }
+    for x in &mut b[..OFF_STATE] {
+        *x = 0;
+    }
+    b[OFF_HLEN..OFF_HLEN + 4].copy_from_slice(&HDR_LEN_AP.to_le_bytes());
+    b[OFF_VERSION..OFF_VERSION + 4].copy_from_slice(&HDR_VERSION_V2.to_le_bytes());
+    b[OFF_TS..OFF_TS + 8].copy_from_slice(&f.ts_us.to_le_bytes());
+    b[OFF_UNIQUEID..OFF_UNIQUEID + 8].copy_from_slice(&f.uniqueid.to_le_bytes());
+    b[OFF_UID..OFF_UID + 4].copy_from_slice(&f.uid.to_le_bytes());
+    b[OFF_CDHASH..OFF_CDHASH + CDHASH_LEN].copy_from_slice(&f.cdhash);
+    b[OFF_MK_STATE..OFF_MK_STATE + 4].copy_from_slice(&MK_STATE.to_le_bytes());
+    b[OFF_MK_HANDLE_Y..OFF_MK_HANDLE_Y + 8].copy_from_slice(&handle_y.to_le_bytes());
+    let d = frame_digest(b, HDR_VERSION_V2, OFF_STATE, MK_LEN)?;
+    b[OFF_DIGEST..OFF_DIGEST + DIGEST_LEN].copy_from_slice(&d);
+    Ok(())
+}
+
+/// Porte d'envoi (un mot, une fois par boot) d'unwrap_media_key. Armée avec `media_unwrap_word()` au moment de l'envoi.
+pub type MediaUnwrapGate = VarWordGate;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2379,6 +2502,51 @@ mod tests {
         // bio bytes are free (content not constrained): a different 32-byte block (re-digested) is accepted.
         let other = encode_kc_wrap(&f, EX_HANDLE64, 0xffff_fe0a, &[0xA5u8; 32]).unwrap();
         assert_eq!(&check_kc_wrap(&other).unwrap().bio[..], &[0xA5u8; 32]);
+    }
+
+    #[test]
+    fn media_unwrap_layout_and_rebuild() {
+        // VU 000431_12_A.bin: state 1 @0x54, session u64 @0x58, {len 0x28, media-key 40 o} @0x60/0x64, tail 0xffffffff
+        // @0x8c, class word 0x0e @0x90 closing the frame at 0x94. DATA 0x00940000, reply TAG 0xb2.
+        assert_eq!(MK_LEN, 0x94);
+        assert_eq!(MK_REPLY_TAG, 0xb2);
+        assert_eq!((MK_STATE, MK_BLOB_LEN), (1, 0x28));
+        assert_eq!(media_unwrap_word(), Word::new(0x12, 0x32, 3, 0x00, 0x0094_0000));
+        assert!(is_media_unwrap_reply(&Word::new(0x12, 0xb2, 3, 0x00, 0)));
+        assert!(!is_media_unwrap_reply(&Word::new(0x12, 0xb2, 2, 0x00, 0))); // txn must match
+        assert!(!is_media_unwrap_reply(&Word::new(0x12, 0x32, 3, 0x00, 0))); // reply bit (0x80) required
+        // An offline-reconstructed body: opaque 40-byte media-key stand-in @0x64 + the two tail words, then rebuild the
+        // IPC header + state 1 + handle_y @0x58 and re-digest (the blob bytes are FREE / opaque).
+        let f = fields();
+        let mut b = [0u8; MK_LEN];
+        for (i, x) in b[OFF_MK_BLOB..OFF_MK_BLOB + MK_BLOB_LEN].iter_mut().enumerate() {
+            *x = (0xA0 + i) as u8;
+        }
+        b[OFF_MK_B1LEN..OFF_MK_B1LEN + 4].copy_from_slice(&(MK_BLOB_LEN as u32).to_le_bytes());
+        b[OFF_MK_TAIL1..OFF_MK_TAIL1 + 4].copy_from_slice(&MK_TAIL1.to_le_bytes());
+        b[OFF_MK_CLASS..OFF_MK_CLASS + 4].copy_from_slice(&MK_CLASS.to_le_bytes());
+        rebuild_media_header(&mut b, &f, EX_HANDLE64).unwrap();
+        assert_eq!(le32(&b, 0x54).unwrap(), 1); // MK_STATE (VU 000431)
+        assert_eq!(le64(&b, 0x58).unwrap(), EX_HANDLE64); // handle_y / session
+        assert_eq!(le32(&b, 0x60).unwrap(), 0x28); // blob#1 len
+        assert_eq!(le32(&b, 0x8c).unwrap(), 0xffff_ffff); // tail word
+        assert_eq!(le32(&b, 0x90).unwrap(), 0x0e); // class word
+        assert_eq!(&b[0x04..0x14], &sha256(&b[0x14..0x94])[..16]); // v2 digest base
+        let r = check_media_frame(&b).unwrap();
+        assert_eq!((r.fields, r.handle_y, r.blob_len), (f, EX_HANDLE64, 0x28));
+        // Gate: header (0x00/0x14), state (0x54), blob len (0x60), tail (0x8c), class (0x90) and digest are checked.
+        for &o in &[0x00usize, 0x14, 0x54, 0x60, 0x8c, 0x90] {
+            let mut bad = b;
+            bad[o] ^= 0x01;
+            assert!(check_media_frame(&bad).is_err(), "media offset {o:#x}");
+        }
+        assert!(check_media_frame(&b[..0x90]).is_err()); // wrong length refused
+        // The media-key bytes are free (opaque): re-digesting after changing them still validates.
+        let mut b2 = b;
+        b2[OFF_MK_BLOB] ^= 0xff;
+        let d = sha256(&b2[0x14..0x94]);
+        b2[0x04..0x14].copy_from_slice(&d[..16]);
+        assert!(check_media_frame(&b2).is_ok());
     }
 
     #[test]

@@ -496,7 +496,7 @@ mod drv {
     /// A1 est SANS SAVE). Rien n'est `vérifié`. WRITE CLASS NEVER TESTED ON HARDWARE : 1st run = go Albert, finger =
     /// Albert, power-cycle = Albert.
     fn defer_keystore() -> bool {
-        matches!(param_allow_sks(), 21 | 22)
+        matches!(param_allow_sks(), 21 | 22 | 23)
     }
 
     /// J19/J20-A/J21/J22: levels that append a native keybag unlock (change_lock_state A1) after the identity chain
@@ -603,6 +603,10 @@ mod drv {
     /// J20-A : override of the scrd ContextCreate session UID (VU §13). 0 = reuse the get_capabilities uid.
     fn param_scrd_acm_uid() -> u32 {
         *crate::module_parameters::scrd_acm_uid.value_ref()
+    }
+
+    fn mediakey_level() -> bool {
+        matches!(param_allow_sks(), 23)
     }
 
     /// Raison lisible d'une erreur de `sep-proto`.
@@ -851,6 +855,19 @@ mod drv {
     /// (`finalize_fv_unwrap`) puis recalcule le condensé. `Done` = verdict (DÉSENVELOPPÉ / REFUS / SILENCE / NON ENVOYÉ).
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
     enum FvPhase {
+        Off,
+        WaitReq,
+        ReqReady,
+        Sent,
+        Done,
+    }
+
+    /// allow_sks=23 (sonde bit2 media-key, docs/bit2_native_probe_design.md) : avancement d'`unwrap_media_key` (TAG fil
+    /// 0x32, TYPE 3), REJEU d'un corps reconstruit offline (gabarit l4 `000431` + media-key enveloppée 40 o disque).
+    /// Mêmes états que `FvPhase` ; corps FIXE 0x94 validé par `check_media_frame`. PAS de handle à brancher (aucun
+    /// load_keybag préalable), PAS de 2e op. `Done` = verdict (DÉSENVELOPPÉ / REFUS / SILENCE / NON ENVOYÉ).
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum MediaPhase {
         Off,
         WaitReq,
         ReqReady,
@@ -1150,6 +1167,15 @@ mod drv {
         sks_fv_snap: [u8; sks_ipc::OUT_SNAP],
         sks_fv_rx_after: u32,
         fv_out: [u8; sks_ipc::OUT_SIZE],
+        // --- allow_sks=23, unwrap_media_key REPLAY (TAG fil 0x32, TYPE 3) — trame FIXE 0x94, corps reconstruit offline ---
+        sks_media: MediaPhase,
+        /// Requête unwrap_media_key validée (`sks_keybag::check_media_frame`), longueur FIXE 0x94, copiée dans A12.
+        sks_media_req: [u8; sks_keybag::MK_LEN],
+        sks_media_gate: VarWordGate,
+        sks_media_reply: Option<u64>,
+        sks_media_snap: [u8; sks_ipc::OUT_SNAP],
+        sks_media_rx_after: u32,
+        media_out: [u8; sks_ipc::OUT_SIZE],
         // --- J21 phase 1 (allow_sks=13), verify_secret (TAG fil 0x21, TYPE 8) — fixe 0x8c ---
         sks_vs: VsPhase,
         /// Requête verify_secret validée (`sks_keybag::check_verify_secret`), longueur fixe 0x8c, copiée dans A12.
@@ -1341,6 +1367,13 @@ mod drv {
                 sks_fv_snap: [0; sks_ipc::OUT_SNAP],
                 sks_fv_rx_after: 0,
                 fv_out: [0; sks_ipc::OUT_SIZE],
+                sks_media: MediaPhase::Off,
+                sks_media_req: [0; sks_keybag::MK_LEN],
+                sks_media_gate: VarWordGate::closed(),
+                sks_media_reply: None,
+                sks_media_snap: [0; sks_ipc::OUT_SNAP],
+                sks_media_rx_after: 0,
+                media_out: [0; sks_ipc::OUT_SIZE],
                 sks_vs: VsPhase::Off,
                 sks_vs_req: [0; sks_keybag::VS_LEN],
                 sks_vs_gate: VarWordGate::closed(),
@@ -1942,6 +1975,24 @@ mod drv {
                     dev_info!(self.dev, "sks fv_unwrap_vek < NOTIF déverrouillage TAG 0x00 TYPE {:#04x} DATA {:#010x} (le SEP a désenveloppé/déverrouillé le volume) : {:#018x}\n", w.ty, w.data, raw);
                 }
             }
+            // allow_sks=23 : réponse à unwrap_media_key (TAG bit 7, TYPE 3) → instantané de B12. Jamais de réponse, jamais de Halted.
+            if w.ep == EP_SKS && core.sks_media == MediaPhase::Sent {
+                core.sks_media_rx_after = core.sks_media_rx_after.saturating_add(1);
+                if core.sks_media_reply.is_none() && sks_keybag::is_media_unwrap_reply(&w) {
+                    if let Some(bufs) = self.ks_ool.as_ref() {
+                        let mut snap = [0u8; sks_ipc::OUT_SNAP];
+                        self.read_b8(&bufs[KS_SKS].1, &mut snap);
+                        core.sks_media_snap = snap;
+                    }
+                    core.sks_media_reply = Some(raw);
+                    let rw = sks_keybag::reply_word(&w);
+                    dev_info!(
+                        self.dev,
+                        "sks unwrap_media_key < réponse appariée : TAG {:#04x} TYPE {:#04x} PARAM {} DATA {:#010x} (longueur {:#x}, drapeaux d'appel {:#06x}) : {:#018x}\n",
+                        w.tag, w.ty, rw.status, w.data, rw.len, rw.call_flags, raw
+                    );
+                }
+            }
             // J19 (allow_sks=10/11) : change_lock_state. Le succès est la NOTIFICATION `< TAG 0x00` (déverrouillage) ; on
             // capte aussi une éventuelle réponse appariée (0x84) et la notif d'écho 0x04. Jamais de réponse, jamais de Halted.
             if w.ep == EP_SKS && core.sks_cls == ClsPhase::Sent {
@@ -2436,6 +2487,7 @@ mod drv {
                             // J29 : load_keybag d'import (TYPE 3) puis fv_unwrap_vek (TYPE 4). EP 0x12 épinglé, UN mot armé chacun.
                             || (import_level() && core.sks_imp_lkb == ImpLkbPhase::ReqReady && core.ks_open[KS_SKS] && core.sks_imp_lkb_gate.admit(&w))
                             || (import_level() && core.sks_fv == FvPhase::ReqReady && core.ks_open[KS_SKS] && core.sks_fv_gate.admit(&w))
+                            || (mediakey_level() && core.sks_media == MediaPhase::ReqReady && core.ks_open[KS_SKS] && core.sks_media_gate.admit(&w))
                     }
                     // J20-A (allow_sks=12) : scrd INIT puis ContextCreate. La SEULE porte qui admet un mot vers EP 0x0a.
                     // Elle n'accepte QUE le mot exact armé (`scrd_gate.admit`, EP 0x0a hard-pinné + budget 2 max : init
@@ -2651,6 +2703,8 @@ mod drv {
                 // J29 : idem pour load_keybag (import) et fv_unwrap_vek (idempotent, gardé par import_level).
                 self.sks_imp_lkb_finish(&mut core);
                 self.sks_fv_finish(&mut core);
+                // allow_sks=23 : idem pour unwrap_media_key (idempotent, gardé par mediakey_level).
+                self.sks_media_finish(&mut core);
                 r?;
                 Instant::<Monotonic>::now()
             } else {
@@ -2890,6 +2944,14 @@ mod drv {
             if import_level() {
                 self.sks_import_run(core, &bufs[KS_SKS].0, &bufs[KS_SKS].1)?;
             }
+            // allow_sks=23 (sonde bit2 media-key, docs/bit2_native_probe_design.md) : après get_capabilities + set_env,
+            // fv_get_size (0x44) ×2 PUIS unwrap_media_key (0x32) — REPLAY (corps reconstruit offline : gabarit l4 +
+            // blob media-key 40 o lu EN CLAIR sur disque substitué @0x64 ; en-tête IPC reconstruit par le noyau, handle
+            // @0x38 branché comme fv_unwrap_vek 0x41). Aucun create/copy/make_system/change_lock_state, aucun 0x08/0x03/
+            // doigt, aucune catacombe, aucun match. Chaîne pilotée par `sks_mediakey_run` (calquée sur `sks_import_run`).
+            if mediakey_level() {
+                self.sks_mediakey_run(core, &bufs[KS_SKS].0, &bufs[KS_SKS].1)?;
+            }
             // J19 (allow_sks=10/11) : après la chaîne d'identité COMPLÈTE (identique à 9), le déverrouillage NATIF de
             // NOTRE keybag. A2 (11) pose d'abord un secret S (change_secret), puis A1/A2 émettent le change_lock_state
             // (cible 0). Lancé seulement si make_system a été marqué system (sinon le keybag n'existe pas).
@@ -2952,24 +3014,41 @@ mod drv {
         /// bloquée indéfiniment (état Halted → EIO côté relais).
         fn run_keystore_deferred(&self) {
             let mut core = self.core.lock();
-            // 1. Attendre les DEUX imports catacombe (T0 : lockState uid 501 révélé dans le journal). Poll : `cat_done`
-            //    est avancé par le fil sbiod (relay_cmd), pas forcément accompagné d'un réveil ciblé.
+            // 1. Attendre le signal qui précède la chaîne EP 0x12 DIFFÉRÉE (T0 : lockState uid 501 révélé dans le journal) :
+            //    - 21/22 (catacombe + match) : les DEUX imports catacombe (`cat_done >= CATACOMB_IMPORTS`) ;
+            //    - 23 (sonde media-key, allow_catacomb=0 allow_sbio_match=0) : la FIN des 2 passes capteur init
+            //      (`relay.next >= LIMIT_PASS2`), juste assez pour que les notifs lockState uid 501 arrivent sur EP 0x08.
+            //      PAS de catacombe, PAS de match, PAS de doigt — la sonde ne fait qu'OBSERVER bit2 à T0 puis T1.
+            //    Poll : `cat_done`/`next` sont avancés par le fil sbiod (relay_cmd), pas forcément avec un réveil ciblé.
+            let media = mediakey_level();
             let t0 = Instant::<Monotonic>::now();
-            while core.relay.cat_done < sbio_gate::CATACOMB_IMPORTS {
+            loop {
+                let ready = if media {
+                    core.relay.next >= sbio_gate::LIMIT_PASS2
+                } else {
+                    core.relay.cat_done >= sbio_gate::CATACOMB_IMPORTS
+                };
+                if ready {
+                    break;
+                }
                 if core.state != State::Running {
-                    dev_err!(self.dev, "J32 : état {:?} avant la fin des imports catacombe : chaîne EP 0x12 non lancée\n", core.state);
+                    dev_err!(self.dev, "chaîne EP 0x12 différée : état {:?} avant le signal attendu ({}) : non lancée\n", core.state, if media { "2 passes capteur" } else { "imports catacombe" });
                     return;
                 }
                 if t0.elapsed().as_millis() >= SBIO_WAIT_MAX_MS {
-                    self.halt(&mut core, "J32 : les deux imports catacombe ne sont pas arrivés à temps (chaîne EP 0x12 jamais lancée)", None);
+                    self.halt(&mut core, "chaîne EP 0x12 différée : signal attendu (catacombe ou 2 passes capteur) non arrivé à temps (chaîne jamais lancée)", None);
                     return;
                 }
                 if let CondVarTimeoutResult::Signal { .. } = self.cv.wait_interruptible_timeout(&mut core, msecs_to_jiffies(SBIO_POLL_MS)) {
-                    dev_err!(self.dev, "J32 : signal pendant l'attente des imports catacombe : chaîne EP 0x12 non lancée\n");
+                    dev_err!(self.dev, "chaîne EP 0x12 différée : signal pendant l'attente : non lancée\n");
                     return;
                 }
             }
-            dev_info!(self.dev, "J32 : {} imports catacombe acquittés (T0 : lockState uid 501 attendu dans le journal) ; lancement DIFFÉRÉ de la chaîne identité+unlock EP 0x12\n", core.relay.cat_done);
+            if media {
+                dev_info!(self.dev, "media-key : 2 passes capteur init terminées (next={}, T0 : lockState uid 501 attendu dans le journal) ; lancement DIFFÉRÉ de la chaîne EP 0x12 (getcap/set_env/unwrap_media_key)\n", core.relay.next);
+            } else {
+                dev_info!(self.dev, "J32 : {} imports catacombe acquittés (T0 : lockState uid 501 attendu dans le journal) ; lancement DIFFÉRÉ de la chaîne identité+unlock EP 0x12\n", core.relay.cat_done);
+            }
             // 2. La chaîne EP 0x12 identité+unlock, IDENTIQUE à 20/10. Erreur → Halt (la porte de match le verra via l'état).
             let r = self.run_keystore(&mut core);
             // Clôtures idempotentes, comme `run_sbio` : verdicts et /dev/sep_sks lisibles même sur erreur.
@@ -2989,6 +3068,8 @@ mod drv {
             // se clôturent ici (idempotent, no-op hors import_level — même discipline que les clôtures identité ci-dessus).
             self.sks_imp_lkb_finish(&mut core);
             self.sks_fv_finish(&mut core);
+            // allow_sks=23 : clôture d'unwrap_media_key (idempotent, gardé par mediakey_level).
+            self.sks_media_finish(&mut core);
             if let Err(e) = r {
                 dev_err!(self.dev, "chaîne EP 0x12 différée a échoué : {:?}\n", e);
                 self.halt(&mut core, "chaîne EP 0x12 différée échouée (passe de match jamais autorisée)", None);
@@ -2996,7 +3077,7 @@ mod drv {
             }
             // 21 = unlock natif terminé = `sks_cls == Done` ; 22 = import natif terminé = `sks_fv == Done` (verdict lu
             // même si load_keybag a REFUSÉ — le refus est l'information, la passe de match suivra et donnera code 1).
-            let chain_done = if import_level() { core.sks_fv == FvPhase::Done } else { core.sks_cls == ClsPhase::Done };
+            let chain_done = if mediakey_level() { core.sks_media == MediaPhase::Done } else if import_level() { core.sks_fv == FvPhase::Done } else { core.sks_cls == ClsPhase::Done };
             if !chain_done {
                 self.halt(&mut core, "chaîne EP 0x12 différée non terminée : passe de match jamais autorisée", None);
                 return;
@@ -3938,6 +4019,132 @@ mod drv {
                         dev_info!(self.dev, "VERDICT sks fv_unwrap_vek : DÉSENVELOPPÉ (PARAM 0 ; le SEP accepte l'escrow VEK/KEK macOS en session native, VEK rendu RÉDIGÉ ; TAG {:#04x}) : {:#018x}\n", w.tag, raw);
                     } else {
                         dev_info!(self.dev, "VERDICT sks fv_unwrap_vek : REFUS (PARAM {} ≠ 0 ; TAG {:#04x}) : {:#018x}\n", rw.status, w.tag, raw);
+                    }
+                }
+            }
+            self.cv.notify_all();
+        }
+
+        /// allow_sks=23 (sonde bit2 media-key, docs/bit2_native_probe_design.md) : après get_capabilities + set_env,
+        /// REJOUE le corps `unwrap_media_key` (TAG fil 0x32, TYPE 3) reconstruit offline (gabarit l4 `000431` + media-key
+        /// enveloppée 40 o LUE EN CLAIR SUR DISQUE @0x64). L'outil a reconstruit l'en-tête IPC (ts/cdhash/uid/uniqueid +
+        /// condensé v2) et choisi le handle_y @0x58 ; le noyau recontrôle la FORME (`check_media_frame`, trame FIXE 0x94),
+        /// recopie dans A12, relit (fail-closed A12 ≠ requête → Halted), envoie, écoute. La media-key est transportée
+        /// VERBATIM — jamais lue/dérivée. Aucun handle à brancher (pas de load_keybag préalable), aucun 2e op. PARAM 0 =
+        /// désenveloppé ; le VRAI signal de bit2 est la notif lockState EP 0x08 à T1 (après cet envoi). CLASSE NEUVE.
+        fn sks_mediakey_run(&self, core: &mut MutexGuard<'_, Core>, a12: &Ool, b12: &Ool) -> Result {
+            if !core.se_accepted_ok {
+                dev_info!(self.dev, "sks unwrap_media_key : set_env non ACCEPTÉ : rien envoyé à 0x12 (sonde media-key sans objet)\n");
+                self.sks_media_finish(core);
+                return Ok(());
+            }
+            core.sks_media = MediaPhase::WaitReq;
+            self.cv.notify_all();
+            dev_info!(self.dev, "sks unwrap_media_key : /dev/sep_sks attend la requête ({:#x} o ; media-key disque rejouée, en-tête reconstruit)\n", sks_keybag::MK_LEN);
+            let t0 = Instant::<Monotonic>::now();
+            while core.sks_media == MediaPhase::WaitReq {
+                if core.state != State::Running {
+                    return Err(EIO);
+                }
+                if t0.elapsed().as_millis() >= KS_REQ_WAIT_MS {
+                    dev_info!(self.dev, "sks unwrap_media_key : aucune requête valide en {} ms : rien envoyé à 0x12\n", KS_REQ_WAIT_MS);
+                    self.sks_media_finish(core);
+                    return Ok(());
+                }
+                if let CondVarTimeoutResult::Signal { .. } = self.cv.wait_interruptible_timeout(core, msecs_to_jiffies(SBIO_POLL_MS)) {
+                    dev_warn!(self.dev, "signal pendant l'attente d'unwrap_media_key : rien envoyé à 0x12\n");
+                    self.sks_media_finish(core);
+                    return Err(EINTR);
+                }
+            }
+            if core.sks_media != MediaPhase::ReqReady {
+                return Err(EIO);
+            }
+            let n = sks_keybag::MK_LEN;
+            let mut req = [0u8; sks_keybag::MK_LEN];
+            req.copy_from_slice(&core.sks_media_req);
+            let f = match sks_keybag::check_media_frame(&req) {
+                Ok(f) => f,
+                Err(_) => {
+                    self.halt(core, "requête unwrap_media_key invalide au moment de l'envoi (bug)", None);
+                    return Err(EIO);
+                }
+            };
+            if a12.len() < n {
+                return Err(EINVAL);
+            }
+            let mut back = [0u8; sks_keybag::MK_LEN];
+            // SAFETY: cf. `sks_imp_lkb_run` ; on écrit/relit `n <= a12.len()` octets ; les transactions précédentes ont répondu.
+            unsafe {
+                let dst = a12.as_mut_ptr().cast::<u8>();
+                core::ptr::copy_nonoverlapping(req.as_ptr(), dst, n);
+                for (i, x) in back.iter_mut().enumerate() {
+                    *x = core::ptr::read_volatile(dst.add(i));
+                }
+            }
+            if back != req || sks_keybag::check_media_frame(&back).is_err() {
+                self.halt(core, "A12 relu ≠ requête unwrap_media_key validée", None);
+                return Err(EIO);
+            }
+            let word = sks_keybag::media_unwrap_word();
+            dma_wmb();
+            core.sks_media_gate.arm(word);
+            self.send_running(core, word, "sks unwrap_media_key (TAG fil 0x32)")?;
+            core.sks_media = MediaPhase::Sent;
+            dev_info!(
+                self.dev,
+                "sks unwrap_media_key > EP 0x12 TAG 0x32 TYPE 0x03 PARAM 0x00 DATA {:#010x} ; A12 = {:#x} o (handle_y {:#018x}, media-key enveloppée {:#x} o, en-tête reconstruit + condensé v2) ; aucun autre mot vers 0x12\n",
+                sks_keybag::MK_DATA, n, f.handle_y, f.blob_len
+            );
+            let t0 = Instant::<Monotonic>::now();
+            let mut seen = core.sks_media_rx_after;
+            let mut dumps = 0u32;
+            while t0.elapsed().as_millis() < KS_LISTEN_MS && core.state == State::Running && core.sks_media_reply.is_none() {
+                if let CondVarTimeoutResult::Signal { .. } = self.cv.wait_interruptible_timeout(core, msecs_to_jiffies(SBIO_POLL_MS)) {
+                    dev_warn!(self.dev, "signal pendant l'écoute d'unwrap_media_key : écoute écourtée\n");
+                    break;
+                }
+                if core.sks_media_rx_after != seen && dumps < KS_DUMP_LIMIT {
+                    seen = core.sks_media_rx_after;
+                    dumps += 1;
+                    self.dump_ool(b12, "B12 après un mot (unwrap_media_key)", "sks ");
+                }
+            }
+            if core.state != State::Running {
+                return Err(EIO);
+            }
+            self.dump_ool(b12, "B12 en fin d'écoute (unwrap_media_key)", "sks ");
+            self.sks_media_finish(core);
+            // T1 : après l'envoi d'unwrap_media_key, la (les) notif(s) lockState uid 501 EP 0x08 journalisée(s) par le
+            // relais donnent le verdict bit2 (design doc §20/§39). Marqueur pour comparer T0 (avant) et T1 (ici).
+            dev_info!(self.dev, "unwrap_media_key : T1 — comparer la notif lockState uid 501 EP 0x08 (< TAG 0x01 ... DATA 0x000001f5) à T0 : bit2 0x15/0x55 → 0x11 = LEVÉ\n");
+            Ok(())
+        }
+
+        /// allow_sks=23 : verdict d'unwrap_media_key (idempotent). PARAM 0 → le SEP a désenveloppé la media-key ; PARAM ≠ 0
+        /// → REFUS (lire le code). PAS un Halted. Le signal de bit2 lui-même est la notif lockState EP 0x08 à T1.
+        fn sks_media_finish(&self, core: &mut Core) {
+            if !mediakey_level() || core.sks_media == MediaPhase::Done {
+                return;
+            }
+            let sent = core.sks_media == MediaPhase::Sent;
+            let (kind, raw) = match (sent, core.sks_media_reply) {
+                (false, _) => (sks_ipc::OUT_NOT_SENT, 0),
+                (true, None) => (sks_ipc::OUT_SILENCE, 0),
+                (true, Some(r)) => (sks_ipc::OUT_REPLIED, r),
+            };
+            core.media_out = sks_ipc::encode_outcome(kind, raw, &core.sks_media_snap);
+            core.sks_media = MediaPhase::Done;
+            match kind {
+                sks_ipc::OUT_NOT_SENT => dev_info!(self.dev, "VERDICT sks unwrap_media_key : NON ENVOYÉ (set_env non ACCEPTÉ, ou requête manquante)\n"),
+                sks_ipc::OUT_SILENCE => dev_info!(self.dev, "VERDICT sks unwrap_media_key : REFUS/SILENCE (aucune réponse appariée TAG bit 7 / TYPE 0x03 en {} ms ; {} mot(s) 0x12 après)\n", KS_LISTEN_MS, core.sks_media_rx_after),
+                _ => {
+                    let w = Word::decode(raw);
+                    let rw = sks_keybag::reply_word(&w);
+                    if rw.status == 0 {
+                        dev_info!(self.dev, "VERDICT sks unwrap_media_key : DÉSENVELOPPÉ (PARAM 0 ; le SEP accepte la media-key disque en session native ; TAG {:#04x}) : {:#018x}\n", w.tag, raw);
+                    } else {
+                        dev_info!(self.dev, "VERDICT sks unwrap_media_key : REFUS (PARAM {} ≠ 0 ; TAG {:#04x}) : {:#018x}\n", rw.status, w.tag, raw);
                     }
                 }
             }
@@ -5866,9 +6073,25 @@ mod drv {
                 self.cv.notify_all();
                 return Ok(());
             }
+            // allow_sks=23 : unwrap_media_key (TAG 0x32, trame FIXE 0x94) — routé par PHASE. Ne devient WaitReq qu'APRÈS set_env.
+            // Longueur et contenu validés par `check_media_frame` (en-tête reconstruit, media-key enveloppée verbatim).
+            if mediakey_level() && core.sks_media == MediaPhase::WaitReq {
+                let f = match sks_keybag::check_media_frame(req) {
+                    Ok(f) => f,
+                    Err(e) => {
+                        dev_err!(self.dev, "sks unwrap_media_key : requête refusée par la porte ({}) : rien envoyé\n", why(&e));
+                        return Err(EINVAL);
+                    }
+                };
+                core.sks_media_req.copy_from_slice(req);
+                core.sks_media = MediaPhase::ReqReady;
+                dev_info!(self.dev, "sks unwrap_media_key : requête acceptée ({} o ; handle_y {:#018x}, media-key enveloppée {:#x} o ; horodatage {} µs)\n", n, f.handle_y, f.blob_len, f.fields.ts_us);
+                self.cv.notify_all();
+                return Ok(());
+            }
             // Aucune phase n'attend cette écriture : voie finie (EALREADY) ou encore en route (EAGAIN). La phase finale est
             // make_system (J16) ou change_lock_state (J19) ou fv_unwrap_vek (J29).
-            let finished = if import_level() { core.sks_fv == FvPhase::Done } else if roundtrip_level() { core.sks_kcu == KcuPhase::Done } else if kcwrap_level() { core.sks_kcw == KcwPhase::Done } else if enroll_level() || setpass_level() { core.sks_vs == VsPhase::Done } else if sks_unlock_level() { core.sks_cls == ClsPhase::Done } else { core.sks_mskb == MskbPhase::Done };
+            let finished = if mediakey_level() { core.sks_media == MediaPhase::Done } else if import_level() { core.sks_fv == FvPhase::Done } else if roundtrip_level() { core.sks_kcu == KcuPhase::Done } else if kcwrap_level() { core.sks_kcw == KcwPhase::Done } else if enroll_level() || setpass_level() { core.sks_vs == VsPhase::Done } else if sks_unlock_level() { core.sks_cls == ClsPhase::Done } else { core.sks_mskb == MskbPhase::Done };
             if finished {
                 Err(EALREADY)
             } else {
@@ -6852,7 +7075,8 @@ mod drv {
                 9 | 18 => 5,
                 // J29 (19) / J34 (22) = getcap, set_env, load_keybag (import), fv_unwrap_vek = 4 records (distinct layout from 5/7).
                 5 | 7 | 19 | 22 => 4,
-                4 | 6 => 3,
+                // allow_sks=23 (media-key) = getcap, set_env, unwrap_media_key = 3 records.
+                4 | 6 | 23 => 3,
                 3 => 2,
                 _ => 1,
             };
@@ -6874,6 +7098,7 @@ mod drv {
                     10 | 11 | 17 | 20 | 21 => core.sks_cls == ClsPhase::Done,
                     5..=7 | 9 => core.sks_mskb == MskbPhase::Done,
                     4 => core.sks_ndk == NdkPhase::Done,
+                    23 => core.sks_media == MediaPhase::Done,
                     3 => core.sks_se == SePhase::Done,
                     _ => core.sks_gc == GcPhase::Done,
                 };
@@ -6890,6 +7115,10 @@ mod drv {
                     }
                     if param_allow_sks() == 6 {
                         rec[sks_ipc::OUT_SIZE * 2..sks_ipc::OUT_SIZE * 3].copy_from_slice(&core.mskb_out);
+                    }
+                    // allow_sks=23 : le 3e enregistrement est unwrap_media_key (media-key).
+                    if param_allow_sks() == 23 {
+                        rec[sks_ipc::OUT_SIZE * 2..sks_ipc::OUT_SIZE * 3].copy_from_slice(&core.media_out);
                     }
                     if records == 4 && import_level() {
                         // J29 (allow_sks=19) : 3e = load_keybag (import), 4e = fv_unwrap_vek.
@@ -7226,6 +7455,8 @@ mod drv {
                                     // J29 : clore load_keybag (import) et fv_unwrap_vek (idempotent, gardé par import_level).
                                     data.sks_imp_lkb_finish(&mut c);
                                     data.sks_fv_finish(&mut c);
+                                    // allow_sks=23 : clore unwrap_media_key (idempotent, gardé par mediakey_level).
+                                    data.sks_media_finish(&mut c);
                                 }
                             }
                             Err(e) => dev_err!(dev, "0x13 non servi : {:?} (état {:?})\n", e, data.state()),
@@ -7286,18 +7517,24 @@ mod drv {
             // DIFFÉRÉE), mais la chaîne différée est l'IMPORT du vrai keybag/escrow macOS (load_keybag+fv_unwrap) au lieu
             // de l'identité+unlock. Même garde d'exception que 20/21 pour le relais ; bio reste 0.
             let j34match_identity_plus_sensor = param_allow_sks() == 22 && param_allow_relay() && param_sbio_params() == 3;
-            if param_allow_sks() > 22
+            // allow_sks=23 (sonde bit2 media-key, docs/bit2_native_probe_design.md) : clone de 21 (relais capteur +
+            // chaîne EP 0x12 différée) mais la chaîne différée est getcap/set_env/0x44/0x32 au lieu de l'identité+unlock,
+            // et SANS catacombe ni porte match (allow_catacomb=0 allow_sbio_match=0). Même garde d'exception que
+            // 20/21/22 pour le relais ; bio reste 0.
+            let j23mediakey_identity_plus_sensor = param_allow_sks() == 23 && param_allow_relay() && param_sbio_params() == 3;
+            if param_allow_sks() > 23
                 || (param_allow_sks() == 17 && !j26_identity_plus_sensor)
                 || (param_allow_sks() == 20 && !j20match_identity_plus_sensor)
                 || (param_allow_sks() == 21 && !j32_identity_plus_sensor)
                 || (param_allow_sks() == 22 && !j34match_identity_plus_sensor)
+                || (param_allow_sks() == 23 && !j23mediakey_identity_plus_sensor)
                 || (param_allow_sks() != 0
                     && (!param_allow_sbio()
                         || param_sbio_open() != 1
                         || (param_sbio_bio() != 0 && !j18_enroll_probe && !j26_enroll_probe)
-                        || (param_allow_relay() && !j17_identity_plus_sensor && !j26_identity_plus_sensor && !j20match_identity_plus_sensor && !j32_identity_plus_sensor && !j34match_identity_plus_sensor)))
+                        || (param_allow_relay() && !j17_identity_plus_sensor && !j26_identity_plus_sensor && !j20match_identity_plus_sensor && !j32_identity_plus_sensor && !j34match_identity_plus_sensor && !j23mediakey_identity_plus_sensor)))
             {
-                dev_err!(pdev, "allow_sks vaut 0..22 ; allow_sks>=1 exige allow_sbio=1, sbio_open=1, allow_sbio_relay=0 (sauf J17 : +allow_sbio_relay=1 allow_sbio_params=3 ; J18 : +allow_sbio_bio=1 ; J26 allow_sks=17 : +allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=2, sonde d'enrôlement sous keybag déverrouillé ; J-match allow_sks=20 : +allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=0 allow_catacomb=1 allow_sbio_match=1, unlock natif PUIS passe de match ; J32 allow_sks=21 : mêmes exigences que 20, mais catacombe PUIS unlock PUIS match ; J34 allow_sks=22 : mêmes exigences que 21, mais IMPORT du vrai keybag/escrow macOS différé PUIS match ; J19 allow_sks=10/11, J20-A allow_sks=12, J21 phase 1 allow_sks=13, J22 allow_sks=14, J24 allow_sks=15, J25 allow_sks=16, J27 allow_sks=18, J29 allow_sks=19 : relais/bio TOUJOURS interdits) : refus\n");
+                dev_err!(pdev, "allow_sks vaut 0..23 ; allow_sks>=1 exige allow_sbio=1, sbio_open=1, allow_sbio_relay=0 (sauf J17 : +allow_sbio_relay=1 allow_sbio_params=3 ; J18 : +allow_sbio_bio=1 ; J26 allow_sks=17 : +allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=2, sonde d'enrôlement sous keybag déverrouillé ; J-match allow_sks=20 : +allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=0 allow_catacomb=1 allow_sbio_match=1, unlock natif PUIS passe de match ; J32 allow_sks=21 : mêmes exigences que 20, mais catacombe PUIS unlock PUIS match ; J34 allow_sks=22 : mêmes exigences que 21, mais IMPORT du vrai keybag/escrow macOS différé PUIS match ; allow_sks=23 (sonde bit2 media-key) : +allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=0 allow_catacomb=0 allow_sbio_match=0, chaîne EP 0x12 différée 0x44/0x32 SANS catacombe ni match ; J19 allow_sks=10/11, J20-A allow_sks=12, J21 phase 1 allow_sks=13, J22 allow_sks=14, J24 allow_sks=15, J25 allow_sks=16, J27 allow_sks=18, J29 allow_sks=19 : relais/bio TOUJOURS interdits) : refus\n");
                 return Err(EINVAL);
             }
             if (param_allow_xart() && param_allow_boot() == 0)
