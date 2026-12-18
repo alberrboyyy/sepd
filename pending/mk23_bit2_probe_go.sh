@@ -20,7 +20,7 @@
 set -euo pipefail
 
 J5=${J5:-/home/albert/kbuild/mk23}
-WANT_KO_SHA=${J5_KO_SHA:-b1fde70c7c0791a059e2bacd1254e753d394ac245333abf04daa6eed08826bcc}
+WANT_KO_SHA=${J5_KO_SHA:-f279bf36b775a7c4390afd7fef034b824d39843cc5c50832d715de80f31136b9}
 STORE=${STORE:-/home/albert/Desktop/sep-touchid/state/store}
 OS_UUID_FILE="$STORE/os_uuid"
 WANT_OS_UUID=375ac68e71094f35a7ec8706c6a59c03
