@@ -183,3 +183,40 @@ Pas de matériel scellé → **pas besoin de la capturer** en soi. **VU (forme) 
    puis rejeu du même `0x09`) est l'expérience qui sépare « mur bit2 » de « mur liaison-gabarit » (cf. `match_code1.md` §5).
 
 *Reverseur, 2026-12-18. Forme/flux/sélecteurs uniquement — aucun octet de clé/blob scellé extrait.*
+
+---
+
+## Piste 1 — extraction DISQUE du blob media-key (VU, 2026-12-18, `tools/dump_apfs_keybag.py` RO)
+
+**Résultat capital : le blob media-key enveloppé est LISIBLE EN CLAIR sur disque, SANS HV ni déchiffrement.**
+
+`sudo tools/dump_apfs_keybag.py` (RO) sur `/dev/nvme0n1p2` (conteneur macOS, NXSB xid 3063, nx_uuid
+`f2401a58-73e9-42b5-be14-a3517b7444a7`) sort deux pranges :
+- **`nx_mkb_locker`** (@+0x570, paddr 0x15806d) = **media keybag, EN CLAIR** : `obj_phys` type `mkey` ; `kb_locker`
+  version **2**, nkeys **1**, nbytes 0x50 ; **1 entrée** : uuid = conteneur, **tag 0x07**, keylen **0x28 = 40 o**,
+  keydata = **blob 40 o** (= clé 256 bits wrappée AES-KW ; sha256 `a0ef2dcc…`, **LOCAL, jamais versionné**).
+- `nx_keylocker` (@+0x510, paddr 0x158075) = keybag conteneur **chiffré AES-XTS** (enregistrements VEK/FDE) — non
+  déchiffré ici (conventions XTS testées KO ; **pas nécessaire** : la media-key est dans le mkb en clair).
+
+**Corrélation avec le corps fil `unwrap_media_key` (0x32), VU sur gabarit `~/hv-capture-l4/000431_12_A.bin`
+(pré-DFU, 148 o = DATA 0x0094 ; bytes caducs mais STRUCTURE valide) :**
+
+| offset corps | contenu | rôle |
+|---|---|---|
+| 0x00–0x2f | en-tête IPC v2 (version=2 @0x10, compteur @0x14, proc/ctx @0x28) | framing, compteur resequencé par notre driver |
+| 0x30–0x4b | contexte/handle (0x34=`a1860100`, 20 o @0x38) — **partagé avec le corps 0x44** | handle/contexte — **statique vs lié-session = INCONNU** |
+| 0x50–0x5f | words (`+0x54`=1, `+0x58`=1) | options |
+| **0x60** | **longueur `0x28`=40** | préfixe du blob |
+| **0x64–0x8b** | **blob media-key 40 o** | **= l'entrée tag-7 du media keybag disque** (à substituer) |
+| 0x8c | `ffffffff` | |
+| 0x90 | word `0x0e` | classe/options |
+
+**⇒ reconstruction du 0x32 courant = gabarit l4 + blob 40 o du disque courant (tag-7) + notre handle de session +
+compteur resequencé.** Les 40 o sont la SEULE partie liée-install, et on les a (disque, RO, en clair).
+
+**VERDICT piste 1 (révisé, FAVORABLE)** : extraction APFS **CONFIRMÉE possible** pour la media-key (clair, RO) →
+**lever bit2 sans HV ni kmutil est à portée**. Inconnu résiduel = les 20 o de contexte 0x38–0x4b (statique ou établi
+par la session keystore de boot). Plan : niveau `.ko` neuf qui, pendant le bring-up keystore, émet `fv_get_size (0x44)`
++ `unwrap_media_key (0x32)` [gabarit + blob disque + notre handle] AVANT la passe de match, puis observe lockState
+uid 501 bit2→0. **Classe neuve → `pending/` + go Albert + rebuild .ko.** Si le contexte 0x38 est lié-session et nous
+bloque, fallback = capture HV (piste 2).
