@@ -25,6 +25,17 @@ verdict de match 0x09 ..... ❌ TAG 0xff, erreur GT code 1 — IDENTIQUE avec bi
 - ⚠️ **Fraîcheur** : tout boot macOS périme époque + catacombe. Ne pas booter macOS sans refaire le trio.
 - m1n1 est boot object du volume macOS 13.5 (kmutil, Albert) ; ALARM se boote par les startup options.
 
+## MAJ 2026-12-20 00:44 — run C fait : état macOS atteint, SAVE sur le chemin
+- **VU** : chaîne keybag de login rejouée 5/5 PARAM 0 (`load_keybag` handle 1 : le -11 de J29 était @0x58), notif déverrouillage
+  `0xfffffe0b`, **lockState uid 501 = 0x0228** (bit 0x0200 obtenu, sans preuve de mot de passe). bit2 : levé par le 0x71 seul (3 runs).
+- **Puis `SAVE xART` master (mot `0x4b19010359011713`, famille login …0103, comme J32) → Halt (save_ack=0) AVANT la passe.**
+  Le 0x09 n'a donc jamais été envoyé avec lockState 0x0228. Époque intacte (0 ACK).
+- **Prochaine expérience proposée (go Albert)** : `KEYBAG_CHAIN=1` + nouveau mode « SAVE non acquitté MAIS on continue »
+  (ni ACK ni Halt) → tenter la passe. Dit si le SEP sert sbio avec un SAVE en attente et si le 0x09 rend un verdict à 0x0228,
+  sans brûler l'époque. Si le SEP bloque tant que le SAVE n'est pas acquitté ⇒ décision d'Albert : acquitter (époque Linux,
+  macOS désync → DFU pour macOS) ou write-back cohérent du `.gl` (`docs/xart_save_writeback.md`).
+- Les expériences 2 (forme du 0x06) et 5 (sans 0x28) ci-dessous restent valables mais passent après.
+
 ## PROCHAINES EXPÉRIENCES (dans l'ordre du moins cher au plus cher)
 Chaque run natif exige un **reboot avant** (SEP chargé) ; reboot = Albert.
 
