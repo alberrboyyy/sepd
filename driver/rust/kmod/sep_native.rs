@@ -127,6 +127,14 @@
 //! filet que 20 (`save_ack=0` → Halt sur tout SAVE). Rien n'est `vérifié` ; classe d'écriture jamais testée sur matériel
 //! (1er run = go Albert, doigt = Albert, power-cycle = Albert).
 //!
+//! allow_sks=25 (mk25, `pending/mk25_match_variants_go.sh`) : EXACTEMENT le niveau 24, plus les variantes du paramètre
+//! `match_variant` (0 par défaut = comportement 24), activables une par une : bit0/1/2 = forme du 0x06 (`+0x04`
+//! postpone = 1, uid 0xffffffff, matchFlags 0x01 — `docs/match_relay_spec.md` §8 ; la porte n'admet QUE la forme déclarée,
+//! toujours token-less), bit3 = passe sans 0x28 (`docs/match_code1_diff.md` §3), bit4 = chaîne keybag de login rejouée
+//! sur EP 0x12 après le 0x71 (0x03 0x0d 0x05 0x04 0x18, `sks_keybag::KBC_*`, arrêt à la 1re PARAM ≠ 0 puis passe de match
+//! refusée ; jalon « LOCKSTATE T3 »). `allow_xart_save_ack=0` exigé au probe. Toute réponse EP 0x12 pouvant porter une clé
+//! (0x32, load_keybag, fv_unwrap_vek, chaîne keybag) est CAVIARDÉE à la réception (`redact_b12`). Jamais joué sur matériel.
+//!
 //! allow_sks=24 (bit2 puis match, `pending/mk24_bit2_match_go.sh`, `docs/hv_bit2_capture_analyse.md` §6.2) : la combinaison
 //! de 21/22 (relais capteur + 2 imports `0x6d` + passe de match, SANS 0x03), mais la chaîne EP 0x12 DIFFÉRÉE est celle de
 //! 23 (getcap, set_env, `unwrap_media_key` 0x32 avec u64 @0x58 = 1 imposé par `check_media_frame`). Jalons journalisés
@@ -254,6 +262,10 @@ kernel::module_platform_driver! {
         bit2_steps: u32 {
             default: 0,
             description: "allow_sks=24 only (bit2 then match): bitmask of the two candidate bit2-lifting steps. bit0 = send ONE unwrap_media_key 0x32 on EP 0x12 after getcap/set_env (deferred chain, after the two 0x6d imports); bit1 = admit ONE 0x71 LoadBioLockoutRecord on EP 0x08 (HRLB blob, 0x69 bytes, single gt_packet) after that chain and before the MATCH_SEQUENCE pass. 0 (default) = neither (getcap/set_env only, no 0x71). Values above 3 refused at probe",
+        },
+        match_variant: u32 {
+            default: 0,
+            description: "allow_sks=25 only (mk25 match variants, one at a time; 0 = exactly the allow_sks=24 behaviour): bit0 = the 0x06 carries +0x04 postponeMatchProcessing = 1; bit1 = the 0x06 carries uid 0xffffffff at +0x67; bit2 = the 0x06 carries matchFlags 0x01 (ForUnlock; refused together with bit0); bit3 = the match pass has NO 0x28; bit4 = after the 0x71 and before the match pass, replay the five-frame macOS login keybag chain on EP 0x12 (0x03 0x0d 0x05 0x04 0x18, bodies written by userspace, handle of the 0x03 reply plugged by the kernel, stop at the first PARAM != 0 and then refuse the match pass). The 0x06 gate admits ONLY the declared form, always token-less (0x97 bytes, no ACM bit, ACM length 0). Requires allow_xart_save_ack=0. NEVER tested on hardware: first run = go Albert.",
         },
     },
 }
@@ -411,6 +423,9 @@ mod drv {
     const LOCK_UID_501: u32 = 0x1f5;
     /// Bit « bio gate » de lockState (0x15/0x55 = 1, 0x11 = 0 ; `docs/hv_bit2_capture_analyse.md`).
     const LOCK_BIT2: u8 = 0x04;
+    /// Bit du mot lockState 16 bits (`PARAM << 8 | TYPE`) posé sous macOS avant CHAQUE 0x09 (87/87,
+    /// `docs/match_code1_diff.md` §2) : PARAM 0x02. Jamais vu en natif avant mk25 ; rôle exact = hypothèse.
+    const LOCK_KEYBAG_OPEN: u16 = 0x0200;
     /// allow_sks=24 : attente passive après chaque étape candidate avant le jalon T0/T1/T2 (macOS : notif +0.1..12 ms
     /// après le `> fc 0x71`, 24/24 ; marge large).
     const BIT2_SETTLE_MS: i64 = 500;
@@ -517,7 +532,7 @@ mod drv {
     /// A1 est SANS SAVE). Rien n'est `vérifié`. WRITE CLASS NEVER TESTED ON HARDWARE : 1st run = go Albert, finger =
     /// Albert, power-cycle = Albert.
     fn defer_keystore() -> bool {
-        matches!(param_allow_sks(), 21 | 22 | 23 | 24)
+        matches!(param_allow_sks(), 21 | 22 | 23 | 24 | 25)
     }
 
     /// J19/J20-A/J21/J22: levels that append a native keybag unlock (change_lock_state A1) after the identity chain
@@ -628,14 +643,36 @@ mod drv {
 
     /// allow_sks=23 (sonde media-key) et 24 (bit2 puis match) : la chaîne EP 0x12 différée est getcap/set_env/0x32.
     fn mediakey_level() -> bool {
-        matches!(param_allow_sks(), 23 | 24)
+        matches!(param_allow_sks(), 23 | 24 | 25)
     }
 
     /// allow_sks=24 (`pending/mk24_bit2_match_go.sh`, `docs/hv_bit2_capture_analyse.md` §6.2) : relais capteur 2 passes +
     /// 2 imports 0x6d (T0), PUIS la chaîne différée getcap/set_env/[0x32] (T1), PUIS [0x71 LoadBioLockoutRecord] (T2),
     /// PUIS la passe MATCH_SEQUENCE. Les deux étapes candidates (0x32, 0x71) sont désactivables par `bit2_steps`.
     fn bit2_match_level() -> bool {
-        param_allow_sks() == 24
+        matches!(param_allow_sks(), 24 | 25)
+    }
+
+    /// allow_sks=25 (`pending/mk25_match_variants_go.sh`) : EXACTEMENT le niveau 24, plus les variantes déclarées par
+    /// `match_variant` (toutes à zéro par défaut = comportement 24). Sources : `docs/match_relay_spec.md` §8 (forme du
+    /// 0x06), `docs/match_code1_diff.md` §2/§3 (0x28 hors passe, chaîne keybag de login). Rien n'est `vérifié`.
+    fn mk25_level() -> bool {
+        param_allow_sks() == 25
+    }
+    fn param_match_variant() -> u32 {
+        *crate::module_parameters::match_variant.value_ref()
+    }
+    /// Variante de passe déclarée (0x06 + 0x28). Hors niveau 25, ou bits invalides (refusés au probe) : variante mk24.
+    fn match_variant() -> sbio_gate::MatchVariant {
+        if mk25_level() {
+            sbio_gate::MatchVariant::from_bits(param_match_variant()).unwrap_or_default()
+        } else {
+            sbio_gate::MatchVariant::default()
+        }
+    }
+    /// allow_sks=25, `match_variant` bit4 : chaîne keybag de login (EP 0x12) entre le 0x71 et la passe de match.
+    fn kbchain_enabled() -> bool {
+        mk25_level() && param_match_variant() & sbio_gate::MV_KEYBAG_CHAIN != 0
     }
 
     /// `bit2_steps` (allow_sks=24) : bit0 = 0x32 unwrap_media_key, bit1 = 0x71 LoadBioLockoutRecord. 0 = aucune.
@@ -919,6 +956,18 @@ mod drv {
         Done,
     }
 
+    /// allow_sks=25 (`match_variant` bit4) : avancement de la trame COURANTE de la chaîne keybag de login rejouée
+    /// (`sks_keybag::KBC_*` : 0x03 0x0d 0x05 0x04 0x18). Une trame à la fois : `WaitReq` (écriture de /dev/sep_sks
+    /// attendue) → `ReqReady` (validée) → `Sent` → `Done` (verdict), puis la suivante seulement si PARAM 0.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum KbcPhase {
+        Off,
+        WaitReq,
+        ReqReady,
+        Sent,
+        Done,
+    }
+
     /// J19 (allow_sks=10/11) : avancement du `change_lock_state` (TAG fil 0x04, cible 0 = UNLOCK). Dernière transaction
     /// de la voie (TYPE 0x06 en A1, 0x07 en A2). Mêmes états ; le succès est signalé par la NOTIFICATION `< TAG 0x00`
     /// (déverrouillage), pas forcément par une réponse appariée 0x84. Le corps (credential = vide en A1, = S en A2) est
@@ -987,9 +1036,10 @@ mod drv {
         /// allow_sks=24 : le 0x71 LoadBioLockoutRecord (au plus UN, entre la chaîne EP 0x12 différée et la passe de
         /// match, si `bit2_steps` bit1) a été acquitté.
         bl_done: bool,
-        /// allow_sks=24 (et journal T0/T1/T2) : TYPE de la dernière notification lockState `< EP 0x08 TAG 0x01` dont
-        /// DATA = uid 501 (0x1f5) ; None tant qu'aucune n'est arrivée. bit2 = TYPE & 0x04.
-        lock501: Option<u8>,
+        /// allow_sks=24/25 (et journal T0/T1/T2/T3) : mot lockState 16 bits COMPLET (`PARAM << 8 | TYPE`) de la dernière
+        /// notification `< EP 0x08 TAG 0x01` dont DATA = uid 501 (0x1f5) ; None tant qu'aucune n'est arrivée.
+        /// bit2 = TYPE & 0x04 ; bit « keybag ouvert » attendu sous macOS avant tout 0x09 = 0x0200 (PARAM 0x02).
+        lock501: Option<u16>,
         /// Nombre de notifications lockState uid 501 reçues (pour dater T0/T1/T2 dans le journal).
         lock501_n: u32,
         txn: Option<Txn>,
@@ -1228,6 +1278,38 @@ mod drv {
         sks_media_snap: [u8; sks_ipc::OUT_SNAP],
         sks_media_rx_after: u32,
         media_out: [u8; sks_ipc::OUT_SIZE],
+        /// Le 0x32 a réellement été émis (il consomme alors le compteur de transaction 3 ; la chaîne keybag suit).
+        media_sent: bool,
+        /// allow_sks=24/25 : le jalon « BIT2 T1 » a été échantillonné et journalisé. Le 0x71 n'est admis qu'APRÈS
+        /// (correctif 2026-12-20 : au run 00:03 le 0x71 était parti avant la lecture de T1).
+        bit2_t1_done: bool,
+        // --- allow_sks=25, match_variant bit4 : chaîne keybag de login REJOUÉE (0x03 0x0d 0x05 0x04 0x18) ---
+        /// Phase de la trame COURANTE (`kbc_idx`) ; une seule machine pour les 5 trames, strictement en séquence.
+        kbc: KbcPhase,
+        /// Rang de la trame courante (0..KBC_STEPS).
+        kbc_idx: usize,
+        /// Trame courante validée (`sks_keybag::check_kbc_frame`), longueur variable, copiée dans A12.
+        kbc_req: [u8; sks_keybag::KBC_FRAME_MAX],
+        kbc_len: usize,
+        /// Une porte à usage unique par trame (un mot armé chacune, anti-rejeu).
+        kbc_gate: [VarWordGate; sks_keybag::KBC_STEPS],
+        /// Compteur de transaction (TYPE) de la trame courante.
+        kbc_txn: u8,
+        kbc_reply: Option<u64>,
+        kbc_rx_after: u32,
+        /// Résumé CAVIARDÉ de la réponse de la trame courante (jamais les octets de B12).
+        kbc_snap: [u8; sks_ipc::OUT_SNAP],
+        /// u64 @0x58 de la 1re trame : les suivantes doivent porter le même.
+        kbc_y: Option<u64>,
+        /// Handle rendu par le 0x03 (OOL B +0x58, PARAM 0), branché par le noyau dans les 0x0d / 0x05.
+        kbc_handle: Option<u32>,
+        /// Notification de déverrouillage `< EP 0x12 TAG 0x00` vue pendant la chaîne (DATA = handle keybag).
+        kbc_unlock: Option<u32>,
+        kbc_out: [[u8; sks_ipc::OUT_SIZE]; sks_keybag::KBC_STEPS],
+        /// Trames ACCEPTÉES (PARAM 0) ; la chaîne a réussi ssi == KBC_STEPS.
+        kbc_ok: usize,
+        /// La chaîne est terminée (réussie, arrêtée, ou jamais lancée) : /dev/sep_sks lisible, porte de match décidée.
+        kbc_done: bool,
         // --- J21 phase 1 (allow_sks=13), verify_secret (TAG fil 0x21, TYPE 8) — fixe 0x8c ---
         sks_vs: VsPhase,
         /// Requête verify_secret validée (`sks_keybag::check_verify_secret`), longueur fixe 0x8c, copiée dans A12.
@@ -1426,6 +1508,23 @@ mod drv {
                 sks_media_snap: [0; sks_ipc::OUT_SNAP],
                 sks_media_rx_after: 0,
                 media_out: [0; sks_ipc::OUT_SIZE],
+                media_sent: false,
+                bit2_t1_done: false,
+                kbc: KbcPhase::Off,
+                kbc_idx: 0,
+                kbc_req: [0; sks_keybag::KBC_FRAME_MAX],
+                kbc_len: 0,
+                kbc_gate: [VarWordGate::closed(); sks_keybag::KBC_STEPS],
+                kbc_txn: 0,
+                kbc_reply: None,
+                kbc_rx_after: 0,
+                kbc_snap: [0; sks_ipc::OUT_SNAP],
+                kbc_y: None,
+                kbc_handle: None,
+                kbc_unlock: None,
+                kbc_out: [[0; sks_ipc::OUT_SIZE]; sks_keybag::KBC_STEPS],
+                kbc_ok: 0,
+                kbc_done: false,
                 sks_vs: VsPhase::Off,
                 sks_vs_req: [0; sks_keybag::VS_LEN],
                 sks_vs_gate: VarWordGate::closed(),
@@ -1996,17 +2095,15 @@ mod drv {
             if w.ep == EP_SKS && core.sks_imp_lkb == ImpLkbPhase::Sent {
                 core.sks_imp_lkb_rx_after = core.sks_imp_lkb_rx_after.saturating_add(1);
                 if core.sks_imp_lkb_reply.is_none() && sks_keybag::is_loadkeybag_import_reply(&w) {
-                    if let Some(bufs) = self.ks_ool.as_ref() {
-                        let mut snap = [0u8; sks_ipc::OUT_SNAP];
-                        self.read_b8(&bufs[KS_SKS].1, &mut snap);
-                        core.sks_imp_lkb_snap = snap;
-                    }
-                    core.sks_imp_lkb_reply = Some(raw);
                     let rw = sks_keybag::reply_word(&w);
+                    // LIGNE ROUGE SECRET : réponse EP 0x12 jamais copiée ni journalisée ; résumé + handle de chaînage.
+                    let sum = self.redact_b12(usize::from(rw.len), true);
+                    core.sks_imp_lkb_snap = sum.encode();
+                    core.sks_imp_lkb_reply = Some(raw);
                     dev_info!(
                         self.dev,
-                        "sks load_keybag (import) < réponse appariée : TAG {:#04x} TYPE {:#04x} PARAM {} DATA {:#010x} (longueur {:#x}, drapeaux d'appel {:#06x}) : {:#018x}\n",
-                        w.tag, w.ty, rw.status, w.data, rw.len, rw.call_flags, raw
+                        "sks load_keybag (import) < réponse appariée : TAG {:#04x} TYPE {:#04x} PARAM {} DATA {:#010x} (longueur {:#x}, drapeaux d'appel {:#06x}) : {:#018x} ; B12 CAVIARDÉ : {} o lus, {} non nuls, sha256[0..8] {:02x?}\n",
+                        w.tag, w.ty, rw.status, w.data, rw.len, rw.call_flags, raw, sum.len, sum.nonzero, sum.sha8
                     );
                 }
             }
@@ -2014,17 +2111,15 @@ mod drv {
             if w.ep == EP_SKS && core.sks_fv == FvPhase::Sent {
                 core.sks_fv_rx_after = core.sks_fv_rx_after.saturating_add(1);
                 if core.sks_fv_reply.is_none() && sks_keybag::is_fv_unwrap_reply(&w) {
-                    if let Some(bufs) = self.ks_ool.as_ref() {
-                        let mut snap = [0u8; sks_ipc::OUT_SNAP];
-                        self.read_b8(&bufs[KS_SKS].1, &mut snap);
-                        core.sks_fv_snap = snap;
-                    }
-                    core.sks_fv_reply = Some(raw);
                     let rw = sks_keybag::reply_word(&w);
+                    // LIGNE ROUGE SECRET : avec PARAM 0, B12 porte le VEK. Jamais copié ni journalisé : résumé seulement.
+                    let sum = self.redact_b12(usize::from(rw.len), false);
+                    core.sks_fv_snap = sum.encode();
+                    core.sks_fv_reply = Some(raw);
                     dev_info!(
                         self.dev,
-                        "sks fv_unwrap_vek < réponse appariée : TAG {:#04x} TYPE {:#04x} PARAM {} DATA {:#010x} (longueur {:#x}, drapeaux d'appel {:#06x}) : {:#018x}\n",
-                        w.tag, w.ty, rw.status, w.data, rw.len, rw.call_flags, raw
+                        "sks fv_unwrap_vek < réponse appariée : TAG {:#04x} TYPE {:#04x} PARAM {} DATA {:#010x} (longueur {:#x}, drapeaux d'appel {:#06x}) : {:#018x} ; B12 CAVIARDÉ : {} o lus, {} non nuls, sha256[0..8] {:02x?}\n",
+                        w.tag, w.ty, rw.status, w.data, rw.len, rw.call_flags, raw, sum.len, sum.nonzero, sum.sha8
                     );
                 } else if sks_keybag::is_unlock_notif(&w) {
                     dev_info!(self.dev, "sks fv_unwrap_vek < NOTIF déverrouillage TAG 0x00 TYPE {:#04x} DATA {:#010x} (le SEP a désenveloppé/déverrouillé le volume) : {:#018x}\n", w.ty, w.data, raw);
@@ -2053,6 +2148,28 @@ mod drv {
                         "sks unwrap_media_key < réponse appariée : TAG {:#04x} TYPE {:#04x} PARAM {} DATA {:#010x} (longueur {:#x}, drapeaux d'appel {:#06x}) : {:#018x} ; B12 CAVIARDÉ : {} o lus, {} non nuls, sha256[0..8] {:02x?}\n",
                         w.tag, w.ty, rw.status, w.data, rw.len, rw.call_flags, raw, sum.len, sum.nonzero, sum.sha8
                     );
+                }
+            }
+            // allow_sks=25 (match_variant bit4) : réponse à la trame courante de la chaîne keybag (TAG = op | 0x80 EXACT,
+            // TYPE = notre transaction). LIGNE ROUGE SECRET : jamais d'octet de B12 hors du noyau — résumé caviardé ; pour
+            // le seul 0x03, le handle de chaînage (+0x58) est lu ici. La notif de déverrouillage `< TAG 0x00` (VU macOS
+            // entre le 0x18 et sa réponse, DATA = handle keybag) est journalisée (mot seul). Jamais de réponse, jamais de Halted.
+            if w.ep == EP_SKS && core.kbc == KbcPhase::Sent {
+                core.kbc_rx_after = core.kbc_rx_after.saturating_add(1);
+                let idx = core.kbc_idx;
+                if core.kbc_reply.is_none() && sks_keybag::is_kbc_reply(&w, idx, core.kbc_txn) {
+                    let rw = sks_keybag::reply_word(&w);
+                    let sum = self.redact_b12(usize::from(rw.len), idx == 0 && rw.status == 0);
+                    core.kbc_snap = sum.encode();
+                    core.kbc_reply = Some(raw);
+                    dev_info!(
+                        self.dev,
+                        "sks chaîne keybag #{} {} < réponse appariée : TAG {:#04x} TYPE {:#04x} PARAM {} DATA {:#010x} (longueur {:#x}) : {:#018x} ; B12 CAVIARDÉ : {} o lus, {} non nuls, sha256[0..8] {:02x?}\n",
+                        idx, sks_keybag::KBC_NAMES[idx], w.tag, w.ty, rw.status, w.data, rw.len, raw, sum.len, sum.nonzero, sum.sha8
+                    );
+                } else if sks_keybag::is_unlock_notif(&w) {
+                    core.kbc_unlock = Some(w.data);
+                    dev_info!(self.dev, "sks chaîne keybag #{} {} < NOTIF déverrouillage TAG 0x00 TYPE {:#04x} PARAM {:#04x} DATA {:#010x} (handle keybag) : {:#018x}\n", idx, sks_keybag::KBC_NAMES[idx], w.ty, w.param, w.data, raw);
                 }
             }
             // J19 (allow_sks=10/11) : change_lock_state. Le succès est la NOTIFICATION `< TAG 0x00` (déverrouillage) ; on
@@ -2150,7 +2267,7 @@ mod drv {
             if sbio_gate::is_notification(w.tag) {
                 let r = &mut core.relay;
                 if w.tag == 0x01 && w.data == LOCK_UID_501 {
-                    r.lock501 = Some(w.ty);
+                    r.lock501 = Some(u16::from(w.param) << 8 | u16::from(w.ty));
                     r.lock501_n = r.lock501_n.saturating_add(1);
                 }
                 if r.n_notes < NOTE_LEN {
@@ -2288,6 +2405,22 @@ mod drv {
         }
 
         /// Copie volatile des `dst.len()` premiers octets de B8 (`dst.len() <= B8`, contrôlé par l'appelant).
+        /// LIGNE ROUGE SECRET : résumé non secret (`sks_keybag::redact_reply` : longueur, octets non nuls, sha256/8) de
+        /// la réponse EP 0x12 présente dans B12, dont `declared` octets sont annoncés par le mot. Les octets lus ne
+        /// quittent pas cette fonction (tampon de pile effacé). `with_handle` : relève aussi le u32 de chaînage à +0x58
+        /// (réponse de `load_keybag` seulement) — une valeur de handle, pas un secret.
+        fn redact_b12(&self, declared: usize, with_handle: bool) -> sks_keybag::RedactedReply {
+            let mut sum = sks_keybag::RedactedReply::default();
+            if let Some(bufs) = self.ks_ool.as_ref() {
+                let mut tmp = [0u8; sks_keybag::MK_REPLY_MAX];
+                let n = declared.min(tmp.len());
+                self.read_b8(&bufs[KS_SKS].1, &mut tmp[..n]);
+                sum = if with_handle { sks_keybag::redact_reply_with_handle(&tmp[..n], declared) } else { sks_keybag::redact_reply(&tmp[..n], declared) };
+                tmp.fill(0);
+            }
+            sum
+        }
+
         fn read_b8(&self, b8: &Ool, dst: &mut [u8]) {
             dma_rmb();
             let n = dst.len().min(b8.len());
@@ -2556,6 +2689,11 @@ mod drv {
                             || (import_level() && core.sks_imp_lkb == ImpLkbPhase::ReqReady && core.ks_open[KS_SKS] && core.sks_imp_lkb_gate.admit(&w))
                             || (import_level() && core.sks_fv == FvPhase::ReqReady && core.ks_open[KS_SKS] && core.sks_fv_gate.admit(&w))
                             || (mediakey_level() && core.sks_media == MediaPhase::ReqReady && core.ks_open[KS_SKS] && core.sks_media_gate.admit(&w))
+                            // allow_sks=25 : la trame courante de la chaîne keybag. EP 0x12 épinglé, UN mot armé par trame.
+                            || (kbchain_enabled() && core.kbc == KbcPhase::ReqReady && core.ks_open[KS_SKS] && {
+                                let i = core.kbc_idx.min(sks_keybag::KBC_STEPS - 1);
+                                core.kbc_gate[i].admit(&w)
+                            })
                     }
                     // J20-A (allow_sks=12) : scrd INIT puis ContextCreate. La SEULE porte qui admet un mot vers EP 0x0a.
                     // Elle n'accepte QUE le mot exact armé (`scrd_gate.admit`, EP 0x0a hard-pinné + budget 2 max : init
@@ -3117,7 +3255,7 @@ mod drv {
                 // Laisser arriver les notifs lockState émises pendant/juste après le 2e 0x6d (macOS : avant son ACK).
                 self.bit2_settle(&mut core, BIT2_SETTLE_MS);
                 self.log_bit2(&core, "T0", "après les 2 imports catacombe 0x6d, AVANT toute op EP 0x12");
-                dev_info!(self.dev, "bit2 (allow_sks=24, bit2_steps={:#x}) : lancement DIFFÉRÉ de la chaîne EP 0x12 (getcap/set_env{})\n",
+                dev_info!(self.dev, "bit2 (allow_sks=24/25, bit2_steps={:#x}) : lancement DIFFÉRÉ de la chaîne EP 0x12 (getcap/set_env{})\n",
                           param_bit2_steps(), if mediakey_step_enabled() { "/unwrap_media_key 0x32" } else { ", 0x32 SAUTÉ" });
             } else if media {
                 dev_info!(self.dev, "media-key : 2 passes capteur init terminées (next={}, T0 : lockState uid 501 attendu dans le journal) ; lancement DIFFÉRÉ de la chaîne EP 0x12 (getcap/set_env/unwrap_media_key)\n", core.relay.next);
@@ -3158,11 +3296,238 @@ mod drv {
                 return;
             }
             if bit2_match_level() {
+                // Correctif 2026-12-20 : T1 est échantillonné ICI, AVANT que le 0x71 puisse partir — `relay_cmd` retient
+                // toute commande du relais tant que `bit2_t1_done` est faux (au run 00:03 le 0x71 était parti dès la
+                // réponse du 0x32, et T1 avait été lu après lui).
                 self.bit2_settle(&mut core, BIT2_SETTLE_MS);
-                self.log_bit2(&core, "T1", if mediakey_step_enabled() { "après getcap/set_env/unwrap_media_key 0x32" } else { "après getcap/set_env (0x32 SAUTÉ, bit2_steps bit0=0)" });
+                self.log_bit2(&core, "T1", if mediakey_step_enabled() { "après getcap/set_env/unwrap_media_key 0x32, AVANT d'admettre le 0x71" } else { "après getcap/set_env (0x32 SAUTÉ, bit2_steps bit0=0), AVANT d'admettre le 0x71" });
                 dev_info!(self.dev, "bit2 : 0x71 LoadBioLockoutRecord {} ; puis passe de match\n", if biolockout_step_enabled() { "ADMIS (une fois, bit2_steps bit1=1)" } else { "NON admis (bit2_steps bit1=0)" });
+                core.bit2_t1_done = true;
+                self.cv.notify_all();
             }
-            dev_info!(self.dev, "chaîne EP 0x12 différée terminée (21 : unlock / 22 : import / 23-24 : media-key) ; la porte de match est maintenant ouverte\n");
+            if kbchain_enabled() {
+                dev_info!(self.dev, "chaîne EP 0x12 différée terminée (getcap/set_env/[0x32]) ; mk25 : la passe de match attend encore la chaîne keybag (après le 0x71)\n");
+                self.run_keybag_chain(&mut core);
+            } else {
+                dev_info!(self.dev, "chaîne EP 0x12 différée terminée (21 : unlock / 22 : import / 23-25 : media-key) ; la porte de match est maintenant ouverte\n");
+            }
+        }
+
+        /// allow_sks=25, `match_variant` bit4 (`docs/match_code1_diff.md` §2/§7, hypothèse A) : la chaîne keybag de LOGIN
+        /// de macOS, rejouée sur EP 0x12 APRÈS le 0x71 (T2) et AVANT la passe de match : `load_keybag` 0x03 →
+        /// `make_system_keybag` 0x0d → `unload_keybag` 0x05 → `change_lock_state` 0x04 → `device_state_transition` 0x18
+        /// (`sks_keybag::KBC_*`, VU `~/hv-capture-bit2` L679-L703). Une trame à la fois, écrite par l'espace utilisateur
+        /// (corps capturé, en-tête reconstruit), recontrôlée ici ; le handle rendu par le 0x03 est branché dans les
+        /// 0x0d / 0x05. FAIL-CLOSED : la 1re trame sans réponse PARAM 0 arrête la chaîne, et la passe de match est alors
+        /// REFUSÉE (`kbc_ok < KBC_STEPS`). Fin : jalon « LOCKSTATE T3 » (dernière notif lockState uid 501, TYPE et PARAM ;
+        /// attendu PARAM 0x02). Un SAVE xART pendant la chaîne → Halt (allow_xart_save_ack=0 exigé au probe).
+        #[inline(never)]
+        fn run_keybag_chain(&self, core: &mut MutexGuard<'_, Core>) {
+            // 1. Attendre le 0x71 (si bit2_steps bit1) : la chaîne vient APRÈS lui, comme sous macOS.
+            if biolockout_step_enabled() {
+                let t0 = Instant::<Monotonic>::now();
+                while !core.relay.bl_done {
+                    if core.state != State::Running {
+                        return;
+                    }
+                    if t0.elapsed().as_millis() >= SBIO_WAIT_MAX_MS {
+                        dev_err!(self.dev, "chaîne keybag : 0x71 jamais acquitté en {} ms : chaîne NON lancée, passe de match refusée\n", SBIO_WAIT_MAX_MS);
+                        self.kbc_close(core, "0x71 jamais acquitté");
+                        return;
+                    }
+                    if let CondVarTimeoutResult::Signal { .. } = self.cv.wait_interruptible_timeout(core, msecs_to_jiffies(SBIO_POLL_MS)) {
+                        self.kbc_close(core, "signal pendant l'attente du 0x71");
+                        return;
+                    }
+                }
+            }
+            let Some(bufs) = self.ks_ool.as_ref() else {
+                self.kbc_close(core, "tampons OOL keystore absents");
+                return;
+            };
+            if !core.se_accepted_ok || !core.ks_open[KS_SKS] {
+                self.kbc_close(core, "set_env non ACCEPTÉ ou EP 0x12 non ouvert");
+                return;
+            }
+            // 2. Les 5 trames. Compteur de transaction : getcap 1, set_env 2, [0x32 = 3 s'il a été émis], puis la chaîne.
+            let base: u8 = if core.media_sent { 4 } else { 3 };
+            dev_info!(self.dev, "chaîne keybag (mk25) : lancement APRÈS le 0x71 ; 5 trames 0x03 0x0d 0x05 0x04 0x18, TYPE {}..{}, arrêt à la 1re PARAM ≠ 0\n", base, base + sks_keybag::KBC_STEPS as u8 - 1);
+            for idx in 0..sks_keybag::KBC_STEPS {
+                match self.kbc_step(core, idx, base + idx as u8, &bufs[KS_SKS].0) {
+                    Ok(true) => core.kbc_ok = idx + 1,
+                    Ok(false) => break,
+                    Err(_) => {
+                        // Halted (A12 relu ≠ requête, état ≠ Running…) : rien de plus n'est envoyé.
+                        break;
+                    }
+                }
+            }
+            // 3. Jalon T3, puis décision de la porte de match.
+            if core.state == State::Running {
+                self.bit2_settle(core, BIT2_SETTLE_MS);
+            }
+            match core.relay.lock501 {
+                Some(ls) => dev_info!(
+                    self.dev,
+                    "LOCKSTATE T3 (après la chaîne keybag, {}/{} trames ACCEPTÉES{}) : dernière notif EP 0x08 TAG 0x01 uid 0x1f5 = TYPE {:#04x} PARAM {:#04x} (mot {:#06x}) → bit 0x0200 = {} (attendu PARAM 0x02), bit2 = {} ; {} notif(s) uid 501 depuis le début\n",
+                    core.kbc_ok, sks_keybag::KBC_STEPS,
+                    if core.kbc_unlock.is_some() { ", notif déverrouillage EP 0x12 VUE" } else { ", AUCUNE notif déverrouillage EP 0x12" },
+                    ls & 0xff, ls >> 8, ls, u8::from(ls & LOCK_KEYBAG_OPEN != 0), u8::from(ls as u8 & LOCK_BIT2 != 0), core.relay.lock501_n
+                ),
+                None => dev_info!(self.dev, "LOCKSTATE T3 (après la chaîne keybag, {}/{} trames ACCEPTÉES) : AUCUNE notif lockState uid 501 reçue\n", core.kbc_ok, sks_keybag::KBC_STEPS),
+            }
+            let why = if core.kbc_ok == sks_keybag::KBC_STEPS { "5 trames ACCEPTÉES" } else { "chaîne arrêtée (fail-closed)" };
+            self.kbc_close(core, why);
+        }
+
+        /// Clôt la chaîne keybag : les trames non jouées reçoivent le verdict NON ENVOYÉ, /dev/sep_sks devient lisible,
+        /// et la porte de match est décidée (`kbc_ok == KBC_STEPS` → ouverte ; sinon REFUSÉE). Idempotent.
+        fn kbc_close(&self, core: &mut Core, why: &str) {
+            if core.kbc_done {
+                return;
+            }
+            for i in core.kbc_ok..sks_keybag::KBC_STEPS {
+                if core.kbc_out[i][..4] != sks_ipc::OUT_MAGIC {
+                    core.kbc_out[i] = sks_ipc::encode_outcome(sks_ipc::OUT_NOT_SENT, 0, &[0; sks_ipc::OUT_SNAP]);
+                }
+            }
+            core.kbc = KbcPhase::Done;
+            core.kbc_done = true;
+            if core.kbc_ok == sks_keybag::KBC_STEPS {
+                dev_info!(self.dev, "CHAÎNE KEYBAG : TERMINÉE ({}) ; la porte de match est maintenant ouverte\n", why);
+            } else {
+                dev_warn!(self.dev, "CHAÎNE KEYBAG : ARRÊT ({} ; {}/{} trames ACCEPTÉES) ; passe de match REFUSÉE (fail-closed)\n", why, core.kbc_ok, sks_keybag::KBC_STEPS);
+            }
+            self.cv.notify_all();
+        }
+
+        /// Une trame de la chaîne keybag : attend l'écriture de /dev/sep_sks, recontrôle (`check_kbc_frame`), branche le
+        /// handle du 0x03 (0x0d / 0x05), copie dans A12 et relit, envoie LE mot, écoute la réponse appariée. `Ok(true)`
+        /// = PARAM 0 ; `Ok(false)` = pas de requête, silence ou PARAM ≠ 0 (verdict journalisé, chaîne à arrêter) ;
+        /// `Err` = Halted. B12 n'est JAMAIS journalisé (résumé caviardé à la réception).
+        #[inline(never)]
+        fn kbc_step(&self, core: &mut MutexGuard<'_, Core>, idx: usize, txn: u8, a12: &Ool) -> Result<bool> {
+            let name = sks_keybag::KBC_NAMES[idx];
+            let op = sks_keybag::KBC_OPS[idx];
+            core.kbc_idx = idx;
+            core.kbc_txn = txn;
+            core.kbc_reply = None;
+            core.kbc_rx_after = 0;
+            core.kbc_snap = [0; sks_ipc::OUT_SNAP];
+            core.kbc = KbcPhase::WaitReq;
+            self.cv.notify_all();
+            dev_info!(self.dev, "sks chaîne keybag #{} {} ({:#04x}) : /dev/sep_sks attend la requête ({} ms max)\n", idx, name, op, KS_REQ_WAIT_MS);
+            let t0 = Instant::<Monotonic>::now();
+            while core.kbc == KbcPhase::WaitReq {
+                if core.state != State::Running {
+                    return Err(EIO);
+                }
+                if t0.elapsed().as_millis() >= KS_REQ_WAIT_MS {
+                    dev_info!(self.dev, "VERDICT sks chaîne keybag #{} {} ({:#04x}) : NON ENVOYÉ (aucune requête valide en {} ms)\n", idx, name, op, KS_REQ_WAIT_MS);
+                    core.kbc_out[idx] = sks_ipc::encode_outcome(sks_ipc::OUT_NOT_SENT, 0, &[0; sks_ipc::OUT_SNAP]);
+                    core.kbc = KbcPhase::Done;
+                    return Ok(false);
+                }
+                if let CondVarTimeoutResult::Signal { .. } = self.cv.wait_interruptible_timeout(core, msecs_to_jiffies(SBIO_POLL_MS)) {
+                    dev_warn!(self.dev, "signal pendant l'attente de la chaîne keybag #{} : rien envoyé à 0x12\n", idx);
+                    core.kbc_out[idx] = sks_ipc::encode_outcome(sks_ipc::OUT_NOT_SENT, 0, &[0; sks_ipc::OUT_SNAP]);
+                    core.kbc = KbcPhase::Done;
+                    return Ok(false);
+                }
+            }
+            if core.kbc != KbcPhase::ReqReady {
+                return Err(EIO);
+            }
+            let n = core.kbc_len;
+            // La trame reste dans `core.kbc_req` (pas de copie sur la pile noyau : 0x800 o). Handle du 0x03 branché par
+            // le noyau dans @0x60 des 0x0d / 0x05 (jamais inventé), condensé recalculé.
+            let loaded = if idx == 1 || idx == 2 {
+                let Some(h) = core.kbc_handle else {
+                    self.halt(core, "chaîne keybag : handle de load_keybag absent au moment de le brancher (bug)", None);
+                    return Err(EIO);
+                };
+                sks_keybag::finalize_kbc_frame(idx, &mut core.kbc_req[..n], h);
+                Some(h)
+            } else {
+                None
+            };
+            let session = if idx == 0 { None } else { core.kbc_y };
+            let f = match sks_keybag::check_kbc_frame(idx, &core.kbc_req[..n], LOCK_UID_501, session, loaded) {
+                Ok(f) => f,
+                Err(_) => {
+                    self.halt(core, "chaîne keybag : trame invalide au moment de l'envoi (bug)", None);
+                    return Err(EIO);
+                }
+            };
+            if a12.len() < n {
+                return Err(EINVAL);
+            }
+            // SAFETY: cf. `sks_imp_lkb_run` ; on écrit puis relit `n <= a12.len()` octets (contrôlé ci-dessus) ; les
+            // transactions précédentes ont répondu ; seul ce fil écrit A12, sous `core`. La relecture est comparée
+            // octet par octet à la trame validée (égalité ⇒ la trame dans A12 passe la même porte).
+            let same = unsafe {
+                let dst = a12.as_mut_ptr().cast::<u8>();
+                core::ptr::copy_nonoverlapping(core.kbc_req.as_ptr(), dst, n);
+                let mut same = true;
+                for (i, x) in core.kbc_req[..n].iter().enumerate() {
+                    same &= core::ptr::read_volatile(dst.add(i)) == *x;
+                }
+                same
+            };
+            if !same {
+                self.halt(core, "A12 relu ≠ trame de la chaîne keybag validée", None);
+                return Err(EIO);
+            }
+            let word = sks_keybag::kbc_word(idx, txn, n);
+            dma_wmb();
+            core.kbc_gate[idx].arm(word);
+            self.send_running(core, word, "sks chaîne keybag")?;
+            core.kbc = KbcPhase::Sent;
+            dev_info!(
+                self.dev,
+                "sks chaîne keybag #{} {} > EP 0x12 TAG {:#04x} TYPE {:#04x} PARAM 0x00 DATA {:#010x} ; A12 = {:#x} o (u64 @0x58 {:#018x}{}, en-tête reconstruit + condensé v2, corps rejoué NON journalisé) ; aucun autre mot vers 0x12\n",
+                idx, name, op, txn, (n as u32) << 16, n, f.session_y,
+                if loaded.is_some() { ", handle du 0x03 branché @0x60" } else { "" }
+            );
+            let t0 = Instant::<Monotonic>::now();
+            while t0.elapsed().as_millis() < KS_LISTEN_MS && core.state == State::Running && core.kbc_reply.is_none() {
+                if let CondVarTimeoutResult::Signal { .. } = self.cv.wait_interruptible_timeout(core, msecs_to_jiffies(SBIO_POLL_MS)) {
+                    dev_warn!(self.dev, "signal pendant l'écoute de la chaîne keybag #{} : écoute écourtée\n", idx);
+                    break;
+                }
+            }
+            if core.state != State::Running {
+                // Halted pendant l'écoute (ex. SAVE xART avec save_ack=0) : verdict SILENCE, plus rien n'est envoyé.
+                core.kbc_out[idx] = sks_ipc::encode_outcome(sks_ipc::OUT_SILENCE, 0, &[0; sks_ipc::OUT_SNAP]);
+                dev_warn!(self.dev, "VERDICT sks chaîne keybag #{} {} ({:#04x}) : INTERROMPU (état {:?} pendant l'écoute ; SAVE xART ?)\n", idx, name, op, core.state);
+                return Err(EIO);
+            }
+            core.kbc = KbcPhase::Done;
+            let Some(raw) = core.kbc_reply else {
+                core.kbc_out[idx] = sks_ipc::encode_outcome(sks_ipc::OUT_SILENCE, 0, &[0; sks_ipc::OUT_SNAP]);
+                dev_info!(self.dev, "VERDICT sks chaîne keybag #{} {} ({:#04x}) : SILENCE (aucune réponse appariée TAG {:#04x} / TYPE {:#04x} en {} ms ; {} mot(s) 0x12 après)\n", idx, name, op, op | 0x80, txn, KS_LISTEN_MS, core.kbc_rx_after);
+                return Ok(false);
+            };
+            core.kbc_out[idx] = sks_ipc::encode_outcome(sks_ipc::OUT_REPLIED, raw, &core.kbc_snap);
+            let w = Word::decode(raw);
+            let rw = sks_keybag::reply_word(&w);
+            if rw.status != 0 {
+                dev_info!(self.dev, "VERDICT sks chaîne keybag #{} {} ({:#04x}) : REFUS (PARAM {} ≠ 0 ; TAG {:#04x}) : {:#018x}\n", idx, name, op, rw.status, w.tag, raw);
+                return Ok(false);
+            }
+            if idx == 0 {
+                // Seule lecture de la réponse par le noyau : le handle de chaînage (+0x58), déjà relevé à la réception.
+                let Some(h) = sks_keybag::RedactedReply::decode(&core.kbc_snap).and_then(|r| r.handle) else {
+                    dev_info!(self.dev, "VERDICT sks chaîne keybag #0 load_keybag (0x03) : PARAM 0 mais réponse trop courte pour porter un handle (+0x58) : chaîne arrêtée : {:#018x}\n", raw);
+                    return Ok(false);
+                };
+                core.kbc_handle = Some(h);
+                core.kbc_y = Some(f.session_y);
+                dev_info!(self.dev, "VERDICT sks chaîne keybag #0 load_keybag (0x03) : ACCEPTÉ (PARAM 0), handle chargé = {:#010x} (macOS : 1) : {:#018x}\n", h, raw);
+            } else {
+                dev_info!(self.dev, "VERDICT sks chaîne keybag #{} {} ({:#04x}) : ACCEPTÉ (PARAM 0 ; TAG {:#04x}) : {:#018x}\n", idx, name, op, w.tag, raw);
+            }
+            Ok(true)
         }
 
         /// Attente passive bornée (`ms`), `core` relâché pendant l'attente : laisse le work journaliser les notifications
@@ -3179,10 +3544,10 @@ mod drv {
         /// allow_sks=24 : jalon de lecture de bit2 (T0/T1/T2) — dernière notif lockState uid 501 reçue à cet instant.
         fn log_bit2(&self, core: &Core, t: &str, what: &str) {
             match core.relay.lock501 {
-                Some(ty) => dev_info!(
+                Some(ls) => dev_info!(
                     self.dev,
-                    "BIT2 {} ({}) : lockState uid 501 = TYPE {:#04x} → bit2 = {} ({} notif(s) uid 501 depuis le début)\n",
-                    t, what, ty, u8::from(ty & LOCK_BIT2 != 0), core.relay.lock501_n
+                    "BIT2 {} ({}) : lockState uid 501 = TYPE {:#04x} PARAM {:#04x} (mot {:#06x}) → bit2 = {}, bit 0x0200 = {} ({} notif(s) uid 501 depuis le début)\n",
+                    t, what, ls & 0xff, ls >> 8, ls, u8::from(ls as u8 & LOCK_BIT2 != 0), u8::from(ls & LOCK_KEYBAG_OPEN != 0), core.relay.lock501_n
                 ),
                 None => dev_info!(self.dev, "BIT2 {} ({}) : AUCUNE notif lockState uid 501 reçue jusqu'ici\n", t, what),
             }
@@ -3961,13 +4326,13 @@ mod drv {
                 if core.sks_imp_lkb_rx_after != seen && dumps < KS_DUMP_LIMIT {
                     seen = core.sks_imp_lkb_rx_after;
                     dumps += 1;
-                    self.dump_ool(b12, "B12 après un mot (load_keybag import)", "sks ");
+                    dev_info!(self.dev, "sks load_keybag import : {} mot(s) 0x12 reçu(s) depuis l'envoi (B12 NON journalisé : ligne rouge secret)\n", seen);
                 }
             }
             if core.state != State::Running {
                 return Err(EIO);
             }
-            self.dump_ool(b12, "B12 en fin d'écoute (load_keybag import)", "sks ");
+            let _ = b12; // B12 jamais journalisé (réponse EP 0x12 pouvant porter une clé) : résumé caviardé à la réception.
             self.sks_imp_lkb_finish(core);
             Ok(())
         }
@@ -3996,7 +4361,7 @@ mod drv {
                     if rw.status != 0 {
                         dev_info!(self.dev, "VERDICT sks load_keybag (import) : REFUS (PARAM {} ≠ 0 ; le SEP refuse le keybag disque macOS en session native ; TAG {:#04x}) : {:#018x}\n", rw.status, w.tag, raw);
                     } else {
-                        let handle = sks_keybag::import_reply_handle(&core.sks_imp_lkb_snap).unwrap_or(0);
+                        let handle = sks_keybag::RedactedReply::decode(&core.sks_imp_lkb_snap).and_then(|r| r.handle).unwrap_or(0);
                         core.imp_lkb_replied_ok = true;
                         core.imp_handle = handle;
                         dev_info!(self.dev, "VERDICT sks load_keybag (import) : CHARGÉ handle={:#010x} (PARAM 0 ; lu OOL B +0x58, grandeur INCONNUE §15.9 ; TAG {:#04x}) : {:#018x}\n", handle, w.tag, raw);
@@ -4087,13 +4452,13 @@ mod drv {
                 if core.sks_fv_rx_after != seen && dumps < KS_DUMP_LIMIT {
                     seen = core.sks_fv_rx_after;
                     dumps += 1;
-                    self.dump_ool(b12, "B12 après un mot (fv_unwrap_vek)", "sks ");
+                    dev_info!(self.dev, "sks fv_unwrap_vek : {} mot(s) 0x12 reçu(s) depuis l'envoi (B12 NON journalisé : ligne rouge secret)\n", seen);
                 }
             }
             if core.state != State::Running {
                 return Err(EIO);
             }
-            self.dump_ool(b12, "B12 en fin d'écoute (fv_unwrap_vek)", "sks ");
+            let _ = b12; // B12 jamais journalisé (réponse EP 0x12 pouvant porter une clé) : résumé caviardé à la réception.
             self.sks_fv_finish(core);
             Ok(())
         }
@@ -4246,6 +4611,7 @@ mod drv {
                 (true, Some(r)) => (sks_ipc::OUT_REPLIED, r),
             };
             core.media_out = sks_ipc::encode_outcome(kind, raw, &core.sks_media_snap);
+            core.media_sent = sent;
             core.sks_media = MediaPhase::Done;
             match kind {
                 sks_ipc::OUT_NOT_SENT => dev_info!(self.dev, "VERDICT sks unwrap_media_key : NON ENVOYÉ (set_env non ACCEPTÉ, ou requête manquante)\n"),
@@ -6201,9 +6567,36 @@ mod drv {
                 self.cv.notify_all();
                 return Ok(());
             }
+            // allow_sks=25 (match_variant bit4) : la trame COURANTE de la chaîne keybag — routée par PHASE (longueurs
+            // 0x630/0x6c/0x64/0x6c/0x7c), validée par `check_kbc_frame` pour le rang attendu (ordre imposé, uid 501
+            // épinglé, u64 @0x58 identique à la 1re trame, handle @0x60 = placeholder 0). Ne devient WaitReq qu'APRÈS le 0x71.
+            if kbchain_enabled() && core.kbc == KbcPhase::WaitReq {
+                let idx = core.kbc_idx;
+                let session = if idx == 0 { None } else { core.kbc_y };
+                let f = match sks_keybag::check_kbc_frame(idx, req, LOCK_UID_501, session, None) {
+                    Ok(f) => f,
+                    Err(e) => {
+                        dev_err!(self.dev, "sks chaîne keybag #{} : requête refusée par la porte ({}) : rien envoyé\n", idx, why(&e));
+                        return Err(EINVAL);
+                    }
+                };
+                core.kbc_req[..n].copy_from_slice(req);
+                core.kbc_len = n;
+                core.kbc = KbcPhase::ReqReady;
+                dev_info!(self.dev, "sks chaîne keybag #{} {} : requête acceptée ({:#x} o ; u64 @0x58 {:#018x} ; horodatage {} µs ; corps NON journalisé)\n", idx, sks_keybag::KBC_NAMES[idx], n, f.session_y, f.fields.ts_us);
+                self.cv.notify_all();
+                return Ok(());
+            }
+            // allow_sks=25 avec chaîne keybag : un corps 0x32 arrivé alors que l'étape media-key est close (0x32 SAUTÉ
+            // ou déjà joué) n'est plus attendu — EALREADY, comme en 24 — même si la chaîne, elle, reste à venir.
+            if kbchain_enabled() && n == sks_keybag::MK_LEN && core.sks_media == MediaPhase::Done {
+                return Err(EALREADY);
+            }
             // Aucune phase n'attend cette écriture : voie finie (EALREADY) ou encore en route (EAGAIN). La phase finale est
-            // make_system (J16) ou change_lock_state (J19) ou fv_unwrap_vek (J29).
-            let finished = if mediakey_level() { core.sks_media == MediaPhase::Done } else if import_level() { core.sks_fv == FvPhase::Done } else if roundtrip_level() { core.sks_kcu == KcuPhase::Done } else if kcwrap_level() { core.sks_kcw == KcwPhase::Done } else if enroll_level() || setpass_level() { core.sks_vs == VsPhase::Done } else if sks_unlock_level() { core.sks_cls == ClsPhase::Done } else { core.sks_mskb == MskbPhase::Done };
+            // make_system (J16) ou change_lock_state (J19) ou fv_unwrap_vek (J29) ou la chaîne keybag (mk25).
+            let finished = if kbchain_enabled() {
+                core.kbc_done
+            } else if mediakey_level() { core.sks_media == MediaPhase::Done } else if import_level() { core.sks_fv == FvPhase::Done } else if roundtrip_level() { core.sks_kcu == KcuPhase::Done } else if kcwrap_level() { core.sks_kcw == KcwPhase::Done } else if enroll_level() || setpass_level() { core.sks_vs == VsPhase::Done } else if sks_unlock_level() { core.sks_cls == ClsPhase::Done } else { core.sks_mskb == MskbPhase::Done };
             if finished {
                 Err(EALREADY)
             } else {
@@ -6292,7 +6685,8 @@ mod drv {
                 // 21 attend `sks_cls == Done` (unlock) ; 22 attend `sks_fv == Done` (import load_keybag+fv_unwrap) ; 24
                 // attend `sks_media == Done` (getcap/set_env/[0x32]) — ce qui ordonne aussi le 0x71 APRÈS T1.
                 while !(if mediakey_level() {
-                    core.sks_media == MediaPhase::Done
+                    // 24/25 : de plus, T1 doit avoir été échantillonné AVANT que le 0x71 (ou la passe) ne parte.
+                    core.sks_media == MediaPhase::Done && (!bit2_match_level() || core.bit2_t1_done)
                 } else if import_level() {
                     core.sks_fv == FvPhase::Done
                 } else {
@@ -6326,9 +6720,35 @@ mod drv {
                 return Err(EPERM);
             }
             let match_mode = !bl_window && param_allow_sbio_match() != 0 && core.relay.cat_done >= sbio_gate::CATACOMB_IMPORTS;
+            // allow_sks=25 (match_variant bit4) : la passe de match ne démarre qu'une fois la chaîne keybag close, et
+            // SEULEMENT si ses 5 trames ont été ACCEPTÉES. Sinon la commande est REFUSÉE sans rien envoyer (fail-closed ;
+            // pas de Halted : les verdicts de la chaîne restent lisibles sur /dev/sep_sks).
+            if match_mode && kbchain_enabled() {
+                let t0 = Instant::<Monotonic>::now();
+                while !core.kbc_done {
+                    if core.state != State::Running {
+                        return Err(EIO);
+                    }
+                    if t0.elapsed().as_millis() >= 2 * SBIO_WAIT_MAX_MS {
+                        self.halt(&mut core, "chaîne keybag non terminée : passe de match refusée", None);
+                        return Err(ETIMEDOUT);
+                    }
+                    if let CondVarTimeoutResult::Signal { .. } = self.cv.wait_interruptible_timeout(&mut core, msecs_to_jiffies(SBIO_POLL_MS)) {
+                        self.halt(&mut core, "signal pendant l'attente de la chaîne keybag", None);
+                        return Err(EINTR);
+                    }
+                }
+                if core.kbc_ok != sks_keybag::KBC_STEPS {
+                    dev_err!(self.dev, "sbio relais : commande {:#04x} REFUSÉE, rien envoyé : chaîne keybag arrêtée à {}/{} trames (fail-closed, pas de passe de match)\n", op, core.kbc_ok, sks_keybag::KBC_STEPS);
+                    return Err(EPERM);
+                }
+            }
             let catacomb = !bl_window && !match_mode && param_allow_catacomb() != 0 && core.relay.next >= sbio_gate::LIMIT_PASS2;
             let gated = if bl_window {
                 sbio_gate::check_biolockout(core.relay.bl_done, op, payload)
+            } else if match_mode && mk25_level() {
+                // allow_sks=25 : 0x06 EXACTEMENT de la forme déclarée par match_variant (token-less), 0x28 sauté si bit3.
+                sbio_gate::check_match_v(core.relay.match_next, op, payload, LOCK_UID_501, &match_variant())
             } else if match_mode {
                 sbio_gate::check_match(core.relay.match_next, op, payload)
             } else if catacomb {
@@ -7220,8 +7640,10 @@ mod drv {
                 9 | 18 => 5,
                 // J29 (19) / J34 (22) = getcap, set_env, load_keybag (import), fv_unwrap_vek = 4 records (distinct layout from 5/7).
                 5 | 7 | 19 | 22 => 4,
+                // allow_sks=25 avec chaîne keybag (match_variant bit4) = les 3 de 24 + 5 trames = 8 records.
+                25 if kbchain_enabled() => 3 + sks_keybag::KBC_STEPS,
                 // allow_sks=23 (media-key) = getcap, set_env, unwrap_media_key = 3 records.
-                4 | 6 | 23 | 24 => 3,
+                4 | 6 | 23 | 24 | 25 => 3,
                 3 => 2,
                 _ => 1,
             };
@@ -7243,7 +7665,8 @@ mod drv {
                     10 | 11 | 17 | 20 | 21 => core.sks_cls == ClsPhase::Done,
                     5..=7 | 9 => core.sks_mskb == MskbPhase::Done,
                     4 => core.sks_ndk == NdkPhase::Done,
-                    23 | 24 => core.sks_media == MediaPhase::Done,
+                    25 if kbchain_enabled() => core.sks_media == MediaPhase::Done && core.kbc_done,
+                    23 | 24 | 25 => core.sks_media == MediaPhase::Done,
                     3 => core.sks_se == SePhase::Done,
                     _ => core.sks_gc == GcPhase::Done,
                 };
@@ -7265,6 +7688,12 @@ mod drv {
                     if mediakey_level() {
                         rec[sks_ipc::OUT_SIZE * 2..sks_ipc::OUT_SIZE * 3].copy_from_slice(&core.media_out);
                     }
+                    // allow_sks=25 avec chaîne keybag : enregistrements 3..8 = les 5 trames (réponses CAVIARDÉES).
+                    if kbchain_enabled() && records == 3 + sks_keybag::KBC_STEPS {
+                        for i in 0..sks_keybag::KBC_STEPS {
+                            rec[sks_ipc::OUT_SIZE * (3 + i)..sks_ipc::OUT_SIZE * (4 + i)].copy_from_slice(&core.kbc_out[i]);
+                        }
+                    }
                     if records == 4 && import_level() {
                         // J29 (allow_sks=19) : 3e = load_keybag (import), 4e = fv_unwrap_vek.
                         rec[sks_ipc::OUT_SIZE * 2..sks_ipc::OUT_SIZE * 3].copy_from_slice(&core.imp_lkb_out);
@@ -7284,7 +7713,7 @@ mod drv {
                     }
                     // J16/J19 (allow_sks=9/10/11) : getcap, set_env, create_keybag, copy_keybag, make_system (records 0..5),
                     // puis pour J19 change_lock_state (A1) ou change_secret + change_lock_state (A2).
-                    if records >= 5 && !setpass_level() {
+                    if records >= 5 && !setpass_level() && !mk25_level() {
                         rec[sks_ipc::OUT_SIZE * 2..sks_ipc::OUT_SIZE * 3].copy_from_slice(&core.ckb_out);
                         rec[sks_ipc::OUT_SIZE * 3..sks_ipc::OUT_SIZE * 4].copy_from_slice(&core.copy_out);
                         rec[sks_ipc::OUT_SIZE * 4..sks_ipc::OUT_SIZE * 5].copy_from_slice(&core.mskb_out);
@@ -7312,7 +7741,7 @@ mod drv {
                             rec[sks_ipc::OUT_SIZE * 6..sks_ipc::OUT_SIZE * 7].copy_from_slice(&core.cls_out);
                         }
                     }
-                    if records == 8 {
+                    if records == 8 && !mk25_level() {
                         if param_allow_sks() == 16 {
                             // J25 (allow_sks=16) : PAS de change_secret. 6e = change_lock_state (A1), 7e = kc_wrap, 8e = kc_unwrap.
                             rec[sks_ipc::OUT_SIZE * 5..sks_ipc::OUT_SIZE * 6].copy_from_slice(&core.cls_out);
@@ -7369,7 +7798,8 @@ mod drv {
                 19 | 22 => true,
                 // allow_sks=23 (media-key): writes getcap (0x64), set_env (0x470), unwrap_media_key (0x94), all phase-routed
                 // through `sks_submit_identity` (like import), so set_env and the 0x32 body are accepted in mode 23.
-                23 | 24 => true,
+                // allow_sks=25 : comme 24, plus (match_variant bit4) les 5 trames de la chaîne keybag, routées par phase.
+                23 | 24 | 25 => true,
                 _ => false,
             };
             let getcap = n == sks_ipc::GETCAP_LEN && !sks_full_identity();
@@ -7544,6 +7974,7 @@ mod drv {
                                 // moment. Échec de création → le fil du probe n'aura aucune requête : rien envoyé à 0x12.
                                 if param_allow_sks() >= 2 {
                                     let tool = match param_allow_sks() {
+                                        25 => "sks_setenv run --mediakey-file … [--chain-frame ×5] (allow_sks=25 : niveau 24 + variantes match_variant ; cf. pending/mk25_match_variants_go.sh)",
                                         24 => "sks_setenv run --mediakey-file … (allow_sks=24 : catacombe T0, puis getcap/set_env/[0x32 si bit2_steps bit0] T1, puis [0x71 si bit2_steps bit1] T2 via sbiod --upto bit2-match, puis passe de match)",
                                         23 => "sks_setenv run --mediakey-file … (allow_sks=23 : sonde media-key, getcap/set_env/0x32 après 2 passes capteur)",
                                         22 => "sks_setenv run --enroll-import --lkb-file … --fv-file … (J34 : MÊME passe de match que 21, mais la chaîne EP 0x12 DIFFÉRÉE IMPORTE le vrai keybag/escrow macOS 13.5 — load_keybag + fv_unwrap_vek — au lieu de l'identité ; sepd sert l'époque macOS fraîche L5 ; sbiod --upto match-probe)",
@@ -7675,18 +8106,32 @@ mod drv {
             // allow_sks=24 (bit2 puis match, `pending/mk24_bit2_match_go.sh`) : relais capteur + 2 imports catacombe (T0) +
             // chaîne EP 0x12 différée getcap/set_env/[0x32] (T1) + [UN 0x71] (T2) + passe de match. EXIGE allow_catacomb=1
             // et allow_sbio_match=1 (sans eux la chaîne différée n'est jamais déclenchée). bit2_steps choisit 0x32/0x71.
-            let j24bit2_identity_plus_sensor = param_allow_sks() == 24
+            let j24bit2_identity_plus_sensor = matches!(param_allow_sks(), 24 | 25)
                 && param_allow_relay()
                 && param_sbio_params() == 3
                 && param_sbio_bio() == 0
                 && param_allow_catacomb() == 1
                 && param_allow_sbio_match() == 1;
-            if param_bit2_steps() > (BIT2_STEP_MEDIAKEY | BIT2_STEP_BIOLOCKOUT) || (param_bit2_steps() != 0 && param_allow_sks() != 24) {
-                dev_err!(pdev, "bit2_steps vaut 0..3 et n'est admis qu'avec allow_sks=24 : refus\n");
+            if param_bit2_steps() > (BIT2_STEP_MEDIAKEY | BIT2_STEP_BIOLOCKOUT) || (param_bit2_steps() != 0 && !matches!(param_allow_sks(), 24 | 25)) {
+                dev_err!(pdev, "bit2_steps vaut 0..3 et n'est admis qu'avec allow_sks=24 ou 25 : refus\n");
                 return Err(EINVAL);
             }
-            if param_allow_sks() > 24
-                || (param_allow_sks() == 24 && !j24bit2_identity_plus_sensor)
+            // allow_sks=25 (mk25) : variantes déclarées par match_variant. Bits inconnus, ou postpone + ForUnlock (forme
+            // que le kext ne produit jamais) → refus. Hors niveau 25, match_variant doit valoir 0. Et save_ack=0 est
+            // OBLIGATOIRE en 25 : un SAVE xART doit donner un Halt, jamais un ACK (J32 avait fini sur un SAVE master).
+            if (param_match_variant() != 0 && param_allow_sks() != 25)
+                || param_match_variant() & !sbio_gate::MV_ALL != 0
+                || sbio_gate::MatchVariant::from_bits(param_match_variant()).is_none()
+            {
+                dev_err!(pdev, "match_variant : bits 0..4 seulement, bit0 et bit2 exclusifs, et admis seulement avec allow_sks=25 : refus\n");
+                return Err(EINVAL);
+            }
+            if param_allow_sks() == 25 && param_allow_save_ack() {
+                dev_err!(pdev, "allow_sks=25 exige allow_xart_save_ack=0 (un SAVE xART doit Halter) : refus\n");
+                return Err(EINVAL);
+            }
+            if param_allow_sks() > 25
+                || (matches!(param_allow_sks(), 24 | 25) && !j24bit2_identity_plus_sensor)
                 || (param_allow_sks() == 17 && !j26_identity_plus_sensor)
                 || (param_allow_sks() == 20 && !j20match_identity_plus_sensor)
                 || (param_allow_sks() == 21 && !j32_identity_plus_sensor)
@@ -7698,7 +8143,7 @@ mod drv {
                         || (param_sbio_bio() != 0 && !j18_enroll_probe && !j26_enroll_probe)
                         || (param_allow_relay() && !j17_identity_plus_sensor && !j26_identity_plus_sensor && !j20match_identity_plus_sensor && !j32_identity_plus_sensor && !j34match_identity_plus_sensor && !j23mediakey_identity_plus_sensor && !j24bit2_identity_plus_sensor)))
             {
-                dev_err!(pdev, "allow_sks vaut 0..24 (24 = bit2 puis match : +allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=0 allow_catacomb=1 allow_sbio_match=1) ; allow_sks>=1 exige allow_sbio=1, sbio_open=1, allow_sbio_relay=0 (sauf J17 : +allow_sbio_relay=1 allow_sbio_params=3 ; J18 : +allow_sbio_bio=1 ; J26 allow_sks=17 : +allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=2, sonde d'enrôlement sous keybag déverrouillé ; J-match allow_sks=20 : +allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=0 allow_catacomb=1 allow_sbio_match=1, unlock natif PUIS passe de match ; J32 allow_sks=21 : mêmes exigences que 20, mais catacombe PUIS unlock PUIS match ; J34 allow_sks=22 : mêmes exigences que 21, mais IMPORT du vrai keybag/escrow macOS différé PUIS match ; allow_sks=23 (sonde bit2 media-key) : +allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=0 allow_catacomb=0 allow_sbio_match=0, chaîne EP 0x12 différée 0x44/0x32 SANS catacombe ni match ; J19 allow_sks=10/11, J20-A allow_sks=12, J21 phase 1 allow_sks=13, J22 allow_sks=14, J24 allow_sks=15, J25 allow_sks=16, J27 allow_sks=18, J29 allow_sks=19 : relais/bio TOUJOURS interdits) : refus\n");
+                dev_err!(pdev, "allow_sks vaut 0..25 (24 = bit2 puis match, 25 = 24 + variantes match_variant, save_ack=0 obligatoire : +allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=0 allow_catacomb=1 allow_sbio_match=1) ; allow_sks>=1 exige allow_sbio=1, sbio_open=1, allow_sbio_relay=0 (sauf J17 : +allow_sbio_relay=1 allow_sbio_params=3 ; J18 : +allow_sbio_bio=1 ; J26 allow_sks=17 : +allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=2, sonde d'enrôlement sous keybag déverrouillé ; J-match allow_sks=20 : +allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=0 allow_catacomb=1 allow_sbio_match=1, unlock natif PUIS passe de match ; J32 allow_sks=21 : mêmes exigences que 20, mais catacombe PUIS unlock PUIS match ; J34 allow_sks=22 : mêmes exigences que 21, mais IMPORT du vrai keybag/escrow macOS différé PUIS match ; allow_sks=23 (sonde bit2 media-key) : +allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=0 allow_catacomb=0 allow_sbio_match=0, chaîne EP 0x12 différée 0x44/0x32 SANS catacombe ni match ; J19 allow_sks=10/11, J20-A allow_sks=12, J21 phase 1 allow_sks=13, J22 allow_sks=14, J24 allow_sks=15, J25 allow_sks=16, J27 allow_sks=18, J29 allow_sks=19 : relais/bio TOUJOURS interdits) : refus\n");
                 return Err(EINVAL);
             }
             if (param_allow_xart() && param_allow_boot() == 0)
@@ -7719,7 +8164,7 @@ mod drv {
                     && (param_sbio_params() != 3
                         || !param_allow_relay()
                         || param_sbio_bio() != 0
-                        || (param_allow_sks() != 0 && param_allow_sks() != 20 && param_allow_sks() != 21 && param_allow_sks() != 22 && param_allow_sks() != 24)))
+                        || (param_allow_sks() != 0 && param_allow_sks() != 20 && param_allow_sks() != 21 && param_allow_sks() != 22 && param_allow_sks() != 24 && param_allow_sks() != 25)))
                 || param_allow_sbio_match() > 1
                 || (param_allow_sbio_match() != 0 && param_allow_catacomb() == 0)
             {

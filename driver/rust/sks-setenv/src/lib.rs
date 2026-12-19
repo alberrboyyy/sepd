@@ -1068,14 +1068,38 @@ pub fn import_loadkeybag_verdict(rec: &[u8]) -> Result<(CreatekeybagVerdict, u64
             } else if rw.status != 0 {
                 CreatekeybagVerdict::Refus(format!("PARAM {} = statut signé ≠ 0 (le SEP refuse le keybag disque macOS en session native)", rw.status))
             } else {
-                match sks_keybag::import_reply_handle(&snap) {
-                    Ok(h) => CreatekeybagVerdict::Handle(h),
-                    Err(e) => CreatekeybagVerdict::Refus(format!("handle illisible à +0x58 : {e}")),
+                // Le noyau caviarde la réponse (ligne rouge secret) et ne laisse que le handle de chaînage ; un
+                // instantané brut (ancien .ko) est encore lu à +0x58 mais n'est plus jamais affiché ni écrit.
+                match sks_keybag::RedactedReply::decode(&snap) {
+                    Some(r) => match r.handle {
+                        Some(h) => CreatekeybagVerdict::Handle(h),
+                        None => CreatekeybagVerdict::Refus("PARAM 0 mais aucun handle dans le résumé caviardé".into()),
+                    },
+                    None => match sks_keybag::import_reply_handle(&snap) {
+                        Ok(h) => CreatekeybagVerdict::Handle(h),
+                        Err(e) => CreatekeybagVerdict::Refus(format!("handle illisible à +0x58 : {e}")),
+                    },
                 }
             }
         }
     };
     Ok((v, raw, snap))
+}
+
+/// Ligne de résumé d'une réponse EP 0x12 caviardée (jamais d'octets de réponse). Un instantané qui n'est pas le résumé
+/// du noyau n'est PAS affiché.
+pub fn describe_redacted(snap: &[u8]) -> String {
+    match sks_keybag::RedactedReply::decode(snap) {
+        Some(r) => format!(
+            "réponse B12 CAVIARDÉE : longueur déclarée {:#x}, {:#x} o lus, {} non nuls, sha256[0..8] {}{}\n",
+            r.declared,
+            r.len,
+            r.nonzero,
+            hex(&r.sha8),
+            r.handle.map(|h| format!(", handle de chaînage {h:#010x}")).unwrap_or_default()
+        ),
+        None => "réponse B12 NON affichée (instantané non caviardé par le noyau : ancien .ko ? — octets ignorés)\n".to_string(),
+    }
 }
 
 pub fn describe_import_loadkeybag_verdict(v: &CreatekeybagVerdict, raw: u64, snap: &[u8]) -> String {
@@ -1090,9 +1114,9 @@ pub fn describe_import_loadkeybag_verdict(v: &CreatekeybagVerdict, raw: u64, sna
             let _ = writeln!(s, "VERDICT sks load_keybag (import) : REFUS ({reason}) mot {raw:#018x}");
         }
     }
-    if !matches!(v, CreatekeybagVerdict::NotSent) {
-        s.push_str("instantané de B12 (0x80 o) :\n");
-        s.push_str(&dump(snap));
+    // LIGNE ROUGE SECRET : jamais d'octets de réponse EP 0x12 ici (résumé caviardé seulement).
+    if !matches!(v, CreatekeybagVerdict::NotSent | CreatekeybagVerdict::Silence) {
+        s.push_str(&describe_redacted(snap));
     }
     s
 }
@@ -1140,9 +1164,9 @@ pub fn describe_fv_unwrap_verdict(v: &FvUnwrapVerdict, raw: u64, snap: &[u8]) ->
             let _ = writeln!(s, "VERDICT sks fv_unwrap_vek : REFUS ({reason}) mot {raw:#018x}");
         }
     }
-    if !matches!(v, FvUnwrapVerdict::NotSent) {
-        s.push_str("instantané de B12 (0x80 o) :\n");
-        s.push_str(&dump(snap));
+    // LIGNE ROUGE SECRET : avec PARAM 0, B12 porte le VEK. Jamais d'octets de réponse ici (résumé caviardé seulement).
+    if !matches!(v, FvUnwrapVerdict::NotSent | FvUnwrapVerdict::Silence) {
+        s.push_str(&describe_redacted(snap));
     }
     s
 }
@@ -1221,6 +1245,69 @@ pub fn sanitize_media_record(rec: &mut [u8]) {
     }
 }
 
+// --- mk25 (allow_sks=25, match_variant bit4) : chaîne keybag de login rejouée — verdicts -----------------------------
+
+/// Verdict d'une trame de la chaîne keybag (`sks_keybag::KBC_*`). La réponse n'est jamais lue ici : PARAM + résumé.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChainVerdict {
+    NotSent,
+    Silence,
+    /// PARAM 0. `handle` = handle de chaînage rendu par le 0x03 (None pour les autres trames).
+    Accepted { handle: Option<u32> },
+    Refus(String),
+}
+
+/// `idx` = rang de la trame (0..KBC_STEPS). Le TYPE (compteur de transaction natif) n'est pas contrôlé ici : le noyau
+/// a déjà apparié la réponse ; on exige seulement EP 0x12 et TAG = op | 0x80.
+pub fn chain_verdict(rec: &[u8], idx: usize) -> Result<(ChainVerdict, u64, Vec<u8>), String> {
+    if idx >= sks_keybag::KBC_STEPS {
+        return Err(format!("chaîne keybag : rang {idx} hors bornes"));
+    }
+    let name = sks_keybag::KBC_NAMES[idx];
+    let (kind, raw, snap) = sks_ipc::decode_outcome(rec).map_err(|e| format!("enregistrement {name} illisible : {e}"))?;
+    let snap = snap.to_vec();
+    let v = match kind {
+        sks_ipc::OUT_NOT_SENT => ChainVerdict::NotSent,
+        sks_ipc::OUT_SILENCE => ChainVerdict::Silence,
+        _ => {
+            let w = Word::decode(raw);
+            let rw = sks_keybag::reply_word(&w);
+            if !sks_keybag::is_kbc_reply(&w, idx, w.ty) {
+                ChainVerdict::Refus(format!("mot {raw:#018x} non apparié (EP 0x12 / TAG {:#04x})", sks_keybag::KBC_OPS[idx] | 0x80))
+            } else if rw.status != 0 {
+                ChainVerdict::Refus(format!("PARAM {} = statut signé ≠ 0", rw.status))
+            } else {
+                ChainVerdict::Accepted { handle: sks_keybag::RedactedReply::decode(&snap).and_then(|r| r.handle) }
+            }
+        }
+    };
+    Ok((v, raw, snap))
+}
+
+pub fn describe_chain_verdict(idx: usize, v: &ChainVerdict, raw: u64, snap: &[u8]) -> String {
+    let name = sks_keybag::KBC_NAMES.get(idx).copied().unwrap_or("?");
+    let op = sks_keybag::KBC_OPS.get(idx).copied().unwrap_or(0);
+    let mut s = String::new();
+    match v {
+        ChainVerdict::NotSent => {
+            let _ = writeln!(s, "VERDICT chaîne keybag #{idx} {name} ({op:#04x}) : NON ENVOYÉ (trame précédente refusée, ou requête manquante)");
+        }
+        ChainVerdict::Silence => {
+            let _ = writeln!(s, "VERDICT chaîne keybag #{idx} {name} ({op:#04x}) : SILENCE (aucune réponse appariée)");
+        }
+        ChainVerdict::Accepted { .. } => {
+            let _ = writeln!(s, "VERDICT chaîne keybag #{idx} {name} ({op:#04x}) : ACCEPTÉ (PARAM 0) mot {raw:#018x}");
+        }
+        ChainVerdict::Refus(reason) => {
+            let _ = writeln!(s, "VERDICT chaîne keybag #{idx} {name} ({op:#04x}) : REFUS ({reason}) mot {raw:#018x}");
+        }
+    }
+    if matches!(v, ChainVerdict::Accepted { .. } | ChainVerdict::Refus(_)) {
+        s.push_str(&describe_redacted(snap));
+    }
+    s
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1250,6 +1337,56 @@ mod tests {
         let txt = describe_media_unwrap_verdict(&v, r, &snap);
         assert!(txt.contains("CAVIARDÉE") && txt.contains(&hex(&sum.sha8)));
         assert!(!txt.contains(&hex(&secret[..8])));
+    }
+
+    #[test]
+    fn import_and_chain_outcomes_never_show_reply_bytes() {
+        // Stand-in reply bytes (NOT a key).
+        let mut secret = [0u8; OUT_SNAP];
+        for (i, x) in secret.iter_mut().enumerate() {
+            *x = 0x90 ^ (i as u8).wrapping_mul(3);
+        }
+        secret[0x58..0x5c].copy_from_slice(&1u32.to_le_bytes());
+        // load_keybag (import) : résumé caviardé + handle de chaînage ; aucun dump.
+        let raw = Word::new(0x12, 0x83, 3, 0, 0x005c_0000).encode();
+        let sum = sks_keybag::redact_reply_with_handle(&secret[..0x5c], 0x5c);
+        let rec = encode_outcome(OUT_REPLIED, raw, &sum.encode());
+        let (v, r, snap) = import_loadkeybag_verdict(&rec).unwrap();
+        assert_eq!(v, CreatekeybagVerdict::Handle(1));
+        let txt = describe_import_loadkeybag_verdict(&v, r, &snap);
+        assert!(txt.contains("CAVIARDÉE") && txt.contains("handle de chaînage 0x00000001"));
+        assert!(!txt.contains("instantané") && !txt.contains(&hex(&secret[..8])));
+        // fv_unwrap_vek : ancien noyau (instantané brut) → assaini, rien d'affiché.
+        let raw = Word::new(0x12, 0xc1, 4, 0, 0x00a0_0000).encode();
+        let mut rec = encode_outcome(OUT_REPLIED, raw, &secret);
+        sanitize_media_record(&mut rec);
+        let (v, r, snap) = fv_unwrap_verdict(&rec).unwrap();
+        assert_eq!(v, FvUnwrapVerdict::Unwrapped);
+        let txt = describe_fv_unwrap_verdict(&v, r, &snap);
+        assert!(txt.contains("NON affichée") && !txt.contains(&hex(&secret[..4])));
+        // Même sans assainissement, un instantané brut n'est jamais imprimé.
+        let rec = encode_outcome(OUT_REPLIED, raw, &secret);
+        let (v, r, snap) = fv_unwrap_verdict(&rec).unwrap();
+        assert!(!describe_fv_unwrap_verdict(&v, r, &snap).contains(&hex(&secret[..4])));
+        // Chaîne keybag : PARAM 0 / PARAM ≠ 0 / silence / mauvais TAG, résumé seulement.
+        for idx in 0..sks_keybag::KBC_STEPS {
+            let tag = sks_keybag::KBC_OPS[idx] | 0x80;
+            let ok = Word::new(0x12, tag, 4 + idx as u8, 0, 0x0058_0000).encode();
+            let sum = if idx == 0 { sks_keybag::redact_reply_with_handle(&secret[..0x5c], 0x5c) } else { sks_keybag::redact_reply(&secret[..0x58], 0x58) };
+            let (v, r, snap) = chain_verdict(&encode_outcome(OUT_REPLIED, ok, &sum.encode()), idx).unwrap();
+            assert_eq!(v, ChainVerdict::Accepted { handle: if idx == 0 { Some(1) } else { None } });
+            let txt = describe_chain_verdict(idx, &v, r, &snap);
+            assert!(txt.contains("ACCEPTÉ") && txt.contains("CAVIARDÉE") && !txt.contains(&hex(&secret[..8])));
+            let ko = Word::new(0x12, tag, 4, 0xf5, 0).encode();
+            let (v, _, _) = chain_verdict(&encode_outcome(OUT_REPLIED, ko, &[0; OUT_SNAP]), idx).unwrap();
+            assert!(matches!(v, ChainVerdict::Refus(ref e) if e.contains("-11")));
+            let (v, _, _) = chain_verdict(&encode_outcome(OUT_SILENCE, 0, &[0; OUT_SNAP]), idx).unwrap();
+            assert_eq!(v, ChainVerdict::Silence);
+            let other = Word::new(0x12, 0xb2, 4, 0, 0).encode();
+            let (v, _, _) = chain_verdict(&encode_outcome(OUT_REPLIED, other, &[0; OUT_SNAP]), idx).unwrap();
+            assert!(matches!(v, ChainVerdict::Refus(_)));
+        }
+        assert!(chain_verdict(&encode_outcome(OUT_SILENCE, 0, &[0; OUT_SNAP]), 5).is_err());
     }
 
     #[test]
