@@ -355,3 +355,103 @@ corps auto-suffisant (handle@0x58 = mot `1` ; 20 o @0x38 = proc/cdhash de `_gen_
 DÉDUIT : -11 = refus SEP master-binding (même classe que load_keybag -11, §16) → chaîner load_keybag/fv_unwrap AVANT
 n'aide pas. Q3 (servir le master) = verrou 2, INCONNU hors-ligne ; tranché par §F.4 (époque cohérente, save_ack=0,
 sans doigt). Liens : §16 `sks_keybag_unlock.md`, `etat_des_lieux.md` §4, mémoire catacombe⇄époque.*
+
+---
+
+## §G (2026-12-19) — Corps fil `unwrap_media_key (0x32)` champ par champ ; -11 = `kIOReturnBadArgument` ; cause probable = u64 @0x58 = 0
+
+Agent reverseur (Opus, capstone, **hors-ligne, lecture seule**, 0 écriture SEP). `source: kext` = `macos/kernel.macho`
+(bundle `com.apple.driver.AppleSEPKeyStore`) ; adresses re-contrôlées dans `kernel.macho.13.5-xnu8796.141.3.bak`
+quand indiqué. Données comparées : 10 requêtes EP 0x12 macOS de `~/hv-capture-bit2/ool/` (8 × `0x32` + 2 × `0x44`,
+toutes acceptées PARAM 0), le corps offline `apfs-keybag-20261218-153900/unwrap_media_key_0x32_body.bin`, et **le corps
+réellement émis** `logs/20261219-004248_mk23-bit2-probe/sks_unwrap_media_key_request.bin`. Les 40 o de media-key
+enveloppée (@0x64) ne sont ni affichés ni recopiés ici ; seuls offsets/longueurs/constantes. Rien `vérifié`.
+**Complète et CORRIGE §F.2** (sens de -11) ; ne réécrit pas §F.
+
+### §G.0 VERDICT (en tête)
+1. **0x04-0x13 n'est PAS un MAC** : c'est `SHA-256(OOL[0x14 .. 0x94])` tronqué à 16 o, **sans clé**
+   (`__payload_hash` @`0xfffffe0009983560`). **VU deux fois** : au binaire (§1.6.3 de `sks_protocol.md`) **et sur les
+   données** — recalcul exact sur les 10 requêtes macOS capturées (10/10 concordent) et sur notre corps émis (concorde).
+   Varie à chaque message parce qu'il couvre l'horodatage. **Reconstructible : OUI** (déjà fait correctement).
+2. **0x2c n'est pas un handle validé** : c'est `proc_uniqueid(proc_self())` (u64) du processus appelant (VU,
+   `_gen_ipc_header` @`0xfffffe0009982cb0` → helper @`0xfffffe0009982d4c` → `_proc_uniqueid`). Les valeurs macOS
+   (0x01, 0x65, 0x6d, 0x148, 0x155…) sont des **uniqueid de processus** : même uniqueid ⇒ même cdhash @0x38 dans les
+   563 OOL de la capture (VU données). Rien n'indique que le SEP les valide (getcap/set_env natifs acceptés avec 0).
+3. **-11 (0xf5) = `kIOReturnBadArgument` (0xe00002c2)** — **VU** : table `_err_sks_to_aks` @`0xfffffe000996d568`
+   (table @`0xfffffe00074a6938`, indexée `code+0x25`, codes SEP -37..0), **appelée par le wrapper**
+   `AppleKeyStore::unwrap_media_key` @`0xfffffe0009961a6c` juste après le builder (`bl 0x996d568` @`…61b04`). Même
+   entrée en 13.5 (`_err_sks_to_aks` @`0xfffffe000995fa58`, table @`0xfffffe00074a1f48` : -11 → 0xe00002c2). Les usages
+   AP de -0xb dans le code AKS partagé vont dans le même sens : `_fv_import` (@`…9951c24`, ptr nul / longueur nulle /
+   tampon trop petit → -0xb) et `_encode_list_cstr_add_data` (@`…9984aa0`, clé > 0x7f → -0xb). **⇒ -11 = « argument
+   invalide », PAS « introuvable » (-3 → `kIOReturnNotFound` 0xe00002f0), PAS « erreur générique » (-1 → 0xe00002bc).**
+   Cela **affaiblit la lecture §F.2 « master mismatch »** : un échec d'intégrité/déballage n'a aucune raison d'être
+   classé « bad argument » (DÉDUIT ; le code exact émis par SEPOS sur un unwrap raté reste INCONNU).
+4. **Cause la plus probable du -11 natif : u64 @0x58 = 0** dans le corps **réellement émis** (macOS : **toujours 1**).
+   - VU (binaire) : `ctx+0x58` ← `x2` du builder `__ipc_unwrap_media_key_v1` (@`…9972838`, `stp x26,x25,[sp,#0x58]`),
+     et **les deux seuls appelants passent la constante `w2 = #1`** : `unwrap_media_key` @`…61af4` et
+     `fv_unwrap_media_key` (via `__ipc_unwrap_media_key` @`…997263c`, site @`…995884c`). Encodé par `__lword`
+     (@`…9982b9c`, 8 o) dans `_code_ipc_unwrap_media_key` (@`…997d954`). 13.5 : appelant @`…9953ff0` idem `w2,#1`.
+   - VU (données) : 8/8 requêtes `0x32` macOS acceptées ont `u64@0x58 = 1`. Notre requête émise a **0** : `sks_setenv`
+     `build_media_unwrap` passe `o.handle_y` brut (défaut 0) à `rebuild_media_header`, **sans** le remappage 0→1 de
+     `identity_handle_y` ; `check_media_frame` ne contraint pas @0x58. Le corps **offline** (1 @0x58) n'est donc PAS
+     ce qui est parti — la comparaison de la question (offline vs macOS) masquait cette différence.
+   - VU (matériel, n=1, J15 journal 2026-12-06) : **même champ, même code** sur `create_keybag` — `handle_y=0` →
+     PARAM 0xf5 (-11), `handle_y=1` → PARAM 0. Le §16.3 `load_keybag` -11 avait **aussi** handle 0 (à ré-examiner sous
+     cet angle).
+   - ⇒ **DÉDUIT (fort)** : le SEP rejette `u64@0x58 = 0` comme argument invalide avant toute opération crypto. Le
+     corps natif n'a donc **pas encore testé** la question « master/époque » (§F.3/§F.4) : il a buté sur un argument.
+5. **Appel préalable obligatoire au niveau message : aucun trouvé** (confirme §F.1). Le u64@0x58 = 1 est une
+   **constante AP**, pas un handle rendu par un op antérieur (contrairement à `perform_operation`/`fv_get_size`, où
+   macOS met une valeur de session `0x5b95cd88_0964xxxx` — VU OOL 000165/000338). Séquence macOS VU avant le 1er
+   `0x32` (TYPE 6) : getcap, set_env, `perform_operation 0x22` ×2, `null_d_key 0x0a` (PARAM -1), puis `0x32` PARAM 0.
+   Un état SEPOS posé par `0x22` reste **INCONNU** (non requis par le format).
+
+### §G.1 Tableau champ → sémantique → reconstructible ?
+Offsets = OOL A (tampon requête), LE. « nous » = corps émis le 2026-12-19 (`…mk23-bit2-probe/sks_unwrap_media_key_request.bin`).
+
+| off | taille | sémantique | source / adresse | macOS (capturé) | nous (émis) | reconstructible ? | confiance |
+|---|---|---|---|---|---|---|---|
+| 0x00 | 4 | longueur d'en-tête = 0x50 | `__ipc_header` @`…99831f8` | 0x50 | 0x50 | oui, constante | VU |
+| 0x04 | 16 | SHA-256/16 **sans clé** de OOL[0x14..fin] | `__payload_hash` @`…9983560` | varie | correct | **oui** (pas un MAC) | **VU binaire + VU données 10/10** |
+| 0x14 | 4 | version d'en-tête (2) | `_gen_ipc_header` `str w0,[x8,#0x10]` | 2 | 2 | oui | VU |
+| 0x18 | 8 | horodatage µs depuis le boot (`_get_usec_time` @`…996d180`) | `stur x0,[x19,#0x14]` | varie (u64, haut nul) | µs monotone | oui (monotone) | VU |
+| 0x20 | 4 | drapeaux (bit0 chiffré, bit1 ext.) | §1.7.1 | 0 | 0 | oui | VU |
+| 0x24 | 8 | champ ctx+0x20 | — | 0 | 0 | oui | VU |
+| 0x2c | 8 | `proc_uniqueid` de l'appelant | helper @`…9982d4c` → `_proc_uniqueid` | 0x1, 0x65, 0x6d, 0x148, 0x155… | 0 | oui, valeur libre (non validée côté AP) | VU (sémantique) ; validation SEP INCONNUE (getcap/set_env acceptés avec 0) |
+| 0x34 | 4 | **ID de session d'audit (ASID)**, `cred->cr_audit.as_aia_p->ai_asid` (`ldr x8,[cred,#0x80] ; ldr w8,[x8,#0x24]`) — **pas l'uid** | helper @`…9982d4c` | 100000 (launchd) / 100001 / 100003 / 100014… | **501** (posé comme « uid ») | oui ; viser 100001 par fidélité | VU (chaîne de lecture + valeurs ASID-like) ; offset `ai_asid` = DÉDUIT (struct xnu publique) |
+| 0x38 | 20 | cdhash de l'appelant (`_cs_get_cdhash`) ; si pas de proc → SHA-1 des 8 o @0x2c ; si proc sans cdhash → 20 o nuls | @`…9982dc8` + `_ccsha1_di` | par processus | SHA-1(uniqueid 0) | oui | VU |
+| 0x4c | 8 | réservé (haché en v2) | — | 0 | 0 | oui | VU |
+| 0x54 | 4 | discriminant de disposition = **1** (variante v1 : u64+blob+2 mots) | builder `str w8(=1),[sp,#0x50]` ; codec `cmp w8,#1` @`…997da40` | 1 | 1 | oui, constante | VU |
+| **0x58** | **8** | **u64 constant = 1** (rôle SEP INCONNU ; « handle_y » dans notre code) | `x2=#1` aux 2 appelants (@`…61af4`, @`…995884c`) ; `__lword` | **1 (8/8)** | **0** ✗ | **oui → METTRE 1** | **VU** ; 0 ⇒ -11 = DÉDUIT fort (J15) |
+| 0x60 | 4 | longueur blob = 0x28 | `__blob` @`…9982a44` | 0x28 | 0x28 | oui | VU |
+| 0x64 | 40 | media-key **enveloppée** (opaque, disque) | `[aks_wrapped_key_s+0]` | — | identique | oui (relue disque, verbatim) | VU (identité octet à octet vérifiée, non affichée) |
+| 0x8c | 4 | `int` arg2 du wrapper (-1 sur les chemins fs) | `ctx+0x6c` ← w5 | 0xffffffff | 0xffffffff | oui | VU |
+| 0x90 | 4 | classe (lue `[wrapped+0xc]` seulement si options bit5, sinon 0) | `ctx+0x70` ← w6 ; wrapper `tbz w22,#5` | 0x0e | 0x0e | oui | VU ; ⇒ macOS passe par le chemin options 0x20 (`fs_unwrap_media_key_from_class`) = DÉDUIT |
+
+### §G.2 Ce que le pilote doit mettre (recommandation)
+- **@0x58 : u64 = 1, constant, toujours.** Corriger `build_media_unwrap` (`sks-setenv`) pour ne plus propager
+  `--import-handle` défaut 0 (même remappage que `identity_handle_y`), et faire **exiger `== 1`** à `check_media_frame`
+  (fail-closed), avec renvoi à ce §G (`source: kext`).
+- @0x04 : continuer à recalculer SHA-256/16 sur [0x14..0x94] (déjà correct) — pas de secret, pas de session.
+- @0x18 : µs monotones (déjà) ; @0x2c : valeur libre (0 accepté ailleurs) ; @0x38 : forme actuelle (SHA-1 de @0x2c).
+- @0x34 : sans conséquence prouvée (501 accepté par getcap/set_env), mais c'est un **ASID**, pas un uid → mettre
+  **100001** (ASID de la session console macOS observée) pour coller au fil ; renommer le champ dans `sep-proto`.
+- Aucun préalable de format : getcap → set_env → `0x32` reste légal. Si le `0x32` corrigé rend encore -11, essayer
+  ensuite la séquence macOS complète (2 × `perform_operation 0x22` + `null_d_key`) avant de conclure.
+- Lecture des issues : **PARAM 0** → passer à la notif lockState uid 501 (EP 0x08) ; **-11 persistant avec @0x58=1**
+  → autre argument (ASID/uniqueid/cdhash, puis séquence) ; **autre code** (≠ -11) → on atteint enfin le déballage :
+  c'est là que §F.3/§F.4 (master/époque) redevient la question.
+- Expérience : même script que le run 2026-12-19, **un seul champ changé** (@0x58 = 1), save_ack=0, pas de doigt.
+  Classe déjà jouée une fois (0x32 envoyé, PARAM -11, Mac sain) ; décision « re-run vs script neuf » = Albert/appelant.
+
+### §G.3 Points ouverts
+- Rôle SEP de u64@0x58 = 1 : INCONNU (aussi 1 dans getcap/set_env/null_d_key ; valeur de session dans perform_operation
+  / fv_get_size / load_keybag). Que 0 ⇒ -11 pour `0x32` est DÉDUIT (J15 sur create_keybag), pas encore observé ici.
+- Le SEP valide-t-il ASID/uniqueid/cdhash ? INCONNU (aucun verdict lu côté AP ; acceptés pour getcap/set_env).
+- Code SEPOS d'un déballage media-key raté : INCONNU (pas dans `kernel.macho`). La table AP donne seulement le
+  **nom** de -11 (`kIOReturnBadArgument`), pas la liste des causes côté SEP.
+- Effet SEPOS de `perform_operation 0x22` avant `0x32` : INCONNU.
+
+*Reverseur, 2026-12-19. VU : `_err_sks_to_aks`@0x996d568 (-11→0xe00002c2 BadArgument, aussi 13.5) ; en-tête
+`_gen_ipc_header`@0x9982cb0 (0x2c=proc_uniqueid, 0x34=ASID via cred+0x80→+0x24, 0x38=cdhash) ; digest sans clé vérifié
+10/10 sur la capture ; u64@0x58 = constante 1 aux deux appelants ; corps émis natif avait 0 @0x58.*
