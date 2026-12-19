@@ -135,6 +135,14 @@
 //! refusée ; jalon « LOCKSTATE T3 »). `allow_xart_save_ack=0` exigé au probe. Toute réponse EP 0x12 pouvant porter une clé
 //! (0x32, load_keybag, fv_unwrap_vek, chaîne keybag) est CAVIARDÉE à la réception (`redact_b12`). Jamais joué sur matériel.
 //!
+//! `xart_save_policy` (mk26, `pending/mk26_save_deferred_match_go.sh`) : 0 (défaut) = comportement historique exact (SAVE
+//! reçu + `allow_xart_save_ack=0` → `Halted`). 1 = SAVE « DIFFÉRÉ » : le SAVE n'est NI acquitté NI répondu (aucun mot
+//! vers 0x13 pour lui), il n'est PAS mis en file pour `sepd` (donc jamais persisté : `sepd` ne le voit pas), B13 n'est pas
+//! copié (seuls longueur + sha256/8 sont journalisés), il est compté ; le noyau reste `Running` et continue de servir
+//! 0x08, 0x12 et les AUTRES requêtes 0x13 (FETCH, 0x07, 0x1d : lecture seule du store). Plafond
+//! `xart_gate::MAX_DEFERRED_SAVES` (8) : le suivant → `Halted`. Admis seulement avec `allow_sks=25` et
+//! `allow_xart_save_ack=0` (refus au probe sinon). Ce que fait le SEP d'un SAVE jamais acquitté est INCONNU (jamais joué).
+//!
 //! allow_sks=24 (bit2 puis match, `pending/mk24_bit2_match_go.sh`, `docs/hv_bit2_capture_analyse.md` §6.2) : la combinaison
 //! de 21/22 (relais capteur + 2 imports `0x6d` + passe de match, SANS 0x03), mais la chaîne EP 0x12 DIFFÉRÉE est celle de
 //! 23 (getcap, set_env, `unwrap_media_key` 0x32 avec u64 @0x58 = 1 imposé par `check_media_frame`). Jalons journalisés
@@ -223,6 +231,10 @@ kernel::module_platform_driver! {
             default: 0,
             description: "1 = allow the daemon to ACK xART SAVEs (advances the sealed counter). 0 = a SAVE halts the driver",
         },
+        xart_save_policy: u32 {
+            default: 0,
+            description: "what to do with an xART SAVE when allow_xart_save_ack=0: 0 (default) = halt on the SAVE (historic behaviour, unchanged); 1 = DEFERRED: the SAVE is neither acknowledged nor answered (no word is ever sent to 0x13 for it), it is not handed to the daemon (never persisted; only its word, selector, declared length and the length + sha256/8 of buffer B are logged), the driver does NOT halt and keeps serving 0x08, 0x12 and the other 0x13 requests (FETCH = read-only); at most 8 deferred SAVEs, the 9th halts. 1 is admitted ONLY with allow_sks=25 and allow_xart_save_ack=0 (refused at probe otherwise). NEVER tested on hardware: first run = go Albert.",
+        },
         allow_sbio: u32 {
             default: 0,
             description: "1 = once xART is sealed and quiet, open EP 0x08 (sbio) and send ONE 0x73 hello (needs allow_xart=1)",
@@ -284,8 +296,11 @@ mod drv {
     };
     use crate::sbio_gate::{self, EvtHdr, Step, EVT_HDR, EVT_MAX, KIND_BIO_REPLY, KIND_NOTIFY, KIND_REPLY, KIND_SPONT, MAX_REPLY};
     use crate::word::{Dir, Msg, Word};
-    use crate::xart::{is_save, EP_XART, OP_EP_ANNOUNCE, OP_FWBOOT};
-    use crate::xart_gate::{check_reply, request_b_len, AWrite, RecHdr, MAX_SAVES, OOL_SIZE, REC_HDR, REC_MAX};
+    use crate::xart::{is_save, selector, EP_XART, OP_EP_ANNOUNCE, OP_FWBOOT, OP_SAVE_XART};
+    use crate::xart_gate::{
+        check_reply, declen, request_b_len, save_action, save_policy_ok, AWrite, RecHdr, SaveAction, MAX_DEFERRED_SAVES, MAX_SAVES,
+        OOL_SIZE, REC_HDR, REC_MAX,
+    };
     use kernel::time::{Instant, Monotonic};
     use kernel::{
         bindings, c_str, device, dma,
@@ -465,6 +480,14 @@ mod drv {
     fn param_allow_save_ack() -> bool {
         *crate::module_parameters::allow_xart_save_ack.value_ref() != 0
     }
+    /// 0 = un SAVE non acquittable → Halted ; 1 = SAVE différé (ni ACK ni Halted), cf. `xart_gate::save_action`.
+    fn param_save_policy() -> u32 {
+        *crate::module_parameters::xart_save_policy.value_ref()
+    }
+    /// Raison du Halted sur silence du relais sbio : dit si un SAVE xART différé était en attente (lecture du run mk26).
+    const SBIO_SILENCE: &str = "sbio : pas de réponse GT en 6 s";
+    const SBIO_SILENCE_SAVE_PENDING: &str =
+        "sbio : pas de réponse GT en 6 s ALORS QU'UN SAVE xART DIFFÉRÉ est en attente (le SEP attend probablement son ACK)";
     fn param_allow_sbio() -> bool {
         *crate::module_parameters::allow_sbio.value_ref() != 0
     }
@@ -1102,6 +1125,9 @@ mod drv {
         bsnap: KVec<u8>,
         b_owner: Option<u32>,
         nsave: u32,
+        /// xart_save_policy=1 : SAVE reçus et DIFFÉRÉS (jamais acquittés, jamais remis au démon). Plafond
+        /// `MAX_DEFERRED_SAVES` ; le suivant → Halted.
+        save_deferred: u32,
         /// Dernier mot 0x13 reçu ou envoyé (fenêtre de calme avant sbio).
         xart_last: Option<Instant<Monotonic>>,
         // --- sbio (allow_sbio=1) ---
@@ -1400,6 +1426,7 @@ mod drv {
                 bsnap,
                 b_owner: None,
                 nsave: 0,
+                save_deferred: 0,
                 xart_last: None,
                 sbio: SbioPhase::Off,
                 sbio_rx: 0,
@@ -1705,6 +1732,9 @@ mod drv {
             match raw {
                 Some(w) => dev_err!(self.dev, "HALTED : {} (mot {:#018x}) ; plus aucun envoi jusqu'au power-cycle\n", why, w),
                 None => dev_err!(self.dev, "HALTED : {} ; plus aucun envoi jusqu'au power-cycle\n", why),
+            }
+            if core.save_deferred != 0 {
+                dev_warn!(self.dev, "au Halted : {} SAVE xART différé(s) en attente, {} acquitté(s) (aucun mot émis vers 0x13 pour eux)\n", core.save_deferred, core.nsave);
             }
         }
 
@@ -2556,8 +2586,17 @@ mod drv {
             if w.ep != EP_XART {
                 return self.halt(core, "xarm annoncé ailleurs qu'en 0x13", Some(raw));
             }
-            if is_save(w.ty) && !param_allow_save_ack() {
-                return self.halt(core, "SAVE xART reçu et allow_xart_save_ack=0 : pas d'ACK, arrêt (fail-closed)", Some(raw));
+            if is_save(w.ty) {
+                match save_action(param_allow_save_ack(), param_save_policy(), core.save_deferred) {
+                    SaveAction::Queue => {}
+                    SaveAction::Halt => {
+                        return self.halt(core, "SAVE xART reçu et allow_xart_save_ack=0 : pas d'ACK, arrêt (fail-closed)", Some(raw));
+                    }
+                    SaveAction::HaltCap => {
+                        return self.halt(core, "SAVE xART reçu, plafond de SAVE différés atteint (xart_save_policy=1) : pas d'ACK, arrêt (fail-closed)", Some(raw));
+                    }
+                    SaveAction::Defer => return self.defer_save(core, w, raw),
+                }
             }
             let blen = match request_b_len(&w) {
                 Ok(n) => n,
@@ -2596,6 +2635,63 @@ mod drv {
                 self.dev,
                 "xarm < seq {} TAG {:#04x} TYPE {:#04x} PARAM {:#04x} DATA {:#010x} (B {} o)\n",
                 seq, w.tag, w.ty, w.param, w.data, blen
+            );
+            if core.save_deferred != 0 {
+                dev_info!(self.dev, "xarm : requête seq {} reçue APRÈS {} SAVE différé(s) non acquitté(s) ; servie normalement par le démon (lecture seule)\n", seq, core.save_deferred);
+            }
+        }
+
+        /// xart_save_policy=1 : SAVE reçu, NI acquitté NI répondu. Rien n'est envoyé au SEP, la requête n'entre pas dans
+        /// la file du démon (`sepd` ne la voit pas : rien n'est persisté), B13 n'est pas copié (`bsnap`/`b_owner` intacts,
+        /// donc les FETCH suivants restent servis). Journal : mot, sélecteur, longueur déclarée, longueur + sha256/8 de
+        /// B13 (jamais les octets), compteur. Longueur hors B ou tampons non ouverts → Halted comme pour toute requête.
+        #[inline(never)]
+        fn defer_save(&self, core: &mut Core, w: Word, raw: u64) {
+            let blen = match request_b_len(&w) {
+                Ok(n) => n,
+                Err(e) => return self.halt(core, why(&e), Some(raw)),
+            };
+            if !core.xart_open {
+                return self.halt(core, "requête xarm autre que 0x0e avant l'ouverture des tampons", Some(raw));
+            }
+            let Some((_, b)) = self.ool.as_ref() else {
+                return self.halt(core, "tampon B absent", Some(raw));
+            };
+            if blen > b.len() {
+                return self.halt(core, "SAVE différé : longueur déclarée hors de B", Some(raw));
+            }
+            // Condensé de B13 par blocs de 64 o lus en volatile ; le bloc de pile est effacé, rien n'est gardé.
+            let mut h = crate::hash::Sha256::new();
+            let mut blk = [0u8; 64];
+            let mut nz = 0usize;
+            dma_rmb();
+            let mut off = 0;
+            while off < blen {
+                let n = (blen - off).min(blk.len());
+                // SAFETY: `b` est une allocation cohérente de `b.len()` octets, vivante (tenue par `self`) ;
+                // `off + n <= blen <= b.len()` (contrôlé ci-dessus). Le SEP peut réécrire B : lecture volatile octet par
+                // octet (instantané sans garantie de cohérence, condensé de diagnostic seulement).
+                unsafe {
+                    let src = b.as_ptr().cast::<u8>();
+                    for (i, x) in blk[..n].iter_mut().enumerate() {
+                        *x = core::ptr::read_volatile(src.add(off + i));
+                    }
+                }
+                nz += blk[..n].iter().filter(|&&x| x != 0).count();
+                h.update(&blk[..n]);
+                off += n;
+            }
+            blk.fill(0);
+            let d = h.finalize();
+            core.save_deferred += 1;
+            let sel = selector(w.data);
+            let kind = if matches!(w.ty, OP_SAVE_XART) { "SAVE master" } else { "SAVE locker" };
+            dev_warn!(
+                self.dev,
+                "SAVE xART DIFFÉRÉ #{}/{} : mot {:#018x} = TAG {:#04x} TYPE {:#04x} ({}) PARAM {:#04x} DATA {:#010x} ; sélecteur {:#04x} (DATA & 0xffff = {:#06x}) ; longueur déclarée {} o ; B13 NON copié, NON remis au démon : {} o lus, {} non nuls, sha256[0..8] {:02x?} ; NI ACK NI réponse, pas de Halted (xart_save_policy=1) ; {} requête(s) 0x13 en file\n",
+                core.save_deferred, MAX_DEFERRED_SAVES, raw, w.tag, w.ty,
+                kind,
+                w.param, w.data, sel, w.data & 0xffff, declen(&w), blen, nz, &d[..8], core.n_pend
             );
         }
 
@@ -6850,7 +6946,8 @@ mod drv {
                         return Err(ETIMEDOUT);
                     }
                     CondVarTimeoutResult::Timeout => {
-                        self.halt(&mut core, "sbio : pas de réponse GT en 6 s", None);
+                        let reason = if core.save_deferred != 0 { SBIO_SILENCE_SAVE_PENDING } else { SBIO_SILENCE };
+                        self.halt(&mut core, reason, None);
                         return Err(ETIMEDOUT);
                     }
                     CondVarTimeoutResult::Signal { .. } => {
@@ -7965,11 +8062,12 @@ mod drv {
                     if param_allow_xart() {
                         match data.open_xart().and_then(|()| register_xart_dev(&data)) {
                             Ok(()) => {
-                                dev_info!(
-                                    dev,
-                                    "/dev/sep_native prêt (lancer sepd) ; ACK des SAVE : {}\n",
-                                    if param_allow_save_ack() { "AUTORISÉ" } else { "refusé (un SAVE → Halted)" }
-                                );
+                                let save_txt = match save_action(param_allow_save_ack(), param_save_policy(), 0) {
+                                    SaveAction::Queue => "AUTORISÉ",
+                                    SaveAction::Defer => "refusé (xart_save_policy=1 : un SAVE est DIFFÉRÉ, ni ACK ni Halted, plafond 8)",
+                                    SaveAction::Halt | SaveAction::HaltCap => "refusé (un SAVE → Halted)",
+                                };
+                                dev_info!(dev, "/dev/sep_native prêt (lancer sepd) ; ACK des SAVE : {}\n", save_txt);
                                 // J9a/J9b : /dev/sep_sks existe avant l'ouverture de sks ; il n'accepte les requêtes qu'au bon
                                 // moment. Échec de création → le fil du probe n'aura aucune requête : rien envoyé à 0x12.
                                 if param_allow_sks() >= 2 {
@@ -8124,6 +8222,11 @@ mod drv {
                 || sbio_gate::MatchVariant::from_bits(param_match_variant()).is_none()
             {
                 dev_err!(pdev, "match_variant : bits 0..4 seulement, bit0 et bit2 exclusifs, et admis seulement avec allow_sks=25 : refus\n");
+                return Err(EINVAL);
+            }
+            // xart_save_policy : 0 partout ; 1 (SAVE différé, jamais d'ACK) seulement en allow_sks=25 avec save_ack=0.
+            if !save_policy_ok(param_save_policy(), param_allow_sks(), param_allow_save_ack()) || (param_save_policy() != 0 && !param_allow_xart()) {
+                dev_err!(pdev, "xart_save_policy vaut 0 ou 1 ; 1 (SAVE différé) n'est admis qu'avec allow_xart=1 allow_sks=25 allow_xart_save_ack=0 : refus\n");
                 return Err(EINVAL);
             }
             if param_allow_sks() == 25 && param_allow_save_ack() {
