@@ -5063,3 +5063,10 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - VU : 55/55 `0x06` à verdict = 0xa7, acmLen 0x10, jeton 16 o (mf 0x89/0x88/0x02 ; L6 uid +0x67 = 0xffffffff accepté). Natif : 0x97, mf 0, acmLen 0. Réponse 0x07 native identique au motif macOS ; `assesment` (+0x02) = 0 dans 48/55 passes macOS à verdict (corrige match_code1.md §2).
 - VU : 13.5 n'envoie jamais `0x28` dans la passe (36/36) ; il l'envoie 1×/boot juste après `0x71` (→ fc `01`). Le natif l'envoie dans la passe (forme 13.7.8).
 - Interprété (hypothèse) : code 1 = uid sans bit lockState 0x0200 (« pas de déverrouillage utilisateur depuis le boot ») ; concurrente : jeton ACM absent (confondue avec la 1re dans tout le corpus). Expérience proposée (écriture EP 0x12 classe neuve → pending + go Albert) : rejouer la chaîne keybag de l'époque bit2 (ool 000619-000628) après 0x71, observer PARAM 0x02, puis même passe token-less.
+
+## 2026-12-20 00:17 — bit2 : le 0x71 LoadBioLockoutRecord SEUL le lève (0x32 non requis) (c, ALARM)
+- Run `sudo env BIT2_STEPS=2 pending/mk24_bit2_match_go.sh` (Albert ; même script/.ko 70c8a2f3, reboot avant). Log `logs/20261220-001713_mk24-bit2-match/`.
+- **VU** : T0 = 0x55 après l'import 0x6d uid 501. EP 0x12 : getcap + set_env PARAM 0, **0x32 SAUTÉ (« rien envoyé à 0x12 »)**. Puis `> fc 0x71` (HRLB 105 o) → **`< 01/11 uid 0x1f5` entre la requête et l'ACK** → T2 = 0x11. 0 SAVE, 0 Halt.
+- **⇒ VÉRIFIÉ (n=2 avec le run 00:03, et contre-épreuve sans 0x32)** : bit2 uid 501 est levé par le 0x71, pas par unwrap_media_key. Corrige « bit2 ⇐ media-key 0x44/0x32 » (L6, corrélation) : bit2 = état biolockout tant que l'enregistrement HRLB n'est pas chargé. Non testé : 0x71 sans getcap/set_env.
+- Passe de match (doigt) : 0x07 EXPLOITABLE, **0x09 → TAG 0xff code 1**, inchangé (3e fois, bit2 = 0).
+- `sks_setenv rc=1` = attendu (0x32 non envoyé).
