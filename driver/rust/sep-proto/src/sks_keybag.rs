@@ -1813,10 +1813,14 @@ pub struct RedactedReply {
     pub len: u32,
     pub nonzero: u32,
     pub sha8: [u8; 8],
+    /// Handle de chaînage (u32 à OOL B +0x58) que le noyau a lu AVANT de caviarder, pour les seules réponses dont un
+    /// handle est attendu (`load_keybag`). `None` partout ailleurs. Une valeur de handle n'est pas un secret.
+    pub handle: Option<u32>,
 }
 
 impl RedactedReply {
-    /// Instantané d'enregistrement (`OUT_SNAP` o) : magic ‖ declared ‖ len ‖ nonzero ‖ sha8 ‖ zéros.
+    /// Instantané d'enregistrement (`OUT_SNAP` o) : magic ‖ declared ‖ len ‖ nonzero ‖ sha8 ‖ [handle ‖ 1] ‖ zéros.
+    /// Sans handle, l'encodage est celui d'origine (octets 28.. à zéro).
     pub fn encode(&self) -> [u8; crate::sks_ipc::OUT_SNAP] {
         let mut r = [0u8; crate::sks_ipc::OUT_SNAP];
         r[0..8].copy_from_slice(&MK_REDACT_MAGIC);
@@ -1824,18 +1828,25 @@ impl RedactedReply {
         r[12..16].copy_from_slice(&self.len.to_le_bytes());
         r[16..20].copy_from_slice(&self.nonzero.to_le_bytes());
         r[20..28].copy_from_slice(&self.sha8);
+        if let Some(h) = self.handle {
+            r[28..32].copy_from_slice(&h.to_le_bytes());
+            r[32] = 1;
+        }
         r
     }
 
     /// Relit un résumé ; `None` si l'instantané n'est PAS un résumé caviardé (l'appelant ne doit alors RIEN afficher).
     pub fn decode(snap: &[u8]) -> Option<Self> {
-        if snap.len() < 28 || snap[0..8] != MK_REDACT_MAGIC || snap[28..].iter().any(|&x| x != 0) {
+        if snap.len() < 36 || snap[0..8] != MK_REDACT_MAGIC || snap[32] > 1 || snap[33..].iter().any(|&x| x != 0) {
             return None;
         }
         let u = |o: usize| u32::from_le_bytes([snap[o], snap[o + 1], snap[o + 2], snap[o + 3]]);
+        if snap[32] == 0 && u(28) != 0 {
+            return None;
+        }
         let mut sha8 = [0u8; 8];
         sha8.copy_from_slice(&snap[20..28]);
-        Some(Self { declared: u(8), len: u(12), nonzero: u(16), sha8 })
+        Some(Self { declared: u(8), len: u(12), nonzero: u(16), sha8, handle: if snap[32] == 1 { Some(u(28)) } else { None } })
     }
 }
 
@@ -1850,6 +1861,205 @@ pub fn redact_reply(reply: &[u8], declared: usize) -> RedactedReply {
         len: n as u32,
         nonzero: reply[..n].iter().filter(|&&x| x != 0).count() as u32,
         sha8,
+        handle: None,
+    }
+}
+
+/// `redact_reply` + le handle de chaînage lu à +0x58 (seulement si la réponse lue le contient en entier).
+pub fn redact_reply_with_handle(reply: &[u8], declared: usize) -> RedactedReply {
+    let mut r = redact_reply(reply, declared);
+    r.handle = le32(reply, OFF_RESP_HANDLE).ok();
+    r
+}
+
+// =================================================================================================================
+// mk25 (allow_sks=25, `match_variant` bit4) — chaîne keybag de LOGIN rejouée : load_keybag 0x03 → make_system_keybag
+// 0x0d → unload_keybag 0x05 → change_lock_state 0x04 → device_state_transition 0x18
+// =================================================================================================================
+// But (docs/match_code1_diff.md §2/§7, hypothèse A) : obtenir le bit lockState 0x0200 de l'uid 501 (87/87 `0x09` macOS
+// l'ont, 0/2 natifs). `source: trace` = `~/hv-capture-bit2/sep.log` L679-L703, corps `ool/000619/000621/000624/000626/
+// 000628_12_A.bin` (MÊME boot macOS que l'époque xART servie). Grille VU sur ces 5 corps (LE, après l'en-tête IPC v2) :
+//   toutes : état @0x54 = 0 ; u64 @0x58 = MÊME valeur dans les 5 trames (valeur de « session » du processus appelant :
+//            constante par boot + proc_uniqueid, VU 393/454 requêtes de la capture ; jamais annoncée au SEP par un autre
+//            message, donc NI un handle rendu par une réponse, NI vérifiable par le SEP au-delà de « non nul » = DÉDUIT).
+//   0x03 (0x630 o) : blob {len @0x60 = 0x5cc, données @0x64 = keybag sérialisé « DATA… »} qui ferme la trame.
+//   0x0d (0x6c o)  : @0x60 = 1 = handle que le SEP a rendu au 0x03 (réponse 0x5c o = en-tête + u32 @0x58) ; @0x64 =
+//                    0xfffffe0b (= -501) ; @0x68 = 0. Même grille que `MSKB_*` (VU 2026-12-06).
+//   0x05 (0x64 o)  : @0x60 = 1 = le même handle chargé.
+//   0x04 (0x6c o)  : @0x60 = 0xfffffe0b ; @0x64 = 0xffffffff ; @0x68 = 0. (Forme DIFFÉRENTE du change_lock_state natif
+//                    `CLS_*` : cible -1, pas de nom de compte.)
+//   0x18 (0x7c o)  : @0x60 = 0xfffffe0b ; @0x64/@0x68/@0x6c = 0 ; blob {len @0x70 = 6, nom court du compte @0x74}.
+// Le handle @0x60 des 0x0d/0x05 est BRANCHÉ PAR LE NOYAU depuis la réponse du 0x03 (comme `finalize_mskb`) ; tout le
+// reste est constant ou rejoué verbatim. Les TYPE (0x57..0x5b sous macOS) sont le compteur de transaction : renumérotés.
+// Rien n'est `vérifié` ; classe d'écriture EP 0x12 JAMAIS jouée sous cette forme (go Albert). Aucun octet de keybag ni
+// de nom de compte n'est recopié ici.
+pub const KBC_STEPS: usize = 5;
+pub const OP_UNLOAD_KEYBAG: u8 = 0x05;
+pub const OP_DEVICE_STATE_TRANSITION: u8 = 0x18;
+/// TAG fil des 5 trames, dans l'ordre (VU sep.log L679/L683/L689/L693/L697).
+pub const KBC_OPS: [u8; KBC_STEPS] = [OP_LOAD_KEYBAG, OP_MAKE_SYSTEM_KEYBAG, OP_UNLOAD_KEYBAG, OP_CHANGE_LOCK_STATE, OP_DEVICE_STATE_TRANSITION];
+pub const KBC_NAMES: [&str; KBC_STEPS] = ["load_keybag", "make_system_keybag", "unload_keybag", "change_lock_state", "device_state_transition"];
+/// Longueurs VU (DATA >> 16) : 0x630 / 0x6c / 0x64 / 0x6c / 0x7c.
+pub const KBC_LEN_MSKB: usize = MSKB_LEN; // 0x6c
+pub const KBC_LEN_UNLOAD: usize = 0x64;
+pub const KBC_LEN_CLS: usize = 0x6c;
+/// 0x18 : 0x74 + nom court aligné sur 4 (VU : 6 o → 0x7c).
+pub const KBC_DST_FIXED: usize = 0x74;
+pub const KBC_DST_NAME_MAX: usize = 8;
+pub const OFF_KBC_LOADED: usize = 0x60;
+pub const OFF_KBC_DST_NAMELEN: usize = 0x70;
+/// Magic du keybag sérialisé en tête du blob du 0x03 (VU 000619 ; structure, pas un secret).
+pub const KBC_KEYBAG_MAGIC: [u8; 4] = *b"DATA";
+/// Plus grande trame de la chaîne (le 0x03) : mêmes bornes que les corps d'import.
+pub const KBC_FRAME_MAX: usize = IMPORT_FRAME_MAX;
+/// Offset, dans OOL B, de la valeur d'état que rendent 0x04 (réponse 0x64 o) et 0x18 (0x68 o) : NON lu (inconnu).
+pub const KBC_REPLY_READ_MAX: usize = MK_REPLY_MAX;
+
+/// Ce que la porte relit d'une trame de la chaîne (journal uniquement ; jamais le blob ni le nom).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KbcReq {
+    pub fields: KeybagFields,
+    pub session_y: u64,
+    pub frame_len: usize,
+    pub blob_len: usize,
+}
+
+/// Mot mailbox de la trame `idx` : TAG = `KBC_OPS[idx]`, TYPE = `txn` (compteur natif), DATA = longueur << 16.
+pub const fn kbc_word(idx: usize, txn: u8, frame_len: usize) -> Word {
+    Word::new(EP_SKS, KBC_OPS[idx], txn, 0, (frame_len as u32) << 16)
+}
+/// Réponse appariée de la trame `idx` : EP 0x12, TAG = op | 0x80 EXACT, TYPE = `txn`.
+pub fn is_kbc_reply(w: &Word, idx: usize, txn: u8) -> bool {
+    idx < KBC_STEPS && w.ep == EP_SKS && w.tag == (KBC_OPS[idx] | 0x80) && w.ty == txn
+}
+
+/// Porte noyau (et userland) de la trame `idx` de la chaîne pour le compte `uid`. `session_y` = `None` pour la 1re
+/// trame (u64 @0x58 non nul, lu), `Some(y)` ensuite (doit être le MÊME). Les handles @0x60 des 0x0d/0x05 doivent être
+/// le PLACEHOLDER 0 à l'écriture (le noyau branche le vrai) — `loaded` = `Some(h)` après branchement pour recontrôler.
+/// Tout le reste est épinglé sur la grille VU ; le blob keybag et le nom de compte sont opaques (forme seulement).
+pub fn check_kbc_frame(idx: usize, b: &[u8], uid: u32, session_y: Option<u64>, loaded: Option<u32>) -> Result<KbcReq> {
+    let n = b.len();
+    if idx >= KBC_STEPS {
+        return Err(Error::OutOfRange("keybag chain: step index", idx as u64));
+    }
+    if n < 0x64 || n > KBC_FRAME_MAX || n % 4 != 0 {
+        return Err(Error::OutOfRange("keybag chain: frame length", n as u64));
+    }
+    check_header_constants(b)?;
+    if le32(b, OFF_STATE)? != 0 {
+        return Err(Error::OutOfRange("keybag chain: state (0x54) != 0 (VU)", u64::from(le32(b, OFF_STATE)?)));
+    }
+    let y = le64(b, OFF_HANDLE_Y)?;
+    if y == 0 {
+        return Err(Error::Unexpected("keybag chain: u64 @0x58 = 0 (macOS: session value; 0 => -11 BadArgument, J15/§G)"));
+    }
+    if session_y.is_some_and(|want| want != y) {
+        return Err(Error::Unexpected("keybag chain: u64 @0x58 differs from the first frame's (macOS: same value in the 5 frames)"));
+    }
+    let want = |o: usize, v: u32, what: &'static str| -> Result<()> {
+        let x = le32(b, o)?;
+        if x == v { Ok(()) } else { Err(Error::OutOfRange(what, u64::from(x))) }
+    };
+    let neg = neg_uid(uid);
+    let slot = loaded.unwrap_or(0);
+    let mut blob_len = 0usize;
+    match idx {
+        0 => {
+            if n < IMPORT_FRAME_MIN {
+                return Err(Error::OutOfRange("keybag chain: load_keybag frame shorter than 0x100", n as u64));
+            }
+            blob_len = le32(b, OFF_IMPORT_BLOBLEN)? as usize;
+            if blob_len < 8 || OFF_IMPORT_BLOB + blob_len.div_ceil(4) * 4 != n {
+                return Err(Error::OutOfRange("keybag chain: load_keybag blob does not close the frame (VU 0x64 + 0x5cc = 0x630)", blob_len as u64));
+            }
+            if b[OFF_IMPORT_BLOB..OFF_IMPORT_BLOB + 4] != KBC_KEYBAG_MAGIC {
+                return Err(Error::Unexpected("keybag chain: load_keybag blob does not start with the keybag magic"));
+            }
+        }
+        1 => {
+            if n != KBC_LEN_MSKB {
+                return Err(Error::OutOfRange("keybag chain: make_system_keybag length (want 0x6c)", n as u64));
+            }
+            want(OFF_MSKB_LOADED, slot, "keybag chain: make_system_keybag loaded handle (0x60) is not the placeholder / the load_keybag handle")?;
+            want(OFF_MSKB_NEGUID, neg, "keybag chain: make_system_keybag neg_uid (0x64) != -uid")?;
+            want(OFF_MSKB_BLOBLEN, 0, "keybag chain: make_system_keybag blob length (0x68) != 0")?;
+        }
+        2 => {
+            if n != KBC_LEN_UNLOAD {
+                return Err(Error::OutOfRange("keybag chain: unload_keybag length (want 0x64)", n as u64));
+            }
+            want(OFF_KBC_LOADED, slot, "keybag chain: unload_keybag handle (0x60) is not the placeholder / the load_keybag handle")?;
+        }
+        3 => {
+            if n != KBC_LEN_CLS {
+                return Err(Error::OutOfRange("keybag chain: change_lock_state length (want 0x6c)", n as u64));
+            }
+            want(0x60, neg, "keybag chain: change_lock_state keybag handle (0x60) != -uid")?;
+            want(0x64, 0xffff_ffff, "keybag chain: change_lock_state word (0x64) != 0xffffffff (VU)")?;
+            want(0x68, 0, "keybag chain: change_lock_state word (0x68) != 0 (VU)")?;
+        }
+        _ => {
+            if n < KBC_DST_FIXED + 4 {
+                return Err(Error::OutOfRange("keybag chain: device_state_transition too short", n as u64));
+            }
+            want(0x60, neg, "keybag chain: device_state_transition keybag handle (0x60) != -uid")?;
+            want(0x64, 0, "keybag chain: device_state_transition word (0x64) != 0 (VU)")?;
+            want(0x68, 0, "keybag chain: device_state_transition word (0x68) != 0 (VU)")?;
+            want(0x6c, 0, "keybag chain: device_state_transition word (0x6c) != 0 (VU)")?;
+            blob_len = le32(b, OFF_KBC_DST_NAMELEN)? as usize;
+            if blob_len == 0 || blob_len > KBC_DST_NAME_MAX || KBC_DST_FIXED + blob_len.div_ceil(4) * 4 != n {
+                return Err(Error::OutOfRange("keybag chain: device_state_transition name blob does not close the frame", blob_len as u64));
+            }
+            let name = &b[KBC_DST_FIXED..n];
+            if name[..blob_len].iter().any(|c| !c.is_ascii_graphic()) || name[blob_len..].iter().any(|&c| c != 0) {
+                return Err(Error::Unexpected("keybag chain: device_state_transition name is not a zero-padded ASCII short name"));
+            }
+        }
+    }
+    let d = frame_digest(b, HDR_VERSION_V2, OFF_STATE, n)?;
+    if b[OFF_DIGEST..OFF_DIGEST + DIGEST_LEN] != d {
+        return Err(Error::Unexpected("keybag chain: digest (0x04) != SHA-256/16 of the v2 base (header not rebuilt?)"));
+    }
+    let fields = KeybagFields { ts_us: le64(b, OFF_TS)?, uniqueid: le64(b, OFF_UNIQUEID)?, uid: le32(b, OFF_UID)?, cdhash: read_cdhash(b) };
+    if cdhash_kind(&fields.header()) == CdhashKind::Other {
+        return Err(Error::Unexpected("keybag chain: cdhash (0x38) neither zeros nor SHA-1 of the unique id"));
+    }
+    Ok(KbcReq { fields, session_y: y, frame_len: n, blob_len })
+}
+
+/// Userland : prépare la trame `idx` à partir du corps capturé `b` (longueur exacte de la trame). RECONSTRUIT l'en-tête
+/// IPC v2 [0x00..0x54] (les champs de processus macOS ne sont jamais rejoués), garde l'état @0x54 et TOUT le corps
+/// @0x60.. verbatim, pose `session_y` @0x58 (la valeur macOS de la capture par défaut), remet à 0 le handle @0x60 des
+/// 0x0d/0x05 (placeholder : le noyau branche celui que le SEP rend) et recalcule le condensé. Renvoie le handle macOS
+/// qui se trouvait @0x60 pour ces deux trames (journal : VU = 1).
+pub fn rebuild_kbc_frame(idx: usize, b: &mut [u8], f: &KeybagFields, session_y: u64) -> Result<Option<u32>> {
+    let n = b.len();
+    if idx >= KBC_STEPS || n < 0x64 || n > KBC_FRAME_MAX {
+        return Err(Error::OutOfRange("keybag chain: frame length / index", n as u64));
+    }
+    for x in &mut b[..OFF_STATE] {
+        *x = 0;
+    }
+    write_header(b, f);
+    b[OFF_HANDLE_Y..OFF_HANDLE_Y + 8].copy_from_slice(&session_y.to_le_bytes());
+    let mut seen = None;
+    if idx == 1 || idx == 2 {
+        seen = Some(le32(b, OFF_KBC_LOADED)?);
+        b[OFF_KBC_LOADED..OFF_KBC_LOADED + 4].copy_from_slice(&0u32.to_le_bytes());
+    }
+    let d = frame_digest(b, HDR_VERSION_V2, OFF_STATE, n)?;
+    b[OFF_DIGEST..OFF_DIGEST + DIGEST_LEN].copy_from_slice(&d);
+    Ok(seen)
+}
+
+/// Noyau : branche le handle `h` rendu par le 0x03 dans @0x60 des trames 0x0d (idx 1) / 0x05 (idx 2), puis recalcule le
+/// condensé. Sans effet sur les autres trames. Le noyau n'invente jamais ce handle.
+pub fn finalize_kbc_frame(idx: usize, b: &mut [u8], h: u32) {
+    if (idx == 1 || idx == 2) && b.len() >= OFF_KBC_LOADED + 4 {
+        b[OFF_KBC_LOADED..OFF_KBC_LOADED + 4].copy_from_slice(&h.to_le_bytes());
+        let n = b.len();
+        let d = frame_digest(b, HDR_VERSION_V2, OFF_STATE, n).unwrap_or([0; DIGEST_LEN]);
+        b[OFF_DIGEST..OFF_DIGEST + DIGEST_LEN].copy_from_slice(&d);
     }
 }
 
@@ -2710,5 +2920,190 @@ mod tests {
         let mut bad = ureply;
         bad[0x58] = 0x28; // wrong length
         assert!(kc_unwrap_reply_key(&bad).is_err());
+    }
+
+    // --- mk25 keybag login chain (SYNTHETIC bodies shaped like the VU grid — no captured byte) ----------------------
+    const KBC_Y: u64 = 0x5b95_0000_0000_0017; // stand-in for the macOS per-process session value
+    fn kbc_capture(idx: usize) -> Vec<u8> {
+        // What a captured OOL A frame looks like BEFORE the rebuild: a foreign (macOS) header, then the VU body.
+        let n = [0x630usize, 0x6c, 0x64, 0x6c, 0x7c][idx];
+        let mut b = vec![0u8; n];
+        for x in &mut b[..0x54] {
+            *x = 0xEE; // foreign header bytes that must NOT survive the rebuild
+        }
+        b[0x58..0x60].copy_from_slice(&KBC_Y.to_le_bytes());
+        let put = |b: &mut Vec<u8>, o: usize, v: u32| b[o..o + 4].copy_from_slice(&v.to_le_bytes());
+        match idx {
+            0 => {
+                put(&mut b, 0x60, 0x5cc);
+                b[0x64..0x68].copy_from_slice(b"DATA");
+                for (i, x) in b[0x68..].iter_mut().enumerate() {
+                    *x = (i as u8) | 1;
+                }
+            }
+            1 => {
+                put(&mut b, 0x60, 1);
+                put(&mut b, 0x64, neg_uid(501));
+            }
+            2 => put(&mut b, 0x60, 1),
+            3 => {
+                put(&mut b, 0x60, neg_uid(501));
+                put(&mut b, 0x64, 0xffff_ffff);
+            }
+            _ => {
+                put(&mut b, 0x60, neg_uid(501));
+                put(&mut b, 0x70, 6);
+                b[0x74..0x7a].copy_from_slice(b"tester");
+            }
+        }
+        b
+    }
+    fn kbc_frame(idx: usize) -> Vec<u8> {
+        let mut b = kbc_capture(idx);
+        rebuild_kbc_frame(idx, &mut b, &fields(), KBC_Y).unwrap();
+        b
+    }
+
+    #[test]
+    fn kbc_words_and_replies() {
+        assert_eq!(KBC_OPS, [0x03, 0x0d, 0x05, 0x04, 0x18]);
+        let w = kbc_word(0, 3, 0x630);
+        assert_eq!((w.ep, w.tag, w.ty, w.param, w.data), (0x12, 0x03, 3, 0, 0x0630_0000));
+        let w = kbc_word(4, 8, 0x7c);
+        assert_eq!((w.tag, w.ty, w.data), (0x18, 8, 0x007c_0000));
+        assert!(is_kbc_reply(&Word::new(EP_SKS, 0x98, 8, 0, 0x0068_0000), 4, 8));
+        assert!(!is_kbc_reply(&Word::new(EP_SKS, 0x98, 7, 0, 0), 4, 8)); // other transaction
+        assert!(!is_kbc_reply(&Word::new(EP_SKS, 0x00, 1, 0, 0xffff_fe0b), 4, 8)); // unlock notification is not the reply
+        assert!(!is_kbc_reply(&Word::new(EP_SKS, 0x83, 8, 0, 0), 4, 8)); // reply TAG of another op
+        assert!(!is_kbc_reply(&Word::new(0x08, 0x98, 8, 0, 0), 4, 8));
+    }
+
+    #[test]
+    fn kbc_rebuild_keeps_body_and_drops_foreign_header() {
+        for idx in 0..KBC_STEPS {
+            let cap = kbc_capture(idx);
+            let mut b = cap.clone();
+            let seen = rebuild_kbc_frame(idx, &mut b, &fields(), KBC_Y).unwrap();
+            assert_eq!(seen, if idx == 1 || idx == 2 { Some(1) } else { None });
+            assert!(!b[..0x54].windows(4).any(|w| w == [0xEE; 4]), "foreign header survived (idx {idx})");
+            assert_eq!(le64(&b, 0x58).unwrap(), KBC_Y);
+            // Body verbatim from 0x60, except the handle placeholder of 0x0d / 0x05.
+            let from = if idx == 1 || idx == 2 { 0x64 } else { 0x60 };
+            assert_eq!(&b[from..], &cap[from..]);
+            if idx == 1 || idx == 2 {
+                assert_eq!(le32(&b, 0x60).unwrap(), 0);
+            }
+            assert_eq!(&b[0x04..0x14], &sha256(&b[0x14..])[..16]);
+            let r = check_kbc_frame(idx, &b, 501, if idx == 0 { None } else { Some(KBC_Y) }, None).unwrap();
+            assert_eq!((r.session_y, r.frame_len), (KBC_Y, b.len()));
+        }
+    }
+
+    #[test]
+    fn kbc_gate_is_fail_closed() {
+        for idx in 0..KBC_STEPS {
+            let b = kbc_frame(idx);
+            // Wrong step, wrong uid, wrong session value, session 0, truncated / padded frame.
+            for other in (0..KBC_STEPS).filter(|&o| o != idx && !(idx == 1 && o == 3) && !(idx == 3 && o == 1)) {
+                assert!(check_kbc_frame(other, &b, 501, None, None).is_err(), "frame {idx} admitted as step {other}");
+            }
+            if idx != 0 && idx != 2 {
+                assert!(check_kbc_frame(idx, &b, 502, None, None).is_err(), "uid not pinned (idx {idx})");
+            }
+            assert!(check_kbc_frame(idx, &b, 501, Some(KBC_Y + 1), None).is_err());
+            let mut z = kbc_capture(idx);
+            assert!(rebuild_kbc_frame(idx, &mut z, &fields(), 0).is_ok());
+            assert!(check_kbc_frame(idx, &z, 501, None, None).is_err(), "session 0 admitted (idx {idx})");
+            assert!(check_kbc_frame(idx, &b[..b.len() - 4], 501, None, None).is_err());
+            let mut long = b.clone();
+            long.extend_from_slice(&[0; 4]);
+            assert!(check_kbc_frame(idx, &long, 501, None, None).is_err());
+            // Header constants, state, digest.
+            for &o in &[0x00usize, 0x14, 0x20, 0x54, 0x04] {
+                let mut bad = b.clone();
+                bad[o] ^= 0x01;
+                assert!(check_kbc_frame(idx, &bad, 501, None, None).is_err(), "idx {idx} offset {o:#x}");
+            }
+        }
+        // 0x0d and 0x04 share a length: each is refused as the other (different pinned words).
+        assert!(check_kbc_frame(3, &kbc_frame(1), 501, None, None).is_err());
+        assert!(check_kbc_frame(1, &kbc_frame(3), 501, None, None).is_err());
+        // Pinned body words (digest recomputed so only the word is at fault).
+        let redigest = |b: &mut Vec<u8>| {
+            let d = sha256(&b[0x14..]);
+            b[0x04..0x14].copy_from_slice(&d[..16]);
+        };
+        for (idx, offs) in [(1usize, &[0x60usize, 0x64, 0x68][..]), (2, &[0x60][..]), (3, &[0x60, 0x64, 0x68][..]), (4, &[0x60, 0x64, 0x68, 0x6c, 0x70][..])] {
+            for &o in offs {
+                let mut bad = kbc_frame(idx);
+                bad[o] ^= 0x02;
+                redigest(&mut bad);
+                assert!(check_kbc_frame(idx, &bad, 501, None, None).is_err(), "idx {idx} word {o:#x} free");
+            }
+        }
+        // load_keybag: magic and blob length pinned to the frame; device_state_transition: name shape.
+        let mut bad = kbc_frame(0);
+        bad[0x64] = b'X';
+        redigest(&mut bad);
+        assert!(check_kbc_frame(0, &bad, 501, None, None).is_err());
+        let mut bad = kbc_frame(0);
+        bad[0x60] ^= 0x10;
+        redigest(&mut bad);
+        assert!(check_kbc_frame(0, &bad, 501, None, None).is_err());
+        let mut bad = kbc_frame(4);
+        bad[0x7a] = b'x'; // byte after the declared 6-byte name
+        redigest(&mut bad);
+        assert!(check_kbc_frame(4, &bad, 501, None, None).is_err());
+        let mut bad = kbc_frame(4);
+        bad[0x75] = 0x01; // non-printable byte in the name
+        redigest(&mut bad);
+        assert!(check_kbc_frame(4, &bad, 501, None, None).is_err());
+    }
+
+    #[test]
+    fn kbc_handle_is_plugged_by_the_kernel() {
+        for idx in [1usize, 2] {
+            let mut b = kbc_frame(idx);
+            finalize_kbc_frame(idx, &mut b, 0x0000_0007);
+            assert_eq!(le32(&b, 0x60).unwrap(), 7);
+            assert_eq!(&b[0x04..0x14], &sha256(&b[0x14..])[..16]);
+            // After plugging, the gate wants exactly that handle (and refuses the placeholder check).
+            assert!(check_kbc_frame(idx, &b, 501, Some(KBC_Y), Some(7)).is_ok());
+            assert!(check_kbc_frame(idx, &b, 501, Some(KBC_Y), None).is_err());
+            assert!(check_kbc_frame(idx, &b, 501, Some(KBC_Y), Some(8)).is_err());
+        }
+        // No handle slot in the other frames: finalize is a no-op.
+        for idx in [0usize, 3, 4] {
+            let mut b = kbc_frame(idx);
+            let before = b.clone();
+            finalize_kbc_frame(idx, &mut b, 7);
+            assert_eq!(b, before);
+        }
+    }
+
+    #[test]
+    fn redacted_reply_with_handle() {
+        // A stand-in load_keybag reply (0x5c bytes): header noise + the handle at +0x58.
+        let mut reply = [0u8; 0x5c];
+        for (i, x) in reply.iter_mut().enumerate() {
+            *x = (i as u8).wrapping_mul(5) | 1;
+        }
+        reply[0x58..0x5c].copy_from_slice(&1u32.to_le_bytes());
+        let r = redact_reply_with_handle(&reply, 0x5c);
+        assert_eq!(r.handle, Some(1));
+        let snap = r.encode();
+        assert_eq!(RedactedReply::decode(&snap), Some(r));
+        for w in reply[..0x58].windows(8) {
+            assert!(!snap.windows(8).any(|s| s == w));
+        }
+        // Too short to hold a handle: none is reported. Without handle the encoding is the historical one.
+        assert_eq!(redact_reply_with_handle(&reply[..0x58], 0x58).handle, None);
+        let plain = redact_reply(&reply, 0x5c).encode();
+        assert!(plain[28..].iter().all(|&x| x == 0));
+        assert_eq!(RedactedReply::decode(&plain).unwrap().handle, None);
+        // A handle without its presence flag is not a valid summary.
+        let mut odd = plain;
+        odd[28] = 1;
+        assert_eq!(RedactedReply::decode(&odd), None);
     }
 }
