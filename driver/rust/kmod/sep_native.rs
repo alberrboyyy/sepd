@@ -5897,7 +5897,7 @@ mod drv {
             if core.state != State::Running {
                 return Err(EIO);
             }
-            if !sks_full_identity() && !setpass_level() && !import_level() {
+            if !sks_full_identity() && !setpass_level() && !import_level() && !mediakey_level() {
                 return Err(EINVAL);
             }
             let n = req.len();
@@ -7222,6 +7222,9 @@ mod drv {
                 18 => true,
                 // J29 (19) / J34 (22): write load_keybag import (~0x630) then fv_unwrap_vek (~0x1ec), both variable, phase-routed.
                 19 | 22 => true,
+                // allow_sks=23 (media-key): writes getcap (0x64), set_env (0x470), unwrap_media_key (0x94), all phase-routed
+                // through `sks_submit_identity` (like import), so set_env and the 0x32 body are accepted in mode 23.
+                23 => true,
                 _ => false,
             };
             let getcap = n == sks_ipc::GETCAP_LEN && !sks_full_identity();
