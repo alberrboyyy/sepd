@@ -1992,3 +1992,51 @@ sans changer l'expérience elle-même :
   unlock) et ajouter l'étape d'analyse T0/T1/T2 (lecture de logs existants, pas de code noyau neuf) ; (3) après ces
   deux préparations, le script modifié doit être relu par un agent driver/sceptique avant d'être montré à Albert
   pour le « go ».
+
+## EXPÉRIENCE HUMAINE — CAPTURE HV bit2/media-key du boot macOS COURANT (post-DFU) (préparée 2026-12-19, c)
+
+**But.** Trancher le `-11` de `unwrap_media_key` (0x32, mode 23, run 2026-12-19) : « mur du master »
+(objet scellé macOS invérifiable en session native) OU « mauvais blob » (on a injecté la media-key
+conteneur-level `tag 7` du media keybag en clair, pas la per-uid attendue). Le reverse (3 agents, 2026-12-19) a
+prouvé que c'est **indiscernable hors-ligne** : le keybag conteneur (`nx_keylocker`) est chiffré couche SEP/HW, non
+extractible du disque. **Seule source des vrais objets courants = le SEP** → observer le boot macOS qui, lui, lève
+bit2 et déverrouille le disque. On capture : la séquence `0x44` (fv_get_size) + `0x32` (unwrap_media_key) qui
+**RÉUSSIT** sous macOS (bodies AP→SEP, rejouables), le keybag `0x63`, et la transition lockState uid 501 bit2 1→0.
+
+**Innocuité (VÉRIFIÉE par principe).** HV = **observation pure**, `boot_and_trace.sh` n'envoie RIEN au SEP.
+**0 SAVE xART ⇒ 0 risque DFU** (cf. [[dfu-cause-is-save-not-kmutil]] : seul un SAVE casse macOS ; kmutil/HV/
+recoveryOS inoffensifs — correction Albert 2026-12-19). Pas une classe d'écriture, pas de « go » SEP requis ;
+le seul geste sensible est côté boot (domaine Albert) + le login humain.
+
+**PRÉREQUIS (Albert, domaine boot = ligne rouge, Claude ne lance pas) :**
+1. macOS 13.5 doit booter (Albert vérifie — en cours). Si le macOS post-DFU est 13.5 → OK ; sinon il faut un volume 13.5.
+2. m1n1 en objet de boot de ce volume macOS (`kmutil`/`csrutil`, domaine Albert) pour booter **sous HV m1n1**.
+   ⚠️ C'est la config « capture » (PC pilote le proxy), DIFFÉRENTE de la config « SEP natif ALARM » (DTB `-sep`).
+
+**COMMANDE DE CAPTURE (Albert, sur le PC ; pure lecture) :**
+```
+SEP_EPS=0x08,0x12 \
+SEP_OOL_EPS=0x08,0x12 \
+SEP_OOL_BYTES=0x8000 \
+SEP_OOL_SPLIT_DIR=1 \
+TRACE_TIMEOUT=1800 \
+LIVE_EPS=0x08 \
+./tools/boot_and_trace.sh hv-13_5-bit2-mediakey-postdfu
+```
+- `SEP_OOL_BYTES=0x8000` : couvre le keybag 0x63 (~1584 o) ET la catacombe 0x6d (~16 Ko, EP 0x08) en entier.
+- `SPLIT_DIR=1` : `>` lit le buffer A (requête AP→SEP = ce qu'on veut rejouer), `<` lit B.
+- Laisser booter **jusqu'au bureau** puis **login (passcode)**. bit2 tombe au BOOT (unwrap media-key auto, FileVault
+  OFF) — AVANT le login ; le login ajoute verify_secret 0x7c + contexte keybag. Marqueurs utiles via `tools/mark.sh`
+  (`boot_done`, `login_done`). Fin : `./tools/stop_capture.sh`.
+
+**CÔTÉ CLAUDE (après rapatriement de la capture) — hardware-free :**
+1. Extraire les **bodies de REQUÊTE** (sens `>`, buffer A) de `0x44`/`0x32`/`0x63` via `analysis/ool_view.py`.
+2. ⚠️ **LIGNE ROUGE SECRET** : ne PERSISTER que les bodies de **requête** (ce que macOS envoie). Les buffers de
+   **réponse** EP 0x12 (`<`, B) peuvent contenir la media-key **en clair** → on ne les copie pas dans `docs/`/`driver/`/
+   le store ; on les ignore/efface. Discipline « aucun secret extrait » respectée : on rejoue, on n'extrait pas la clé.
+3. Re-pointer le replay (mode 22/23) sur le **vrai 0x32 courant** + époque `state/store` (`save_ack=0`).
+4. **RUN (classe neuve = go Albert + power-cycle Albert)** → observer lockState uid 501 : T0 (0x15/0x55, bit2=1) vs
+   T1 après 0x32. **bit2→0x11 = piste tranchée (c'était « mauvais blob », bit2 natif ACQUIS)** ; **encore -11 =
+   mur du master confirmé** (objet macOS invérifiable natif) → acter, pivoter.
+
+**Décision en attente (Albert) :** feu vert pour la config boot HV + la capture, une fois macOS 13.5 confirmé bootable.
