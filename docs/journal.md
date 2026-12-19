@@ -5010,3 +5010,11 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - Fin : `stop_capture.sh` → shell HV → `reboot()` ; `proxy_back_after_reboot: no` (attendu, startup disk = volume 13.5 avec m1n1 boot object). `parse_trace.py` OK.
 - ⚠️ Ligne rouge secret : ne rapatrier/rejouer que les buffers **A** (requêtes) EP 0x12 ; les **B** (ex. `000525_12_B.bin`, réponse au 0x32) peuvent contenir la media-key en clair. Dossier local, non commité.
 - Suite : reboot sur ALARM, rapatrier la capture + les `.cat` d'EFI p8, recette `docs/ETAT.md` « APRÈS rapatriement ».
+
+## 2026-12-19 ~23:40 — capture HV bit2 rapatriée sur ALARM + 1re lecture : macOS envoie NOTRE blob media-key et le SEP l'accepte (c, ALARM)
+- Rapatrié dans `~/hv-capture-bit2/` (hors repo) : `sep.log` (sha 9d10a785… conforme), 563 buffers **A** EP 0x12 seulement (aucun B : ligne rouge media-key en clair), `.cat` B_hv depuis EFI p8 (`catacomb-src/`). `.cat` vs 17/12 : master + user_000001f5 **identiques**, biolockout **changé**.
+- **VU — 8 appels `unwrap_media_key` (0x32, 148 o), tous `< TAG 0xb2 PARAM 0x00`**. 3 blobs @0x64 distincts : `a0ef2dcc` (t=0 et t=44.4), `93971c78` (t=12.2/21.1/80.3), `e6eb1b41` (t=12.3/46.9/86.9). **`a0ef2dcc` = exactement le blob tag-7 lu sur disque et utilisé par notre mode 23.**
+- **VU — bit2 uid 0x1f5** : 0x15/0x55 à t=44.2 → **0x11 à t=57.7** ; 0x32 dans la fenêtre : t=44.4 (blob `a0ef2dcc`, seq 407) et t=46.9 (`e6eb1b41`, seq 413).
+- **VU — notre corps offline vs corps macOS seq 407 (même blob)** : diffèrent SEULEMENT en 0x04-0x13 (16 o, différent à chaque message macOS), 0x18-0x1b (4 o), 0x2c (1 o : 0x71 vs 0x6d). Contexte appelant 0x38-0x4b **identique** ; 0x00=0x50, 0x54=1, 0x58=1, 0x5c=0, 0x60=0x28 constants.
+- **INTERPRÉTATION (hypothèse)** : l'hypothèse « mauvais blob » du -11 est **réfutée pour `a0ef2dcc`** (macOS l'envoie, accepté). Le -11 natif viendrait de l'en-tête (0x04-0x13 / 0x18 / 0x2c : nonce, MAC de session ou id client ?), d'un état de session préalable manquant, ou du mur du master. Lancés : analyste (chronologie t=0→60, ce qui précède 0x11) + reverseur (sémantique des champs d'en-tête, sens de -11).
+- **Fraîcheur** : époque B_hv à figer avant tout boot macOS → `sudo tools/dump_apfs_ro.py` (Albert, sudo).
