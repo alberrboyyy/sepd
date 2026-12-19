@@ -787,6 +787,97 @@ pub fn check_match(next: usize, op: u8, payload: &[u8]) -> Result<&'static Step>
     Ok(s)
 }
 
+// --- mk25 (allow_sks=25) : variantes de la passe de match, activables UNE PAR UNE (pending/mk25_match_variants_go.sh) ---
+// Sources : docs/match_relay_spec.md §8 (`source: kext`, forme auto-match macOS du 0x06) et docs/match_code1_diff.md §3
+// (`source: trace`, 13.5 n'envoie jamais 0x28 dans la passe, 36/36). Rien ici n'est `vérifié` ; toutes les variantes sont
+// à zéro par défaut = trame et passe mk24 EXACTES. Le 0x06 reste TOUJOURS token-less (0x97 o, acmLen 0, aucun bit 1/3/4).
+/// `match_variant` bit0 : `+0x04 postponeMatchProcessing = 1` (auto-match macOS, §8.3).
+pub const MV_POSTPONE: u32 = 0x01;
+/// `match_variant` bit1 : `+0x67 userID = 0xffffffff` (identification tous utilisateurs, §8.3 ; VU L6 avec jeton).
+pub const MV_UID_ANY: u32 = 0x02;
+/// `match_variant` bit2 : `matchFlags = 0x01` (kMatchingFlagMatchForUnlock, §8.2 ; hypothèse H2).
+pub const MV_FOR_UNLOCK: u32 = 0x04;
+/// `match_variant` bit3 : passe SANS 0x28 (`0x23 0x06 0x65 0x07 0x09 0x0b`, forme 13.5).
+pub const MV_SKIP_28: u32 = 0x08;
+/// `match_variant` bit4 : chaîne keybag de login sur EP 0x12 avant la passe (`sks_keybag::KBC_*`) ; ne concerne pas sbio.
+pub const MV_KEYBAG_CHAIN: u32 = 0x10;
+pub const MV_ALL: u32 = MV_POSTPONE | MV_UID_ANY | MV_FOR_UNLOCK | MV_SKIP_28 | MV_KEYBAG_CHAIN;
+/// `+0x04` du 0x06 : postponeMatchProcessing (u8, VU §8.3 ; nom fixé par le log `kImageProcessingInit`).
+pub const MATCH_POSTPONE_OFF: usize = 0x04;
+/// matchFlags bit0 = ForUnlock. Le SEUL bit de matchFlags qu'une variante peut poser (jamais 1/3/4 : `MATCH_FLAGS_ACM_BITS`).
+pub const MATCH_FLAG_FOR_UNLOCK: u32 = 0x01;
+
+/// Variante de passe déclarée au chargement du module (`match_variant`) et à sbiod (options). Défaut = mk24.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MatchVariant {
+    pub postpone: bool,
+    pub uid_any: bool,
+    pub for_unlock: bool,
+    pub skip_28: bool,
+}
+
+impl MatchVariant {
+    /// `None` si un bit inconnu est posé, ou si postpone ET ForUnlock sont demandés ensemble : le kext ne pose `+0x04`
+    /// que si `(matchFlags & 0x109) == 0` (§8.3), cette combinaison n'existe donc pas côté macOS.
+    pub const fn from_bits(bits: u32) -> Option<Self> {
+        if bits & !MV_ALL != 0 || (bits & MV_POSTPONE != 0 && bits & MV_FOR_UNLOCK != 0) {
+            return None;
+        }
+        Some(MatchVariant {
+            postpone: bits & MV_POSTPONE != 0,
+            uid_any: bits & MV_UID_ANY != 0,
+            for_unlock: bits & MV_FOR_UNLOCK != 0,
+            skip_28: bits & MV_SKIP_28 != 0,
+        })
+    }
+    pub const fn bits(&self) -> u32 {
+        (if self.postpone { MV_POSTPONE } else { 0 })
+            | (if self.uid_any { MV_UID_ANY } else { 0 })
+            | (if self.for_unlock { MV_FOR_UNLOCK } else { 0 })
+            | (if self.skip_28 { MV_SKIP_28 } else { 0 })
+    }
+}
+
+/// Le 0x06 token-less de la variante `v` pour le compte `uid`. Variante par défaut = `build_match_params(uid, handle)`
+/// octet pour octet. Seuls trois champs peuvent différer : `+0x00` (0 ou 0x01), `+0x04` (0 ou 1), `+0x67` (uid ou -1).
+pub fn build_match_params_v(uid: u32, handle: u64, v: &MatchVariant) -> [u8; MATCH_PARAMS_LEN] {
+    let mut b = build_match_params(if v.uid_any { MATCH_NO_MATCH_UID } else { uid }, handle);
+    if v.for_unlock {
+        b[MATCH_FLAGS_OFF..MATCH_FLAGS_OFF + 4].copy_from_slice(&MATCH_FLAG_FOR_UNLOCK.to_le_bytes());
+    }
+    if v.postpone {
+        b[MATCH_POSTPONE_OFF] = 1;
+    }
+    b
+}
+
+/// Porte noyau STRICTE du 0x06 (allow_sks=25) : la trame doit être EXACTEMENT celle de la variante déclarée — octet pour
+/// octet `build_match_params_v(uid, handle, v)`, seul le handle de corrélation `+0x40` étant libre. Donc : longueur 0x97
+/// (pas de bloc jeton), acmLen `+0x93` = 0, matchFlags ∈ {0, 0x01} selon `v` (bits 1/3/4 impossibles, bit3
+/// ForCredentialSet compris), `+0x04` ∈ {0, 1} selon `v`, uid ∈ {`uid`, 0xffffffff} selon `v`, tout le reste comme mk24.
+pub fn check_match_params_exact(b: &[u8], uid: u32, v: &MatchVariant) -> Result<()> {
+    check_match_params_probe(b)?;
+    let mut h = [0u8; 8];
+    h.copy_from_slice(&b[MATCH_HANDLE_OFF..MATCH_HANDLE_OFF + 8]);
+    let want = build_match_params_v(uid, u64::from_le_bytes(h), v);
+    if b != &want[..] {
+        return Err(Error::Unexpected("match 0x06: frame differs from the declared match_variant form (only +0x40 is free)"));
+    }
+    Ok(())
+}
+
+/// Porte d'une commande de la passe (allow_sks=25). Comme `check_match`, avec : 0x06 contrôlé par
+/// `check_match_params_exact`, et si `v.skip_28` le rang du 0x28 est SAUTÉ (le 0x28 n'est alors plus admis du tout).
+pub fn check_match_v(next: usize, op: u8, payload: &[u8], uid: u32, v: &MatchVariant) -> Result<&'static Step> {
+    const RANK_28: usize = 4;
+    let rank = if v.skip_28 && next >= RANK_28 { next + 1 } else { next };
+    let s = check_match(rank, op, payload)?;
+    if op == OP_IMG_PARAMS {
+        check_match_params_exact(payload, uid, v)?;
+    }
+    Ok(s)
+}
+
 /// True if `s` is one of the MATCH_SEQUENCE steps (used by the kernel to tolerate a `TAG 0xff` reply on a match step
 /// as a raw, benign terminator — the SEP answers 0xff to 0x28, and may to 0x07/0x09 — instead of Halting, so the pass
 /// reaches the verdict and the error code is captured).
@@ -1246,6 +1337,105 @@ mod tests {
         assert!(check_match_params_probe(&p).is_err());
         // Populated session context (handle, userID, lastImageMatch) is ALLOWED (not a credential).
         assert!(check_match_params_probe(&build_match_params(0x1f5, 0x1234)).is_ok());
+    }
+
+    #[test]
+    fn mk25_variant_default_is_mk24_exact() {
+        let v = MatchVariant::from_bits(0).unwrap();
+        assert_eq!(v, MatchVariant::default());
+        assert_eq!(build_match_params_v(0x1f5, 1, &v), build_match_params(0x1f5, 1));
+        assert!(check_match_params_exact(&build_match_params(0x1f5, 1), 0x1f5, &v).is_ok());
+        // Default pass = the mk24 pass, 0x28 included at its rank.
+        let ops: [u8; MATCH_STEPS] = [0x23, 0x06, 0x65, 0x07, 0x28, 0x09, 0x0b];
+        for (i, &op) in ops.iter().enumerate() {
+            let p06 = build_match_params(0x1f5, 1);
+            let img = [0xa5u8; 16];
+            let pl: &[u8] = match op { 0x06 => &p06, 0x65 => &img, _ => &[] };
+            assert_eq!(check_match_v(i, op, pl, 0x1f5, &v).unwrap().op, op);
+        }
+        assert!(check_match_v(4, 0x09, &[], 0x1f5, &v).is_err()); // 0x09 before 0x28: refused by default
+    }
+
+    #[test]
+    fn mk25_variant_bits_and_exact_frames() {
+        assert!(MatchVariant::from_bits(0x20).is_none()); // unknown bit
+        assert!(MatchVariant::from_bits(MV_POSTPONE | MV_FOR_UNLOCK).is_none()); // kext never sets +0x04 with a purpose flag
+        assert_eq!(MatchVariant::from_bits(MV_KEYBAG_CHAIN).unwrap(), MatchVariant::default()); // chain bit: not a sbio variant
+        for bits in [MV_POSTPONE, MV_UID_ANY, MV_FOR_UNLOCK, MV_POSTPONE | MV_UID_ANY, MV_UID_ANY | MV_FOR_UNLOCK, MV_SKIP_28] {
+            let v = MatchVariant::from_bits(bits).unwrap();
+            assert_eq!(v.bits(), bits);
+            let p = build_match_params_v(0x1f5, 7, &v);
+            assert_eq!(p.len(), MATCH_PARAMS_LEN);
+            assert!(check_match_params_probe(&p).is_ok()); // always token-less
+            assert_eq!(u32::from_le_bytes([p[0], p[1], p[2], p[3]]), if v.for_unlock { 1 } else { 0 });
+            assert_eq!(p[MATCH_POSTPONE_OFF], u8::from(v.postpone));
+            let uid = u32::from_le_bytes(p[MATCH_USERID_OFF..MATCH_USERID_OFF + 4].try_into().unwrap());
+            assert_eq!(uid, if v.uid_any { 0xffff_ffff } else { 0x1f5 });
+            assert_eq!(u32::from_le_bytes(p[0x93..0x97].try_into().unwrap()), 0);
+            // Exactly the declared form is admitted; every OTHER variant's frame is refused.
+            assert!(check_match_params_exact(&p, 0x1f5, &v).is_ok());
+            for other in [0, MV_POSTPONE, MV_UID_ANY, MV_FOR_UNLOCK, MV_POSTPONE | MV_UID_ANY, MV_UID_ANY | MV_FOR_UNLOCK] {
+                if other != bits & !MV_SKIP_28 {
+                    let o = MatchVariant::from_bits(other).unwrap();
+                    assert!(check_match_params_exact(&p, 0x1f5, &o).is_err(), "frame {bits:#x} admitted as {other:#x}");
+                }
+            }
+            // Free correlation handle only.
+            assert!(check_match_params_exact(&build_match_params_v(0x1f5, 0x1234, &v), 0x1f5, &v).is_ok());
+        }
+    }
+
+    #[test]
+    fn mk25_exact_gate_refuses_everything_else() {
+        let all = [0, MV_POSTPONE, MV_UID_ANY, MV_FOR_UNLOCK, MV_POSTPONE | MV_UID_ANY, MV_UID_ANY | MV_FOR_UNLOCK];
+        for bits in all {
+            let v = MatchVariant::from_bits(bits).unwrap();
+            let good = build_match_params_v(0x1f5, 1, &v);
+            // Any ACM-arming bit (1/3/4 — bit3 = ForCredentialSet), any other flag bit, in any variant.
+            for bit in [0x02u32, 0x08, 0x10, 0x04, 0x80, 0x100, 0x2000, 0x4000, 0x89] {
+                let mut p = good;
+                let f = u32::from_le_bytes([p[0], p[1], p[2], p[3]]) | bit;
+                p[0..4].copy_from_slice(&f.to_le_bytes());
+                assert!(check_match_params_exact(&p, 0x1f5, &v).is_err(), "flag {bit:#x} admitted (variant {bits:#x})");
+            }
+            // A token block, an ACM length, +0x04 = 2, another uid, any stray byte outside +0x40..+0x48.
+            let mut long = [0u8; 0xa7];
+            long[..MATCH_PARAMS_LEN].copy_from_slice(&good);
+            assert!(check_match_params_exact(&long, 0x1f5, &v).is_err());
+            let mut p = good;
+            p[0x93] = 0x10;
+            assert!(check_match_params_exact(&p, 0x1f5, &v).is_err());
+            let mut p = good;
+            p[MATCH_POSTPONE_OFF] = 2;
+            assert!(check_match_params_exact(&p, 0x1f5, &v).is_err());
+            let mut p = good;
+            p[MATCH_USERID_OFF..MATCH_USERID_OFF + 4].copy_from_slice(&0x1f6u32.to_le_bytes());
+            assert!(check_match_params_exact(&p, 0x1f5, &v).is_err());
+            for i in (0..MATCH_PARAMS_LEN).filter(|i| !(MATCH_HANDLE_OFF..MATCH_HANDLE_OFF + 8).contains(i)) {
+                let mut p = good;
+                p[i] ^= 0x40;
+                assert!(check_match_params_exact(&p, 0x1f5, &v).is_err(), "byte +{i:#x} free (variant {bits:#x})");
+            }
+        }
+    }
+
+    #[test]
+    fn mk25_skip_28_pass() {
+        assert_eq!(MATCH_SEQUENCE[4].op, OP_CACHE_CAPTURE);
+        let v = MatchVariant::from_bits(MV_SKIP_28).unwrap();
+        let ops = [0x23u8, 0x06, 0x65, 0x07, 0x09, 0x0b];
+        for (i, &op) in ops.iter().enumerate() {
+            let p06 = build_match_params(0x1f5, 1);
+            let img = [0xa5u8; 16];
+            let pl: &[u8] = match op { 0x06 => &p06, 0x65 => &img, _ => &[] };
+            assert_eq!(check_match_v(i, op, pl, 0x1f5, &v).unwrap().op, op);
+        }
+        // The 0x28 is admitted nowhere, and nothing follows the 0x0b.
+        for next in 0..8 {
+            assert!(check_match_v(next, 0x28, &[], 0x1f5, &v).is_err());
+        }
+        assert!(check_match_v(6, 0x23, &[], 0x1f5, &v).is_err());
+        assert!(check_match_v(5, 0x09, &[], 0x1f5, &v).is_err()); // a 2nd 0x09 is refused
     }
 
     #[test]

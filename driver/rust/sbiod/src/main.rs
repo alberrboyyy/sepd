@@ -11,7 +11,7 @@
 //! Exit code: 0 = the verdict aimed at (`success`), 1 = any other verdict, 2 = preflight / device / file error
 //! (nothing sent).
 use sbiod::hw::{self, HwSensor, Line, SepDev, Spi};
-use sbiod::{calib_from_c12, check_calib, run_bl, success, Mesa, Upto};
+use sbiod::{calib_from_c12, check_calib, run_v, success, Mesa, Upto};
 use std::cell::RefCell;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -103,9 +103,11 @@ fn main() {
     let mut enroll_uid: Option<u32> = None;
     let mut catacombdir: Option<PathBuf> = None;
     let mut biolockoutf: Option<PathBuf> = None;
+    // mk25 (allow_sks=25) : variante de la passe de match, à zéro par défaut (= mk24). Bits = sbio_gate::MV_*.
+    let mut mv_bits: u32 = 0;
     let usage = || -> ! {
         eprintln!(
-            "usage: sbiod preflight|run|power-off [--dev /dev/sep_sbio] [--log FILE] [--upto patch|params|calib|pass2|enroll-start|enroll-probe|import-catacomb|match-probe|bit2-match] [--uid N] [--calib FILE] [--catacomb DIR] [--biolockout FILE]\n       sbiod calib-prepare --from DIR --out FILE"
+            "usage: sbiod preflight|run|power-off [--dev /dev/sep_sbio] [--log FILE] [--upto patch|params|calib|pass2|enroll-start|enroll-probe|import-catacomb|match-probe|bit2-match] [--uid N] [--calib FILE] [--catacomb DIR] [--biolockout FILE] [--m06-postpone 0|1] [--m06-uid 1f5|ffffffff] [--m06-flags 0|1] [--skip-28 0|1]\n       sbiod calib-prepare --from DIR --out FILE"
         );
         exit(64)
     };
@@ -119,6 +121,27 @@ fn main() {
             ("--from", Some(v)) => from = Some(v.into()),
             ("--out", Some(v)) => out = Some(v.into()),
             ("--uid", Some(v)) => enroll_uid = Some(v.parse().unwrap_or_else(|_| usage())),
+            // mk25 : chaque option n'admet QUE la valeur mk24 ou la valeur de la variante (tout le reste → usage).
+            ("--m06-postpone", Some(v)) => match v.as_str() {
+                "0" => {}
+                "1" => mv_bits |= sep_proto::sbio_gate::MV_POSTPONE,
+                _ => usage(),
+            },
+            ("--m06-uid", Some(v)) => match v.trim_start_matches("0x").to_ascii_lowercase().as_str() {
+                "1f5" => {}
+                "ffffffff" => mv_bits |= sep_proto::sbio_gate::MV_UID_ANY,
+                _ => usage(),
+            },
+            ("--m06-flags", Some(v)) => match v.trim_start_matches("0x").trim_start_matches('0') {
+                "" => {}
+                "1" => mv_bits |= sep_proto::sbio_gate::MV_FOR_UNLOCK,
+                _ => usage(),
+            },
+            ("--skip-28", Some(v)) => match v.as_str() {
+                "0" => {}
+                "1" => mv_bits |= sep_proto::sbio_gate::MV_SKIP_28,
+                _ => usage(),
+            },
             ("--upto", Some(v)) => {
                 upto = match v.as_str() {
                     "patch" => Upto::Patch,
@@ -199,6 +222,17 @@ fn main() {
             } else {
                 Vec::new()
             };
+            // mk25 : variante de passe, validée AVANT toute ouverture (combinaison impossible côté macOS → refus).
+            let variant = sep_proto::sbio_gate::MatchVariant::from_bits(mv_bits)
+                .unwrap_or_else(|| die(2, "variante de passe refusée : --m06-postpone 1 et --m06-flags 1 sont exclusifs (le kext ne pose +0x04 que si matchFlags & 0x109 == 0)"));
+            if mv_bits != 0 && upto != Upto::Bit2Match {
+                die(2, "--m06-postpone/--m06-uid/--m06-flags/--skip-28 ne sont admis qu'avec --upto bit2-match");
+            }
+            log.line(&format!(
+                "variante de passe : match_variant {:#04x} (postpone={} uid_any={} for_unlock={} skip_28={}){}",
+                variant.bits(), variant.postpone, variant.uid_any, variant.for_unlock, variant.skip_28,
+                if mv_bits == 0 { " = mk24 exact" } else { "" }
+            ));
             // allow_sks=24 : enregistrement HRLB (0x71) optionnel, structure vérifiée AVANT toute ouverture.
             let biolockout = match (&biolockoutf, upto) {
                 (Some(_), u) if u != Upto::Bit2Match => die(2, "--biolockout n'est admis qu'avec --upto bit2-match"),
@@ -254,7 +288,7 @@ fn main() {
                 s: &mut sensor,
                 log: &mut l2,
             };
-            let v = run_bl(&mut sep, &mut m, upto, calib.as_deref(), &imports, biolockout.as_deref());
+            let v = run_v(&mut sep, &mut m, upto, calib.as_deref(), &imports, biolockout.as_deref(), &variant);
             drop(sensor);
             drop(power);
             log.line(&v.line());

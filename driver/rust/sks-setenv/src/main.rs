@@ -87,6 +87,7 @@ use sks_setenv::{
     KcUnwrapVerdict, KcWrapVerdict, KeybagUserland, MskbVerdict, NulldkeyVerdict, ScrdContextVerdict, SetenvVerdict, VerifySecretVerdict,
     describe_fv_unwrap_verdict, describe_import_loadkeybag_verdict, fv_unwrap_verdict, import_loadkeybag_verdict, CreatekeybagVerdict, FvUnwrapVerdict,
     describe_media_unwrap_verdict, media_unwrap_verdict, MediaUnwrapVerdict,
+    chain_verdict, describe_chain_verdict, ChainVerdict,
 };
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
@@ -219,6 +220,15 @@ struct Opts {
     /// (gabarit `000431` + the disk media-key 40 o @0x64), read at runtime. Its presence SELECTS the media-key mode.
     /// The media-key bytes are replayed verbatim; nothing is committed. Frame length is fixed (`proto_kb::MK_LEN`).
     mediakey_file: Option<PathBuf>,
+    /// mk25 (allow_sks=25, match_variant bit4): the 5 captured request bodies of the macOS login keybag chain, IN ORDER
+    /// (load_keybag 0x03, make_system_keybag 0x0d, unload_keybag 0x05, change_lock_state 0x04, device_state_transition
+    /// 0x18), each as (path of the captured OOL A buffer, exact frame length = DATA >> 16). `--chain-frame PATH:LEN`,
+    /// exactly `KBC_STEPS` times, only with --mediakey-file. Bodies are replayed verbatim (header rebuilt); nothing is
+    /// committed, printed or saved.
+    chain: Vec<(PathBuf, usize)>,
+    /// mk25: override of the u64 @0x58 put in the 5 chain frames. Default (None) = the value macOS had in the capture
+    /// (must be the same in the 5 bodies). `--chain-y N`.
+    chain_y: Option<u64>,
     /// J21: the 16-byte credential/token presented in verify_secret (and, in phase 2, in 0x03/0x27). USERLAND, AP-chosen.
     /// Default = `DEFAULT_TOKEN` (fixed non-zero example, flagged). `--token HEX` (32 hex) overrides.
     token: Option<[u8; proto_kb::VS_CRED_LEN]>,
@@ -320,6 +330,8 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         fv_file: None,
         fv_len: 0x1c0,
         mediakey_file: None,
+        chain: Vec::new(),
+        chain_y: None,
         token: None,
         bio: None,
         secret: None,
@@ -379,6 +391,12 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--lkb-len" => o.lkb_len = usize::try_from(num(&val()?)?).map_err(|_| "lkb-len".to_string())?,
             "--fv-file" => o.fv_file = Some(PathBuf::from(val()?)),
             "--mediakey-file" => o.mediakey_file = Some(PathBuf::from(val()?)),
+            "--chain-frame" => {
+                let v = val()?;
+                let (path, len) = v.rsplit_once(':').ok_or_else(|| format!("--chain-frame veut CHEMIN:LONGUEUR (reçu {v})"))?;
+                o.chain.push((PathBuf::from(path), usize::try_from(num(len)?).map_err(|_| "chain-frame longueur".to_string())?));
+            }
+            "--chain-y" => o.chain_y = Some(num(&val()?)?),
             "--fv-len" => o.fv_len = usize::try_from(num(&val()?)?).map_err(|_| "fv-len".to_string())?,
             "--import-handle" => o.handle_y = num(&val()?)?,
             "--token" | "--cred16" => {
@@ -619,6 +637,43 @@ fn build_media_unwrap(o: &Opts) -> Result<Vec<u8>, String> {
     Ok(b)
 }
 
+/// mk25: the u64 @0x58 of the 5 chain frames. `--chain-y` if given, else the value found in the captured bodies, which
+/// must be non-zero and IDENTICAL in the 5 (VU: macOS sends the same per-process session value in the whole chain).
+fn chain_session_y(o: &Opts) -> Result<u64, String> {
+    let mut seen: Option<u64> = None;
+    for (idx, (path, len)) in o.chain.iter().enumerate() {
+        let b = read_capture_frame(path, *len)?;
+        let y = u64::from_le_bytes(b.get(0x58..0x60).ok_or_else(|| format!("{} : trame trop courte", path.display()))?.try_into().map_err(|_| "u64 @0x58".to_string())?);
+        if y == 0 {
+            return Err(format!("chaîne keybag #{idx} : u64 @0x58 nul dans la capture {}", path.display()));
+        }
+        if seen.is_some_and(|s| s != y) {
+            return Err(format!("chaîne keybag #{idx} : u64 @0x58 diffère des trames précédentes ({}) — les 5 corps ne viennent pas du même processus/boot", path.display()));
+        }
+        seen = Some(y);
+    }
+    match (o.chain_y, seen) {
+        (Some(0), _) => Err("--chain-y 0 refusé (0 => -11 BadArgument, J15/§G)".into()),
+        (Some(y), _) => Ok(y),
+        (None, Some(y)) => Ok(y),
+        (None, None) => Err("chaîne keybag vide".into()),
+    }
+}
+/// mk25: chain frame `idx` = the captured body (exact frame length), IPC header REBUILT for our session (the macOS
+/// process fields are never replayed), u64 @0x58 = `chain_session_y`, handle @0x60 of 0x0d/0x05 zeroed (PLACEHOLDER: the
+/// kernel plugs the handle the SEP returns for the 0x03), digest recomputed. Checked by the SAME gate as the kernel
+/// before any write. Returns the frame and the macOS handle that sat @0x60 (0x0d/0x05 only, for the log).
+fn build_chain_frame(o: &Opts, idx: usize) -> Result<(Vec<u8>, Option<u32>), String> {
+    let (path, len) = o.chain.get(idx).ok_or_else(|| format!("chaîne keybag : trame #{idx} absente"))?;
+    let y = chain_session_y(o)?;
+    let mut b = read_capture_frame(path, *len)?;
+    let seen = proto_kb::rebuild_kbc_frame(idx, &mut b, &keybag_fields(ts_us(o)?, o.uniqueid, identity_uid(o), o.cdhash), y)
+        .map_err(|e| format!("chaîne keybag #{idx} ({}) reconstruction d'en-tête : {e}", proto_kb::KBC_NAMES[idx]))?;
+    proto_kb::check_kbc_frame(idx, &b, identity_uid(o), Some(y), None)
+        .map_err(|e| format!("chaîne keybag #{idx} ({}) refusée par la porte (offline) : {e}", proto_kb::KBC_NAMES[idx]))?;
+    Ok((b, seen))
+}
+
 /// J21: the 16-byte credential/token (AP-chosen) presented in verify_secret. `--token HEX` overrides the flagged default.
 fn enroll_token(o: &Opts) -> [u8; proto_kb::VS_CRED_LEN] {
     o.token.unwrap_or(DEFAULT_TOKEN)
@@ -791,6 +846,19 @@ fn run(o: &Opts) -> Result<i32, String> {
     // rebuilds the header) so a missing/short/malformed body fails BEFORE touching the device.
     if o.mediakey_file.is_some() {
         build_media_unwrap(o)?;
+    }
+    // mk25 (--chain-frame ×5): validate the 5 replay bodies offline (capture files, rebuilt header, kernel gate) so a
+    // missing/short/foreign body fails BEFORE touching the device.
+    if !o.chain.is_empty() {
+        if o.mediakey_file.is_none() {
+            return Err("--chain-frame n'est admis qu'avec --mediakey-file (niveau allow_sks=25)".into());
+        }
+        if o.chain.len() != proto_kb::KBC_STEPS {
+            return Err(format!("--chain-frame : {} trame(s), {} attendues dans l'ordre 0x03 0x0d 0x05 0x04 0x18", o.chain.len(), proto_kb::KBC_STEPS));
+        }
+        for idx in 0..proto_kb::KBC_STEPS {
+            build_chain_frame(o, idx)?;
+        }
     }
     if o.loadkeybag && o.uuid.is_none() {
         return Err(format!("--uuid manquant (load_keybag) : {USERLAND_HINT}"));
@@ -1030,6 +1098,32 @@ fn run(o: &Opts) -> Result<i32, String> {
         }
     }
 
+    // 3quinquies-quinquies) mk25 (--chain-frame ×5, allow_sks=25 match_variant bit4): the macOS login keybag chain,
+    //       replayed AFTER the 0x71 (the kernel only asks for the frames then, one at a time, and stops at the first
+    //       PARAM != 0). Requests are neither saved nor printed (keybag blob / account name): length + sha8 only.
+    if !o.chain.is_empty() && se_accepted {
+        log(&format!(
+            "chaîne keybag : uid {}, u64 @0x58 = {:#018x} ({}) ; 5 trames rejouées (en-tête reconstruit, corps verbatim, handle @0x60 des 0x0d/0x05 branché par le noyau)",
+            identity_uid(o), chain_session_y(o)?,
+            if o.chain_y.is_some() { "--chain-y" } else { "valeur macOS de la capture" }
+        ));
+        for idx in 0..proto_kb::KBC_STEPS {
+            let label = format!("chaîne keybag #{idx} {} ({:#04x})", proto_kb::KBC_NAMES[idx], proto_kb::KBC_OPS[idx]);
+            let accepted = write_request(&mut f, &mut || build_chain_frame(o, idx).map(|x| x.0), deadline, &label)?;
+            if !accepted {
+                log(&format!("{label} : non attendue par le noyau (chaîne arrêtée avant, fail-closed) — verdicts lus ci-dessous"));
+                break;
+            }
+            let (b, seen) = build_chain_frame(o, idx)?;
+            log(&format!(
+                "{label} : {:#x} o écrits (corps NON affiché, sha256[0..8] du corps @0x60.. {}){}",
+                b.len(),
+                sks_setenv::hex(&sep_proto::hash::sha256(&b[0x60..])[..8]),
+                seen.map(|h| format!(" ; handle macOS @0x60 = {h:#x} remplacé par le placeholder 0")).unwrap_or_default()
+            ));
+        }
+    }
+
     // 3sexies) J19 native unlock (--unlock A1, --unlock-secret A2): after the identity chain (only if make_system was
     //       marqué system, which the kernel enforces). A2 first posts a secret S (change_secret), then both A1/A2 emit a
     //       change_lock_state(target 0 = UNLOCK). Variable-length bodies written on the same /dev/sep_sks, lockstep.
@@ -1094,6 +1188,9 @@ fn run(o: &Opts) -> Result<i32, String> {
     } else if o.keybag || o.loadkeybag || o.enroll_import {
         // J29: getcap, set_env, load_keybag (import), fv_unwrap_vek = 4 records.
         4
+    } else if o.mediakey_file.is_some() && !o.chain.is_empty() {
+        // mk25 with the keybag chain: getcap, set_env, unwrap_media_key + 5 chain frames = 8 records.
+        3 + proto_kb::KBC_STEPS
     } else if o.nulldkey || o.mskb || o.mediakey_file.is_some() {
         // allow_sks=23 (--mediakey-file): getcap, set_env, unwrap_media_key = 3 records.
         3
@@ -1137,6 +1234,30 @@ fn run(o: &Opts) -> Result<i32, String> {
     if o.mediakey_file.is_some() && n >= sks_ipc::OUT_SIZE * 3 {
         sks_setenv::sanitize_media_record(&mut rec[sks_ipc::OUT_SIZE * 2..sks_ipc::OUT_SIZE * 3]);
     }
+    // Idem pour TOUTE réponse EP 0x12 pouvant porter une clé : les 5 enregistrements de la chaîne keybag (mk25) et les
+    // 2 de l'import (load_keybag / fv_unwrap_vek, niveaux 19/22). Un instantané non caviardé (ancien .ko) est mis à zéro.
+    if o.mediakey_file.is_some() && !o.chain.is_empty() {
+        for i in 3..3 + proto_kb::KBC_STEPS {
+            if n >= sks_ipc::OUT_SIZE * (i + 1) {
+                sks_setenv::sanitize_media_record(&mut rec[sks_ipc::OUT_SIZE * i..sks_ipc::OUT_SIZE * (i + 1)]);
+            }
+        }
+    }
+    // Import : le handle de chaînage d'un ancien .ko (instantané brut) est relevé AVANT l'assainissement, pour le
+    // seul verdict affiché ; il n'est plus écrit sur disque.
+    let mut legacy_import_handle: Option<u32> = None;
+    if o.enroll_import {
+        if n >= sks_ipc::OUT_SIZE * 3 {
+            if let Ok((CreatekeybagVerdict::Handle(h), _, _)) = import_loadkeybag_verdict(&rec[sks_ipc::OUT_SIZE * 2..sks_ipc::OUT_SIZE * 3]) {
+                legacy_import_handle = Some(h);
+            }
+        }
+        for i in 2..4 {
+            if n >= sks_ipc::OUT_SIZE * (i + 1) {
+                sks_setenv::sanitize_media_record(&mut rec[sks_ipc::OUT_SIZE * i..sks_ipc::OUT_SIZE * (i + 1)]);
+            }
+        }
+    }
     save(&o.out_dir, outname, &rec[..n]);
     if n < need {
         let mode = if o.enroll_import { 19 } else if o.mediakey_file.is_some() { 23 } else if o.enroll_setpass { 18 } else if o.enroll { 13 } else if o.enroll_nocs { 14 } else if o.enroll_kcwrap { 15 } else if o.enroll_roundtrip { 16 } else if o.enroll_probe { 17 } else if o.acm_context { 12 } else if o.unlock_secret { 11 } else if o.unlock { 10 } else if o.identity { 9 } else if o.keybag { 5 } else if o.loadkeybag { 7 } else if o.nulldkey { 4 } else if o.mskb { 6 } else { 3 };
@@ -1175,7 +1296,11 @@ fn run(o: &Opts) -> Result<i32, String> {
     // verdicts were READ (load_keybag REFUSÉ skips fv_unwrap and is a coherent stop — the decisive reading is "le SEP
     // accepte-t-il le keybag disque macOS en session native"); exit 1 only on an incoherent/silent/not-sent word.
     if o.enroll_import {
-        let (lkbv, lraw, lsnap) = import_loadkeybag_verdict(&rec[sks_ipc::OUT_SIZE * 2..sks_ipc::OUT_SIZE * 3])?;
+        let (mut lkbv, lraw, lsnap) = import_loadkeybag_verdict(&rec[sks_ipc::OUT_SIZE * 2..sks_ipc::OUT_SIZE * 3])?;
+        // Ancien .ko : l'instantané brut vient d'être assaini (zéros) ; on garde le handle relevé avant.
+        if let (Some(h), CreatekeybagVerdict::Refus(_) | CreatekeybagVerdict::Handle(_)) = (legacy_import_handle, &lkbv) {
+            lkbv = CreatekeybagVerdict::Handle(h);
+        }
         let (fvv, fraw, fsnap) = fv_unwrap_verdict(&rec[sks_ipc::OUT_SIZE * 3..sks_ipc::OUT_SIZE * 4])?;
         print!("{}", describe_import_loadkeybag_verdict(&lkbv, lraw, &lsnap));
         print!("{}", describe_fv_unwrap_verdict(&fvv, fraw, &fsnap));
@@ -1206,6 +1331,23 @@ fn run(o: &Opts) -> Result<i32, String> {
             log("media-key VERDICT : unwrap_media_key a RÉPONDU (PARAM ≠ 0) — lecture obtenue ; comparer lockState uid 501 EP 0x08 T0/T1 dans dmesg");
         } else {
             log("media-key VERDICT : unwrap_media_key SILENCE/NON ENVOYÉ — rien à comparer (voir dmesg)");
+        }
+        // mk25 : records 3..8 = the keybag chain. rc 0 iff the 5 frames were ACCEPTÉ (PARAM 0) ; the lockState signal
+        // itself (PARAM 0x02 expected on EP 0x08) is the « LOCKSTATE T3 » line in dmesg, not these PARAMs.
+        if !o.chain.is_empty() {
+            let mut all_ok = true;
+            for idx in 0..proto_kb::KBC_STEPS {
+                let i = 3 + idx;
+                let (cv, craw, csnap) = chain_verdict(&rec[sks_ipc::OUT_SIZE * i..sks_ipc::OUT_SIZE * (i + 1)], idx)?;
+                print!("{}", describe_chain_verdict(idx, &cv, craw, &csnap));
+                all_ok &= matches!(cv, ChainVerdict::Accepted { .. });
+            }
+            log(if all_ok {
+                "chaîne keybag VERDICT : les 5 trames ACCEPTÉES (PARAM 0) — lire « LOCKSTATE T3 » dans dmesg (attendu PARAM 0x02 uid 0x1f5), puis le 0x09"
+            } else {
+                "chaîne keybag VERDICT : ARRÊTÉE à la 1re trame non acceptée (fail-closed) — la passe de match est refusée par le noyau ; lire « LOCKSTATE T3 » dans dmesg"
+            });
+            return Ok(if all_ok { 0 } else { 1 });
         }
         return Ok(if read { 0 } else { 1 });
     }
@@ -1319,6 +1461,28 @@ fn main() {
         }
     };
     let r: Result<i32, String> = match cmd.as_str() {
+        // mk25 : contrôle HORS LIGNE des 5 trames de la chaîne keybag (lit les captures, reconstruit l'en-tête, passe
+        // la porte du noyau). N'ouvre aucun périphérique, n'écrit rien, n'affiche ni blob keybag ni nom de compte.
+        "check-chain" => (|| -> Result<i32, String> {
+            if o.chain.len() != proto_kb::KBC_STEPS {
+                return Err(format!("check-chain : {} --chain-frame, {} attendus", o.chain.len(), proto_kb::KBC_STEPS));
+            }
+            let y = chain_session_y(&o)?;
+            println!("chaîne keybag : u64 @0x58 = {y:#018x} ({}), identique dans les 5 corps capturés", if o.chain_y.is_some() { "--chain-y" } else { "valeur macOS" });
+            for idx in 0..proto_kb::KBC_STEPS {
+                let (b, seen) = build_chain_frame(&o, idx)?;
+                println!(
+                    "  #{idx} {:<24} TAG {:#04x} longueur {:#06x} DATA {:#010x} : porte OK, corps @0x60.. sha256[0..8] {}{}",
+                    proto_kb::KBC_NAMES[idx],
+                    proto_kb::KBC_OPS[idx],
+                    b.len(),
+                    (b.len() as u32) << 16,
+                    sks_setenv::hex(&sep_proto::hash::sha256(&b[0x60..])[..8]),
+                    seen.map(|h| format!(" ; handle macOS @0x60 = {h:#x} → placeholder 0 (branché par le noyau)")).unwrap_or_default()
+                );
+            }
+            Ok(0)
+        })(),
         "build-getcap" => build_getcap(&o).and_then(|req| {
             print!("{}", describe_getcap(&req)?);
             if let Some(p) = &o.out {

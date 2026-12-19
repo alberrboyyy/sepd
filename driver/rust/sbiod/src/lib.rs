@@ -1195,7 +1195,7 @@ pub fn match_probe<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>, imports: &
         Verdict::CatacombImported { n } => n,
         other => return other,
     };
-    match_pass(sep, m, imported)
+    match_pass(sep, m, imported, &sbio_gate::MatchVariant::default())
 }
 
 /// allow_sks=24 — import the catacomb (T0), then OPTIONALLY ONE 0x71 LoadBioLockoutRecord with the `HRLB` record of
@@ -1203,6 +1203,20 @@ pub fn match_probe<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>, imports: &
 /// chain is done, then logs BIT2 T2 after the ack), then the token-less match pass. The 0x71 REQUIRES the empty
 /// `< fc TYPE 0x71` ack (VU macOS 24/24); anything else stops the run (fail-closed, no match).
 pub fn bit2_match<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>, imports: &[Vec<u8>], biolockout: Option<&[u8]>) -> Verdict {
+    bit2_match_v(sep, m, imports, biolockout, &sbio_gate::MatchVariant::default())
+}
+
+/// allow_sks=25 (`pending/mk25_match_variants_go.sh`) — `bit2_match` with ONE declared variant of the match pass
+/// (docs/match_relay_spec.md §8, docs/match_code1_diff.md §3): 0x06 form (`+0x04` postpone, uid 0xffffffff, matchFlags
+/// 0x01) and/or the pass without 0x28. The default variant is byte-for-byte `bit2_match`. The kernel gate
+/// (`match_variant`) admits ONLY the declared form; the 0x06 stays token-less in every variant.
+pub fn bit2_match_v<S: Sensor>(
+    sep: &mut dyn Sep,
+    m: &mut Mesa<'_, S>,
+    imports: &[Vec<u8>],
+    biolockout: Option<&[u8]>,
+    v: &sbio_gate::MatchVariant,
+) -> Verdict {
     if let Some(rec) = biolockout {
         if let Err(e) = sbio_gate::check_biolockout_record(rec) {
             return Verdict::Stopped(format!("biolockout : enregistrement HRLB refusé avant envoi ({e})"));
@@ -1229,11 +1243,21 @@ pub fn bit2_match<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>, imports: &[
         }
         None => (m.log)("bit2 : 0x71 NON émis (pas de --biolockout) — run de contrôle"),
     }
-    match_pass(sep, m, imported)
+    match_pass(sep, m, imported, v)
 }
 
 /// The token-less match pass proper (after the catacomb import, and for Bit2Match after the optional 0x71).
-fn match_pass<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>, imported: usize) -> Verdict {
+fn match_pass<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>, imported: usize, v: &sbio_gate::MatchVariant) -> Verdict {
+    if *v != sbio_gate::MatchVariant::default() {
+        (m.log)(&format!(
+            "VARIANTE de passe (match_variant {:#04x}) : 0x06 +0x04 postpone={} uid={} matchFlags={:#x} ; 0x28 {}",
+            v.bits(),
+            u8::from(v.postpone),
+            if v.uid_any { "0xffffffff".to_string() } else { format!("{MATCH_UID:#x}") },
+            if v.for_unlock { sbio_gate::MATCH_FLAG_FOR_UNLOCK } else { 0 },
+            if v.skip_28 { "SAUTÉ (forme 13.5)" } else { "dans la passe (mk24)" }
+        ));
+    }
     (m.log)(&format!(
         "catacombe importée ({imported} blob(s)) → PASSE DE MATCH token-less (étape 2) ; 0x06 = sonde SANS contexte d'autorisation"
     ));
@@ -1245,27 +1269,37 @@ fn match_pass<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>, imported: usize
         Ok(i) => i,
         Err(e) => return Verdict::Stopped(format!("match image capteur : {e}")),
     };
+    match_emit(sep, m.log, imported, &image, v)
+}
+
+/// The SEP side of the match pass, once the live image has been read off the sensor: 0x23, 0x06 (variant `v`), 0x65,
+/// 0x07, [0x28 unless `v.skip_28`], 0x09, 0x0b. Split from `match_pass` so the emitted frames can be tested without a sensor.
+pub fn match_emit(sep: &mut dyn Sep, log: &mut dyn FnMut(&str), imported: usize, image: &[u8], v: &sbio_gate::MatchVariant) -> Verdict {
     let image_bytes = image.len();
     // 0x23 asyncCapture (empty) — begin the attempt.
-    if let Err(e) = sep_cmd(sep, m.log, sbio_gate::OP_ASYNC_CAPTURE, &[]) {
+    if let Err(e) = sep_cmd(sep, log, sbio_gate::OP_ASYNC_CAPTURE, &[]) {
         return Verdict::Stopped(format!("match 0x23 : {e}"));
     }
     // 0x06 _lastImageProcessingParams — TOKEN-LESS mais PEUPLÉ du contexte de session (matchFlags 0, firstImage 1,
     // lastImageMatch 1, handle de session, userID 501) ; aucun bit ACM, total 0x97. `handle` = corrélation de session
     // (le SEP le recopie dans la réponse 0x07 +0x44) : valeur vivante non secrète, ici fixée (à affiner si 0x07 échoue).
     let handle: u64 = MATCH_SESSION_HANDLE;
-    let probe = sbio_gate::build_match_params(MATCH_UID, handle);
-    if let Err(e) = sep_cmd(sep, m.log, sbio_gate::OP_IMG_PARAMS, &probe) {
+    let probe = sbio_gate::build_match_params_v(MATCH_UID, handle, v);
+    // Même porte que le noyau, avant toute écriture : la trame est EXACTEMENT celle de la variante déclarée, token-less.
+    if let Err(e) = sbio_gate::check_match_params_exact(&probe, MATCH_UID, v) {
+        return Verdict::Stopped(format!("match 0x06 : trame refusée avant envoi ({e})"));
+    }
+    if let Err(e) = sep_cmd(sep, log, sbio_gate::OP_IMG_PARAMS, &probe) {
         return Verdict::Stopped(format!("match 0x06 (token-less peuplé) : {e}"));
     }
     // 0x65 — the LIVE finger image, relayed verbatim.
-    if let Err(e) = sep_cmd(sep, m.log, sbio_gate::OP_IMAGE, &image) {
+    if let Err(e) = sep_cmd(sep, log, sbio_gate::OP_IMAGE, image) {
         return Verdict::Stopped(format!("match 0x65 (relais image {image_bytes:#x} o) : {e}"));
     }
     // 0x07 image_processing_result_full — image traitée ? macOS GATE 0x09 sur ce résultat : +0x02 == 2 (imageForMatching)
     // et +0x06/+0x07 == 01 01 (docs/match_0x191.md §4). Un 0x07 en erreur (réponse vide via tolérance 0xff) = NON
     // exploitable → on N'ÉMET PAS 0x09 (macOS ne le ferait pas ; le forcer donne le faux 0x191).
-    let r07 = match sep_cmd(sep, m.log, sbio_gate::OP_IMG_RESULT, &[]) {
+    let r07 = match sep_cmd(sep, log, sbio_gate::OP_IMG_RESULT, &[]) {
         Ok(r) => r,
         Err(e) => return Verdict::Stopped(format!("match 0x07 : {e}")),
     };
@@ -1278,10 +1312,10 @@ fn match_pass<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>, imported: usize
     } else {
         format!("image NON exploitable (0x07 {} o, +0x02={:?}, +0x06..={:02x?})", r07.len(), r07.get(2), r07.get(6..8))
     };
-    (m.log)(&format!("0x07 : {img_result}"));
+    log(&format!("0x07 : {img_result}"));
     if !(mode2 || usable_flag) {
         // Ne PAS forcer 0x09 sur une image non exploitable (évite le faux verdict 0x191). On clôt proprement.
-        let _ = sep_cmd(sep, m.log, sbio_gate::OP_CANCEL, &[]);
+        let _ = sep_cmd(sep, log, sbio_gate::OP_CANCEL, &[]);
         return Verdict::MatchProbe {
             imported,
             image_bytes,
@@ -1289,12 +1323,14 @@ fn match_pass<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>, imported: usize
             verdict: "0x09 NON émis : le 0x07 n'a pas donné d'image exploitable (0x06 à peupler davantage, cf. match_0x191.md §5)".to_string(),
         };
     }
-    // 0x28 cacheCaptureData.
-    if let Err(e) = sep_cmd(sep, m.log, sbio_gate::OP_CACHE_CAPTURE, &[]) {
+    // 0x28 cacheCaptureData (mk24 : dans la passe ; variante skip_28 : jamais émis, comme macOS 13.5).
+    if v.skip_28 {
+        log("0x28 : NON émis (variante skip_28)");
+    } else if let Err(e) = sep_cmd(sep, log, sbio_gate::OP_CACHE_CAPTURE, &[]) {
         return Verdict::Stopped(format!("match 0x28 : {e}"));
     }
     // 0x09 handleMatch — THE VERDICT (match_info_t), émis SEULEMENT après un 0x07 exploitable.
-    let info = match sep_cmd(sep, m.log, sbio_gate::OP_HANDLE_MATCH, &[]) {
+    let info = match sep_cmd(sep, log, sbio_gate::OP_HANDLE_MATCH, &[]) {
         Ok(r) => r,
         Err(e) => return Verdict::Stopped(format!("match 0x09 (verdict) : {e}")),
     };
@@ -1309,10 +1345,10 @@ fn match_pass<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>, imported: usize
             format!("0x09 réponse NON conforme ({w}) — {} o (ni match_info_t 0xca2 ni vide)", info.len())
         }
     };
-    (m.log)(&format!("0x09 VERDICT : {verdict}"));
+    log(&format!("0x09 VERDICT : {verdict}"));
     // 0x0b commandCancel — close the operation (best effort; a failure here does not change the verdict read).
-    if let Err(e) = sep_cmd(sep, m.log, sbio_gate::OP_CANCEL, &[]) {
-        (m.log)(&format!("match 0x0b (clôture) : {e} (verdict déjà lu, non bloquant)"));
+    if let Err(e) = sep_cmd(sep, log, sbio_gate::OP_CANCEL, &[]) {
+        log(&format!("match 0x0b (clôture) : {e} (verdict déjà lu, non bloquant)"));
     }
     Verdict::MatchProbe { imported, image_bytes, img_result, verdict }
 }
@@ -1333,6 +1369,22 @@ pub fn run_bl<S: Sensor>(
     imports: &[Vec<u8>],
     biolockout: Option<&[u8]>,
 ) -> Verdict {
+    run_v(sep, m, upto, calib, imports, biolockout, &sbio_gate::MatchVariant::default())
+}
+
+/// `run_bl` plus the match-pass variant for `Upto::Bit2Match` (a non-default variant is refused for any other target).
+pub fn run_v<S: Sensor>(
+    sep: &mut dyn Sep,
+    m: &mut Mesa<'_, S>,
+    upto: Upto,
+    calib: Option<&[u8]>,
+    imports: &[Vec<u8>],
+    biolockout: Option<&[u8]>,
+    mv: &sbio_gate::MatchVariant,
+) -> Verdict {
+    if upto != Upto::Bit2Match && *mv != sbio_gate::MatchVariant::default() {
+        return Verdict::Stopped("variante de passe de match : admise seulement avec --upto bit2-match".into());
+    }
     if matches!(upto, Upto::Calib | Upto::Pass2 | Upto::EnrollStart | Upto::EnrollProbe(_) | Upto::ImportCatacomb | Upto::MatchProbe | Upto::Bit2Match) {
         match calib.map(check_calib) {
             Some(Ok(())) => {}
@@ -1378,7 +1430,7 @@ pub fn run_bl<S: Sensor>(
         return match_probe(sep, m, imports);
     }
     if upto == Upto::Bit2Match {
-        return bit2_match(sep, m, imports, biolockout);
+        return bit2_match_v(sep, m, imports, biolockout, mv);
     }
     if let Upto::EnrollProbe(uid) = upto {
         return enroll_probe(sep, m, uid);
@@ -1527,6 +1579,79 @@ mod catacomb_tests {
         let v = bit2_match(&mut n, &mut Mesa { s: &mut s, log: &mut log }, &[small, big], Some(&rec));
         assert!(matches!(v, Verdict::Stopped(ref e) if e.contains("0x71")));
         assert_eq!(n.0, vec![0x6d, 0x6d, 0x71]);
+    }
+
+    /// A Sep that acks everything, answers a usable 0x07 and a no-match 0xca2 to 0x09, and records what was pushed.
+    #[derive(Default)]
+    struct PassSep {
+        sent: Vec<(u8, Vec<u8>)>,
+    }
+    impl Sep for PassSep {
+        fn cmd(&mut self, op: u8, payload: &[u8]) -> Result<Vec<u8>, String> {
+            self.sent.push((op, payload.to_vec()));
+            Ok(match op {
+                0x07 => {
+                    let mut r = vec![0u8; sbio_gate::IMG_RESULT_LEN];
+                    r[6] = 1;
+                    r[7] = 1;
+                    r
+                }
+                0x09 => {
+                    let mut r = vec![0u8; sbio_gate::MATCH_INFO_LEN];
+                    r[..4].copy_from_slice(&0xffff_ffffu32.to_le_bytes());
+                    r
+                }
+                _ => Vec::new(),
+            })
+        }
+    }
+
+    #[test]
+    fn mk25_variants_change_only_what_they_declare() {
+        use sbio_gate::{MatchVariant, MV_FOR_UNLOCK, MV_POSTPONE, MV_SKIP_28, MV_UID_ANY};
+        let image = vec![0x5au8; 0x7200];
+        let run = |bits: u32| {
+            let v = MatchVariant::from_bits(bits).unwrap();
+            let mut sep = PassSep::default();
+            let mut log = |_: &str| {};
+            let verdict = match_emit(&mut sep, &mut log, 2, &image, &v);
+            assert!(matches!(verdict, Verdict::MatchProbe { .. }), "variant {bits:#x}: {verdict:?}");
+            sep.sent
+        };
+        // Default = the mk24 pass and the mk24 0x06, byte for byte.
+        let base = run(0);
+        let ops: Vec<u8> = base.iter().map(|(o, _)| *o).collect();
+        assert_eq!(ops, vec![0x23, 0x06, 0x65, 0x07, 0x28, 0x09, 0x0b]);
+        assert_eq!(base[1].1, sbio_gate::build_match_params(MATCH_UID, MATCH_SESSION_HANDLE).to_vec());
+        // Each 0x06 variant: same opcodes, same image, and the 0x06 differs from mk24 ONLY at the declared offsets.
+        for (bits, offs) in [
+            (MV_POSTPONE, vec![0x04usize]),
+            (MV_UID_ANY, vec![0x67, 0x68, 0x69, 0x6a]),
+            (MV_FOR_UNLOCK, vec![0x00]),
+            (MV_POSTPONE | MV_UID_ANY, vec![0x04, 0x67, 0x68, 0x69, 0x6a]),
+        ] {
+            let sent = run(bits);
+            assert_eq!(sent.iter().map(|(o, _)| *o).collect::<Vec<_>>(), ops);
+            assert_eq!(sent[2].1, image);
+            let diff: Vec<usize> = (0..sbio_gate::MATCH_PARAMS_LEN).filter(|&i| sent[1].1[i] != base[1].1[i]).collect();
+            assert_eq!(diff, offs, "variant {bits:#x}");
+            assert_eq!(sent[1].1.len(), sbio_gate::MATCH_PARAMS_LEN); // never a token block
+            assert!(sbio_gate::check_match_params_probe(&sent[1].1).is_ok());
+            // The kernel gate walks this exact pass for the declared variant, and refuses it under the default one.
+            let v = MatchVariant::from_bits(bits).unwrap();
+            for (i, (op, pl)) in sent.iter().enumerate() {
+                assert!(sbio_gate::check_match_v(i, *op, pl, MATCH_UID, &v).is_ok());
+            }
+            assert!(sbio_gate::check_match_v(1, 0x06, &sent[1].1, MATCH_UID, &MatchVariant::default()).is_err());
+        }
+        // skip_28: the mk24 0x06, and the pass without the 0x28.
+        let sent = run(MV_SKIP_28);
+        assert_eq!(sent.iter().map(|(o, _)| *o).collect::<Vec<_>>(), vec![0x23, 0x06, 0x65, 0x07, 0x09, 0x0b]);
+        assert_eq!(sent[1].1, base[1].1);
+        let v = MatchVariant::from_bits(MV_SKIP_28).unwrap();
+        for (i, (op, pl)) in sent.iter().enumerate() {
+            assert!(sbio_gate::check_match_v(i, *op, pl, MATCH_UID, &v).is_ok());
+        }
     }
 
     #[test]
