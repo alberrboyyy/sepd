@@ -29,3 +29,6 @@ driver/linux/*.cmd
 driver/linux/*.dtbo
 driver/linux/Module.symvers
 driver/linux/modules.order
+
+# réponses SEP brutes pouvant contenir des clés en clair (ligne rouge : jamais commit)
+logs/**/sks_*_outcome.bin
