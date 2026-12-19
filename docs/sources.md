@@ -243,3 +243,16 @@ et veut rebooter le VRAI macOS natif, puis éventuellement remettre m1n1.
 - **NON TROUVÉ publiquement** : (1) qu'un changement de politique de boot **bumpe l'xART par lui-même** —
   rien ne le dit ni ne l'infirme ; (2) une commande `kmutil configure-boot` pour **re-pointer le kernelcache
   macOS** comme objet de boot (le mécanisme documenté reste Full Security qui « désinstalle m1n1 »).
+
+### m1n1 public : gigalocker en LECTURE SEULE, pas de writer (lu le 2026-12-19)
+- **Fait** : le code public m1n1 ne sait que **LIRE** le fichier gigalocker `.gl` ; il n'existe **aucun writer**.
+  - `m1n1/rust/src/apfs.rs:162` `const VOL_ROLE_XART: u16 = 0x100;` ; `:330` filtre sur ce rôle ; `:378`
+    `rust_read_gigalocker(...)` (+ `:394` `rust_free_gigalocker`). Seule opération : parse RO du conteneur APFS pour
+    localiser et renvoyer le blob brut.
+  - `m1n1/proxyclient/m1n1/proxyutils.py:428` `get_gigalocker()` → `proxy.read_gigalocker(...)` (op lecture).
+  - `m1n1/proxyclient/m1n1/hw/sep.py` (169 lignes) : gère **uniquement** le boot ROM (GET_STATUS/BOOT_TZ0/BOOT_IMG4/
+    SET_SHMEM) et la découverte d'endpoints (EP 0xFD). **Aucun** code xART/gigalocker/SAVE/nonce.
+- **Conséquence** : un write-back vers le `.gl` (réécrire un blob scellé que macOS relira) n'a **aucun outil public**
+  et exige soit une transaction APFS en écriture (à réimplémenter : CoW + checksums fletcher64 + object-map/
+  checkpoint), soit un overwrite in-place non validé. Détaillé dans `docs/xart_save_writeback.md`.
+- **Date de lecture** : 2026-12-19. Séparé de nos traces : ceci est du code public, pas un comportement observé du SEP.

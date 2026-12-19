@@ -220,3 +220,138 @@ par la session keystore de boot). Plan : niveau `.ko` neuf qui, pendant le bring
 + `unwrap_media_key (0x32)` [gabarit + blob disque + notre handle] AVANT la passe de match, puis observe lockState
 uid 501 bit2→0. **Classe neuve → `pending/` + go Albert + rebuild .ko.** Si le contexte 0x38 est lié-session et nous
 bloque, fallback = capture HV (piste 2).
+
+---
+
+## §F (2026-12-19) — `unwrap_media_key (0x32)` = -11 : contexte requis ? sens de -11 ? servir le master aide-t-il ?
+
+Agent reverseur (ALARM, Opus 4.8, capstone, **hors-ligne, lecture seule**). **Déclencheur** : run
+`logs/20261219-004248_mk23-bit2-probe/` — sous une époque xART macOS servie (sepd, `state/store`), la chaîne
+EP 0x12 getcap ✓ / set_env ✓ (PARAM 0) puis `unwrap_media_key` (TAG fil 0x32, corps 0x94, media-key enveloppée 40 o
+lue sur disque, en-tête v2 reconstruit) → **le SEP répond TAG 0xb2 PARAM -11 (0xf5)** ; bit2 non levé.
+`source: kext` = `macos/kernel.macho` (bundle `AppleSEPKeyStore`). Convention **VU/DÉDUIT/INCONNU**. Rien `vérifié`,
+aucun octet de clé/blob scellé extrait. **Lève le « Inconnu résiduel » du VERDICT piste 1** (les 20 o @0x38 sont
+tranchés : auto-générés, pas un handle de session).
+
+### §F.0 VERDICT (en tête)
+- **Q1 — contexte préalable requis au niveau MESSAGE : NON.** Le corps `0x32` est **auto-suffisant** (VU). Il ne porte
+  **aucun handle de keybag** ni jeton rendu par un `load_keybag`/`fv_unwrap_vek` antérieur. Le « handle @0x58 » du
+  gabarit = le **mot discriminant fixe `1`** (constante builder), et les « 20 o de contexte @0x38 » = la **zone
+  proc/cdhash de l'en-tête IPC** fabriquée par `_gen_ipc_header` (auto-générée : version/compteur/pid/cdhash), **pas**
+  la sortie d'un op précédent. **VU.** ⇒ émettre `0x32` juste après getcap/set_env **sans** keybag chargé est
+  **LÉGAL côté AP** : le builder de macOS lui-même n'embarque aucun handle de keybag dans ce message.
+- **Q2 — sens de -11 : lecture (a) « master mismatch » FORTEMENT favorisée, lecture (b) « contexte manquant » NON
+  soutenue.** `-11` est **renvoyé par le SEP** (le builder rend `w0` verbatim, **aucun** immédiat `#-0xb`/`0xfffffff5`
+  sur tout le chemin AP — VU). C'est le **MÊME code numérique** que `load_keybag` -11 (§16 de `sks_keybag_unlock.md`),
+  et les deux ops opèrent sur un **objet cryptographiquement scellé sous le master d'appareil** (load_keybag : HMCK
+  enveloppé + SIGN ; unwrap_media_key : media-key AES-KW **enveloppée sous une clé du SEP**). ⇒ `-11` = « objet scellé
+  présenté à une session sous le **mauvais master** → déballage/intégrité échoue ». Chaîner `load_keybag`+`fv_unwrap_vek`
+  AVANT `0x32` **n'aiderait pas** : (i) le message `0x32` ne consomme aucun handle qu'ils rendraient (Q1), et (ii)
+  `load_keybag` **lui-même** rend -11 sous un master frais (§16, J29) → on bute sur le premier objet scellé, avant même
+  d'atteindre `0x32`. **DÉDUIT (fort) / nom exact de -11 = INCONNU (SEPOS).**
+- **Q3 — servir le master aide-t-il : NON TRANCHABLE hors-ligne (= verrou 2 de Route B).** Le reverse établit la
+  *logique* (si -11 est bien master-binding, alors servir le master macOS **est** le correctif), mais **si le SEP opère
+  sous le master SERVI ou re-dérive un master natif indépendant est une décision SEPOS**, illisible dans
+  `kernel.macho`. Le -11 du run 2026-12-19 **ne tranche pas** Q3 : rien ne prouve que l'époque servie était **cohérente**
+  (le master servi = celui qui a scellé la media-key du disque courant) — c'est précisément le verrou **fraîcheur**
+  (verrou 1, `etat_des_lieux.md` §4). **INCONNU — expérience matérielle requise (§F.4).**
+
+### §F.1 (Q1) Le corps `0x32` est auto-suffisant — d'où viennent handle@0x58 et contexte@0x38 — VU
+Chaîne AP désassemblée cette session :
+- **Wrapper** `AppleKeyStore::unwrap_media_key(wrap_operation_options, int, aks_wrapped_key_s* b3, aks_raw_key_s* b4)`
+  @`0x9961a6c` (VU). Il passe au builder : **ipc-context x1 = 0** (`mov x1,#0`), **word x2 = 1** (`mov w2,#1`),
+  `x3` = **ptr du blob enveloppé** (`ldr x3,[b3]`), `w4` = **len** (`ldr w4,[b3+8]`), `x5` = l'**`int` arg2**,
+  `x6` = **classe** (lue de `[b3+0xc]` **seulement si** `options` bit5 ; sinon 0), `x7` = `b4` (sortie). Le helper
+  `0x9959a78` appelé juste avant est **neutralisé** (`w1=0` → retour anticipé, VU) : **aucune pré-condition d'état**.
+- **Builder** `__ipc_unwrap_media_key_v1` @`0x9972838` (VU). `_gen_ipc_header` @`0x9982cb0` remplit l'en-tête (0..0x50) :
+  version@+0x10, **compteur@+0x14** (`0x996d180`), **proc-context@+0x28** et **cdhash@+0x34** (branches `w20==1||==2`).
+  Puis le corps : **+0x50 = 1** (mot), **+0x58 = `1`** (= x26, provenant du `w2=1` du wrapper — **PAS un handle**),
+  **+0x60 = ptr blob**, **+0x68 = len**, **+0x6c = l'`int` arg2**, **+0x70 = classe**, puis mots/zéros. Submit
+  `mov w1,#0x32 ; blraa x21,x17` (x17=`#0x392e`). **L'objet de soumission x0 = x20 = l'ipc-context = 0** ⇒ **aucun
+  objet de session/keybag n'est l'appelé**. **VU.**
+- ⇒ **Réconciliation avec la grille fil §B/piste 1** : le « handle @0x58 » du gabarit est en réalité le **mot
+  discriminant `1`** ; les « 20 o @0x38 » tombent dans la **zone proc/cdhash de l'en-tête IPC** (sortie
+  `_gen_ipc_header`, offsets +0x28/+0x34), donc **auto-générés** (pid/cdhash de l'appelant), **non** un handle
+  retourné par `load_keybag`/`fv_unwrap_vek`. **Le run natif a eu raison de les reconstruire plutôt que d'attendre un
+  op précédent.** **VU.** (L'inconnu « statique vs lié-session » de la piste 1 est donc tranché : **lié-appelant,
+  reconstructible**, pas lié-keybag.)
+- **Qui fournit le blob enveloppé** (VU callers) : `fs_unwrap_media_key_from_uid` @`0x99566cc` appelle le wrapper avec
+  **options=0, int=-1** (`mov w2,#-1` → explique le `ffffffff` @0x8c du gabarit l4) et **passe `b3` (la media-key
+  enveloppée) directement** ; la résolution par-uid est faite **par la couche media-keybag/APFS appelante** (hors du
+  message). `fs_unwrap_media_key_from_class` @`0x9956798` passe options=0x20. `fv_unwrap_media_key` @`0x9958798`
+  emprunte le builder **non-v1** @`0x997263c` (discriminant @+0x50 = **0**, moins de champs) — lui non plus **ne porte
+  pas de handle de keybag**. **VU.** ⇒ dans **tous** les chemins, le keybag/uid sert à **trouver** le blob côté AP, pas
+  à paramétrer le message : le `0x32` part avec le **blob seul**.
+
+**Conséquence Q1 (nette)** : il n'y a **pas** de « contexte manquant » réparable en chaînant `load_keybag`/`fv_unwrap`
+avant `0x32` — le message n'a pas de champ qui recevrait leur sortie. Reste la question d'un **état interne SEPOS**
+(le SEP exige-t-il une session déverrouillée pour accepter d'unwrap ?) : **INCONNU**, mais **sans effet sur le plan**,
+car ces préalables butent eux-mêmes sur -11 sous master frais (§F.2).
+
+### §F.2 (Q2) `-11` d'`unwrap_media_key` = refus SEP, même classe que `load_keybag` -11 — VU + DÉDUIT
+- **AP ne fabrique pas -11** (VU, scan) : aucun `#-0xb` / `0xfffffff5` / `movn w0,…` dans `unwrap_media_key`@`0x9961a6c`,
+  `__ipc_unwrap_media_key_v1`@`0x9972838`, `__ipc_unwrap_media_key`@`0x997263c`, ni le codec `_code_ipc_unwrap_media_key`
+  @`0x997d954`. Le builder fait `blraa` puis `cbnz w0` : **si statut SEP ≠ 0, saute le remplissage de sortie et rend
+  `w0` tel quel** → **-11 = `w0` du SEP, verbatim.** **VU.** Wrapper identique (thin), même schéma que load_keybag (§16).
+- **Même code que load_keybag -11** : les deux opèrent sur un **objet scellé sous le master d'appareil** (HMCK/SIGN
+  pour le keybag ; media-key **AES-KW enveloppée** pour `0x32`). Lecture (a) « **master mismatch / unwrap-intégrité
+  échoue sous mauvais master** » est la plus cohérente avec l'ensemble du dossier (§16 ; `etat_des_lieux.md` l.133/150).
+  **DÉDUIT (fort).**
+- **Lecture (b) « pas de keybag/session » RÉFUTÉE au niveau message** : par §F.1 le `0x32` n'a besoin d'aucun handle
+  de session ; et à supposer que SEPOS exige quand même une session déverrouillée, l'obtenir passerait par
+  `load_keybag`/`fv_unwrap_vek` qui **rendent -11 eux-mêmes** sous master frais (§16). Donc « chaîner le contexte
+  d'abord » ne lève pas -11 : on déplacerait juste le -11 un cran plus tôt. **DÉDUIT.**
+- Nom/texte exact de -11 : **pas de littéral dans `kernel.macho`** → **INCONNU (SEPOS)**.
+
+### §F.3 (Q3) Servir le master : logique claire, décision SEP INCONNUE — c'est le verrou 2
+- **Si** -11 = master-binding (lecture a, favorisée), **alors** servir le **master macOS** (Route B) est *exactement*
+  le correctif : la media-key a été enveloppée sous une clé dérivée de ce master ; master servi ⇒ déballage possible.
+  C'est le même raisonnement que `etat_des_lieux.md` §4 (« la session native tourne *sous* ce master → l'objet
+  redevient vérifiable »). **DÉDUIT.**
+- **MAIS le point non tranché** : le SEP opère-t-il **sous le master SERVI** (via le relais xART natif) ou
+  **re-dérive-t-il un master natif indépendant** (→ -11 inévitable quoi qu'on serve) ? **Décision SEPOS, illisible
+  hors-ligne.** **INCONNU.** = le **verrou 2** de Route B.
+- **Le run 2026-12-19 ne tranche PAS Q3** : -11 sous « époque servie » peut venir d'une **incohérence de fraîcheur**
+  (le master servi ≠ celui qui a scellé la media-key du disque courant — captures/époques possiblement périmées,
+  cf. §E pt 2 et mémoire *catacombe ⇄ époque cohérence*), **pas** nécessairement d'un re-dérivé natif. Tant que
+  l'époque servie n'est **pas prouvée cohérente** avec l'objet unwrappé, -11 reste ambigu entre verrou 1 (fraîcheur)
+  et verrou 2 (re-dérivation). **DÉDUIT.**
+
+### §F.4 Expérience minimale qui tranche (sans doigt, **save_ack=0**, sans écriture SEP)
+Objectif : séparer **verrou 2 (re-dérivation du master)** de **verrou 1 (fraîcheur)**, donc décider si « servir le
+master » peut marcher. Pré-requis : une **époque macOS fraîche ET cohérente** — la **dernière scellée**, zéro seal natif
+entre capture et test (DFU → réenrôle/boot macOS en dernier → extraction RO → serve). Puis, sous cette époque servie :
+
+1. Sonde **master-pur, sans bio, sans écriture** = rejouer **`load_keybag (0x03)`** VERBATIM (corps keybag macOS 0x678
+   capturé) avec le **handle de session non nul** du boot macOS et en-tête reconstruit. C'est la sonde la plus propre
+   (déballe HMCK + vérifie SIGN ; **aucun gate doigt/enroll ; aucun SAVE** → `save_ack=0`). Alternative équivalente :
+   rejouer `0x32` avec la media-key disque (on l'a déjà), même propriété « objet scellé, pas de doigt ».
+   - **PARAM 0** → le SEP opère **sous le master servi** → **verrou 2 OUVERT** → `unwrap_media_key 0x32` passera aussi
+     (même classe d'objet) → **bit2 levable par Route B**. Enchaîner `fv_unwrap_vek (0x41)` puis `0x44`/`0x32` et
+     observer la notif `lockState` uid 501 **bit2 → 0** (EP 0x08).
+   - **-11 persistant** sous époque **prouvée cohérente** → le SEP **re-dérive un master natif** → **verrou 2 FERMÉ**
+     → -11 est le **mur de fond** ; servir le master ne suffit pas (il faudrait le vrai master d'appareil, qu'on ne
+     détient pas). Arrêt de la piste unwrap native.
+2. **Interprétation stricte** : un -11 n'est concluant (verrou 2 fermé) **que** si l'époque servie est **prouvée la
+   dernière scellée** (sinon c'est peut-être le verrou 1). D'où l'exigence « zéro seal natif entre capture et serve ».
+
+**Classe neuve (serve époque macOS cohérente + rejeu objet scellé) → `pending/` + go Albert ; fail-closed ; filet
+DFU + backup ; power-cycle = Albert.** Le volet Linux (parse `.gl`, serve master/lockers/catacombe cohérents, rejeu
+`0x03`/`0x32`) est préparable par Claude.
+
+### §F.5 Points ouverts (honnêtes)
+- Un **état interne SEPOS** (session déverrouillée) est-il exigé avant d'accepter `0x32`, en plus du bon master ?
+  **INCONNU** — mais sans effet sur le plan (les préalables butent sur le même -11 sous master frais).
+- Nom/texte exact de -11 : **INCONNU (SEPOS)**. Qu'il soit **le même** code que `load_keybag` -11 est VU (valeur
+  numérique) ; qu'il recouvre **la même cause** (master-binding) est **DÉDUIT**.
+- Le SEP opère-t-il sous le master **servi** ou **re-dérivé** (verrou 2) : **INCONNU**, seul §F.4 (époque cohérente)
+  le tranche. Le run 2026-12-19, époque non prouvée cohérente, **ne le tranche pas**.
+- Rien `vérifié` ; **`source: kext`** (VU désassemblage : wrappers minces, 0 immédiat -11 côté AP, corps `0x32`
+  auto-suffisant) + DÉDUIT/INCONNU explicites. Aucun octet de clé/media-key/blob scellé extrait.
+
+*Reverseur, 2026-12-19. VU : `unwrap_media_key`@0x9961a6c / `__ipc_unwrap_media_key_v1`@0x9972838 = wrappers minces,
+corps auto-suffisant (handle@0x58 = mot `1` ; 20 o @0x38 = proc/cdhash de `_gen_ipc_header`), aucun handle de keybag,
+0 immédiat -11 côté AP (rend w0 SEP verbatim) ; caller `fs_unwrap_media_key_from_uid`@0x99566cc (options=0, int=-1).
+DÉDUIT : -11 = refus SEP master-binding (même classe que load_keybag -11, §16) → chaîner load_keybag/fv_unwrap AVANT
+n'aide pas. Q3 (servir le master) = verrou 2, INCONNU hors-ligne ; tranché par §F.4 (époque cohérente, save_ack=0,
+sans doigt). Liens : §16 `sks_keybag_unlock.md`, `etat_des_lieux.md` §4, mémoire catacombe⇄époque.*
