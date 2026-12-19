@@ -24,6 +24,52 @@ pub const MAX_SAVES: u32 = 48;
 /// fw-boot ack DATA (observed, every capture).
 pub const FWBOOT_ACK_DATA: u32 = 0x100;
 
+/// `xart_save_policy` module parameter: what the kernel does with a SAVE it is NOT allowed to acknowledge.
+/// 0 = halt on the SAVE (historic behaviour). 1 = "deferred": the SAVE is neither acknowledged nor answered in any
+/// way, never handed to the daemon (so never persisted), only counted and logged; the driver keeps running.
+pub const SAVE_POLICY_HALT: u32 = 0;
+pub const SAVE_POLICY_DEFER: u32 = 1;
+/// Deferred SAVEs tolerated in one session; the next one halts the driver.
+pub const MAX_DEFERRED_SAVES: u32 = 8;
+/// The only `allow_sks` level admitted with `SAVE_POLICY_DEFER`.
+pub const SAVE_DEFER_SKS_LEVEL: u32 = 25;
+
+/// Decision taken when a SAVE request (TYPE 0x01 / 0x06) arrives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaveAction {
+    /// `allow_xart_save_ack=1`: queued for the daemon, which persists B then acknowledges.
+    Queue,
+    /// No acknowledgement allowed and policy 0 (or an unknown policy value): halt.
+    Halt,
+    /// Policy 1 and budget left: no word is sent, the request is not queued, the driver keeps running.
+    Defer,
+    /// Policy 1 but `MAX_DEFERRED_SAVES` already deferred: halt.
+    HaltCap,
+}
+
+/// `deferred` = SAVEs already deferred in this session. An acknowledgement is NEVER produced by `Defer`.
+pub const fn save_action(allow_save_ack: bool, policy: u32, deferred: u32) -> SaveAction {
+    if allow_save_ack {
+        return SaveAction::Queue;
+    }
+    if policy != SAVE_POLICY_DEFER {
+        return SaveAction::Halt;
+    }
+    if deferred >= MAX_DEFERRED_SAVES {
+        return SaveAction::HaltCap;
+    }
+    SaveAction::Defer
+}
+
+/// Probe-time check of `xart_save_policy`: 0 always; 1 only with `allow_sks=25` and `allow_xart_save_ack=0`.
+pub const fn save_policy_ok(policy: u32, allow_sks: u32, allow_save_ack: bool) -> bool {
+    match policy {
+        SAVE_POLICY_HALT => true,
+        SAVE_POLICY_DEFER => allow_sks == SAVE_DEFER_SKS_LEVEL && !allow_save_ack,
+        _ => false,
+    }
+}
+
 /// SAVE length / FETCH-locker B length: `PARAM | DATA[0] << 8`.
 pub const fn declen(w: &Word) -> usize {
     decode_fetch_len(w.param, w.data) as usize
@@ -164,6 +210,29 @@ mod tests {
         assert_eq!(check_reply(&save, &rp(0, 0, 0x8929_0100), &[], true), Ok(AWrite::Keep));
         assert!(check_reply(&save, &rp(0, 0, 0x8929_0101), &[], true).is_err());
         assert!(check_reply(&rq(0x42, 0, 0), &rp(0, 0, 0), &[], true).is_err());
+    }
+    #[test]
+    fn save_policy() {
+        // policy 0 = historic: halt without the ack parameter, queue with it
+        assert_eq!(save_action(false, SAVE_POLICY_HALT, 0), SaveAction::Halt);
+        assert_eq!(save_action(true, SAVE_POLICY_HALT, 0), SaveAction::Queue);
+        // policy 1: deferred up to the cap, then halt
+        for n in 0..MAX_DEFERRED_SAVES {
+            assert_eq!(save_action(false, SAVE_POLICY_DEFER, n), SaveAction::Defer);
+        }
+        assert_eq!(save_action(false, SAVE_POLICY_DEFER, MAX_DEFERRED_SAVES), SaveAction::HaltCap);
+        assert_eq!(save_action(false, SAVE_POLICY_DEFER, u32::MAX), SaveAction::HaltCap);
+        // unknown policy value = halt
+        assert_eq!(save_action(false, 2, 0), SaveAction::Halt);
+        // probe: 1 only with allow_sks=25 and save_ack=0
+        assert!(save_policy_ok(0, 0, false) && save_policy_ok(0, 25, true) && save_policy_ok(0, 24, false));
+        assert!(save_policy_ok(1, 25, false));
+        assert!(!save_policy_ok(1, 25, true) && !save_policy_ok(1, 24, false) && !save_policy_ok(1, 0, false));
+        assert!(!save_policy_ok(2, 25, false));
+        // a deferred SAVE can never be acknowledged: the reply gate still refuses the ack word
+        let save = rq(OP_SAVE_XART, 0x59, 0x4b19_0103);
+        assert_eq!(declen(&save), 0x359);
+        assert!(check_reply(&save, &rp(0, 0, 0x4b19_0100), &[], false).is_err());
     }
     #[test]
     fn record_roundtrip() {
