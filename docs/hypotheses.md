@@ -2029,12 +2029,24 @@ LIVE_EPS=0x08 \
   OFF) — AVANT le login ; le login ajoute verify_secret 0x7c + contexte keybag. Marqueurs utiles via `tools/mark.sh`
   (`boot_done`, `login_done`). Fin : `./tools/stop_capture.sh`.
 
+**⚠️ CONTRAINTE DE COHÉRENCE (leçon L6/E7, catacombe-epoque-coherence) — la capture HV est AUSSI une capture d'époque+catacombe fraîches :**
+Un boot macOS, **même sous HV**, re-scelle/avance l'xART → `state/store` (12-17) devient **périmé** dès ce boot (sinon
+`HALTED SAVE xART` au replay natif). Les bodies `0x32` sont **époque-couplés** (reverse 12-19) → se rejouent sous
+l'époque de LEUR boot. Donc la session HV doit produire le **trio cohérent du même boot B_hv** :
+- **(i) trace media-key/keybag** (ci-dessous) ;
+- **(ii) les `.cat`** : pendant la session macOS HV, copier `/Library/Catacomb/<UUID>/*.cat` → **EFI p8** (méthode 12-17) ;
+- **(iii) l'époque xART** : après **arrêt PROPRE** de macOS (Pomme → Éteindre, **0 reboot macOS ensuite**), boot ALARM
+  (m1n1 `-sep.dtb`) → `sudo tools/dump_apfs_ro.py` (RO) → `state/epoch-<B_hv>`.
+Puis `build_epoch_store --catacomb` → nouveaux `state/store` + `state/catacomb` appariés à B_hv. **0 boot/seal macOS entre
+(ii)/(iii) et le serve.** (NB config : la capture HV = m1n1 host/proxy ; le replay natif = m1n1 `-sep.dtb` ALARM — 2 configs
+m1n1 distinctes, bascule = domaine Albert.)
+
 **CÔTÉ CLAUDE (après rapatriement de la capture) — hardware-free :**
 1. Extraire les **bodies de REQUÊTE** (sens `>`, buffer A) de `0x44`/`0x32`/`0x63` via `analysis/ool_view.py`.
 2. ⚠️ **LIGNE ROUGE SECRET** : ne PERSISTER que les bodies de **requête** (ce que macOS envoie). Les buffers de
    **réponse** EP 0x12 (`<`, B) peuvent contenir la media-key **en clair** → on ne les copie pas dans `docs/`/`driver/`/
    le store ; on les ignore/efface. Discipline « aucun secret extrait » respectée : on rejoue, on n'extrait pas la clé.
-3. Re-pointer le replay (mode 22/23) sur le **vrai 0x32 courant** + époque `state/store` (`save_ack=0`).
+3. Re-pointer le replay (mode 22/23) sur le **vrai 0x32 de B_hv** + le **nouveau** `state/store` (époque B_hv), `save_ack=0`.
 4. **RUN (classe neuve = go Albert + power-cycle Albert)** → observer lockState uid 501 : T0 (0x15/0x55, bit2=1) vs
    T1 après 0x32. **bit2→0x11 = piste tranchée (c'était « mauvais blob », bit2 natif ACQUIS)** ; **encore -11 =
    mur du master confirmé** (objet macOS invérifiable natif) → acter, pivoter.
