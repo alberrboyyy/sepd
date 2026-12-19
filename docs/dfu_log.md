@@ -1,14 +1,13 @@
 # Journal des DFU — liste unique
 
 Reconstruit le 2026-12-20 depuis `docs/journal.md` et `docs/RECUPERATION_MAC.md`. Avant cette date, les DFU n'étaient
-notés qu'au fil du journal, sans liste. **Albert compte 6 DFU ; le journal en documente 5 clairement, plus un Revive
-et une allusion au 27/11.** Toute ligne « à confirmer » est à compléter par Albert.
+notés qu'au fil du journal, sans liste. **6 DFU Restore + 1 Revive. Liste validée par Albert le 2026-12-20.**
 
 | # | Date | Type | Ce qui s'est passé avant | Cause | Statut de la cause | Source |
 |---|---|---|---|---|---|---|
 | — | ~2026-11-12/15 | Revive | incident « voie C » du 11/11 : rejeu xART au SEP sous m1n1 → macOS, recovery, Startup Options et 1TR en bootloop | désync de l'état scellé du SEP | hypothèse documentée (`incident_voie_c_boot_casse.md`) ; le Revive n'a rien réparé | `RECUPERATION_MAC.md` |
 | 1 | 2026-11-16 | Restore | même incident | idem | idem | journal l.715, `RECUPERATION_MAC.md` |
-| 2 ? | ~2026-11-27 | ? | inconnu | **non noté** | **à confirmer (Albert)** : seule trace = « reconstruction ALARM par btrfs receive, méthode du 2026-11-27 » | journal l.4994 |
+| 2 | ~2026-11-27 | Restore (macOS 27 encore) | non noté au journal | non notée | DFU **confirmé par Albert (2026-12-20)** ; cause non retrouvée | journal l.4994, Albert |
 | 3 | 2026-12-02 | Revive raté puis réinstall 13.5 | partition recovery cassée (manip d'Albert) ; 1er essai échoué à cause d'usbmuxd | pas le SEP | établie (journal) | journal l.3413, l.3430 |
 | 4 | 2026-12-10 | Restore 13.5 | 09/12 : journée de runs natifs (sondes D2 avec SAVE xART, serve époque K) ; le soir macOS en bootloop | seals natifs acquittés dans la journée (D2 / `save_ack=1` au run de 13:40 « non écarté ») | hypothèse | journal l.4312-4324 |
 | 5 | 2026-12-14 | Restore | 11-12/12 : runs match-probe / match-after-unlock, tous `save_ack=0`, plusieurs Haltés sur SAVE **refusé** ; 13/12 macOS ne boote plus | **non établie** (« lien de cause à effet NON établi », 0 SAVE acquitté dans les logs) | **inconnue** | journal l.4644-4670 |
@@ -22,6 +21,13 @@ et une allusion au 27/11.** Toute ligne « à confirmer » est à compléter par
   alors que tous les runs précédents étaient en `save_ack=0`. La règle est donc **plausible, pas prouvée**.
 - Facteurs jamais isolés : nombre de sessions natives entre deux boots macOS, reboot logiciel vs power-cycle
   physique avant de rebooter macOS, passage par recoveryOS.
+
+## Méthode de remise en état préférée d'Albert
+
+Depuis le n° 3 : **DFU Restore en macOS 13.5** (propre, et c'est la seule version invitée sous l'hyperviseur), puis
+**copie `dd` à froid de l'image LUKS d'ALARM sur l'espace libre** (pas de réinstallation, pas de btrfs receive). Les
+n° 1 et 2 étaient encore en macOS 27. Un DFU reste la bonne réponse quand c'est la seule issue ; ce n'est pas un échec
+à éviter à tout prix.
 
 ## À tenir à jour
 
