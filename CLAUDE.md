@@ -33,6 +33,9 @@ objectif à terme : Touch ID sous Linux. Lis `README.md` pour le contexte et le 
   créée après un DFU restore). **Jamais** vers un espace déjà occupé (écraserait des données existantes) — dans le
   doute sur l'état de la cible, s'abstenir et demander. Ne couvre PAS partitionnement / boot policy / m1n1 (toujours
   interdits, ligne au-dessus inchangée).
+- **DFU Restore — carte blanche à Claude (Albert, 2026-12-20).** Procédure : `docs/dfu.md`. Dès que les sha256 sont bons
+  (IPSW 13.5 + image LUKS d'ALARM prise à froid, sha identique des deux côtés), Claude peut lancer `pending/dfu_restore.sh`
+  sans redemander. Le garde-fou physique reste la mise en DFU au clavier, faite par Albert. Tenir `docs/dfu_log.md` à jour.
 - **Rien ne sort de ce repo vers Asahi** (issues, PR, doc, IRC/Matrix). Projet privé.
 - **`traces/` est en lecture seule après capture.** On ne modifie jamais un log brut ; les analyses vont dans `docs/`.
 
