@@ -93,7 +93,14 @@ fi
 export SEP_TRACE_OUT="$OUT/sep.log"
 CMD=("$M1N1_PYTHON" "$M1N1_DIR/proxyclient/tools/run_guest.py")
 [ "$TRACE_SCRIPT" = none ] || CMD+=(-m "$TRACE_SCRIPT")
+# Arguments supplémentaires passés tels quels à run_guest.py (découpage par espaces voulu).
+# Utile pour fiabiliser le boot HV, ex. RUN_GUEST_EXTRA="-C 0" = boot macOS mono-cœur
+# (supprime le bring-up des cœurs secondaires / les courses multi-cœurs ; boot plus lent mais
+# bien plus déterministe). Voir docs/journal (gels HV hit-or-miss, 2026-12-16). N'affecte pas
+# le protocole SEP capturé.
+[ -n "${RUN_GUEST_EXTRA:-}" ] && CMD+=(${RUN_GUEST_EXTRA})
 CMD+=("$MACOS_KERNEL" -- "$MACOS_BOOTARGS")
+echo "run_guest_extra: ${RUN_GUEST_EXTRA:-none}" >> "$OUT/meta.txt"
 echo "Capture -> $OUT"
 if [ "$MODE" = "--interactive" ]; then
   "${CMD[@]}" 2>&1 | tee "$OUT/trace.log" || true
