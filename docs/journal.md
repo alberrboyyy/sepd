@@ -5018,3 +5018,18 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - **VU — notre corps offline vs corps macOS seq 407 (même blob)** : diffèrent SEULEMENT en 0x04-0x13 (16 o, différent à chaque message macOS), 0x18-0x1b (4 o), 0x2c (1 o : 0x71 vs 0x6d). Contexte appelant 0x38-0x4b **identique** ; 0x00=0x50, 0x54=1, 0x58=1, 0x5c=0, 0x60=0x28 constants.
 - **INTERPRÉTATION (hypothèse)** : l'hypothèse « mauvais blob » du -11 est **réfutée pour `a0ef2dcc`** (macOS l'envoie, accepté). Le -11 natif viendrait de l'en-tête (0x04-0x13 / 0x18 / 0x2c : nonce, MAC de session ou id client ?), d'un état de session préalable manquant, ou du mur du master. Lancés : analyste (chronologie t=0→60, ce qui précède 0x11) + reverseur (sémantique des champs d'en-tête, sens de -11).
 - **Fraîcheur** : époque B_hv à figer avant tout boot macOS → `sudo tools/dump_apfs_ro.py` (Albert, sudo).
+
+## 2026-12-19 — analyste (PC, lecture seule) — capture HV bit2 vs run natif mk23 : chute bit2 = pendant sbio 0x71 (24/24) ; 0x32 natif parti avec @0x58=0
+- Traces : `~/hv-capture-bit2/sep.log` (sha 9d10a785…), `logs/20261219-004248_mk23-bit2-probe/`, + 23 autres sep.log macOS (C1…C25, L4, L6). Détail : `docs/hv_bit2_capture_analyse.md`. Outils : `analysis/hv_chrono.py`, `analysis/sks_body_diff.py`.
+- VU : dernière op EP 0x12 avant le 0x11 (L397) = 0x48 L391, 10.77 s avant ; trou L393→L395 de 10.75 s sans message 0x08/0x12 (autres EP non tracés). La 0x11 arrive entre `> 08 fc 0x71` (L395) et son ACK (L399), +9.7 ms.
+- VU : 24/24 boots macOS, la 1re chute 0x15/0x55→0x11 suit `> fc 0x71` (LoadBioLockoutRecord) de 0.1-12.3 ms ; dernière op EP 0x12 variable (20 ms-10.8 s). 0x32/0x44/0x41 présents avant la chute dans les 24 (confondu).
+- VU : 1er 0x32 macOS (t=0, seq 175, même blob a0ef2dcc) PARAM 0 après seulement getcap, set_env, 0x22×2, 0x0a — ni 0x44, ni keybag, ni sbio.
+- VU : corps 0x32 natif envoyé @0x58 = 0 ; 8/8 corps macOS et corps offline = 1 (précédent J15 create_keybag : 0→-11, 1→OK). set_env cpx-encryption-mode macOS 2 / natif 0. Natif : aucune notif lockState uid 501 (pas d'import 0x6d) → bit2 non observé dans ce run.
+- Interprété (hypothèse) : -11 du 0x32 natif possiblement argument @0x58, pas master ; bit2 lié au 0x71 (lecture a : levé par 0x71 ; b : seulement ré-émis). Expériences proposées dans le doc §6.
+
+## 2026-12-19 — reverseur (PC, hors-ligne, lecture seule) — corps 0x32 champ par champ ; -11 = kIOReturnBadArgument (`bit2_lift_spec.md` §G)
+- VU (kext) : `_err_sks_to_aks` @0xfffffe000996d568 (appelé par le wrapper `unwrap_media_key` après le builder) mappe le code SEP -11 → 0xe00002c2 = kIOReturnBadArgument (idem 13.5 @0xfffffe000995fa58) ; -3 → NotFound, -1 → Error.
+- VU (kext + données) : 0x04-0x13 = SHA-256/16 sans clé de OOL[0x14..fin] — recalcul exact 10/10 sur les requêtes macOS capturées (8×0x32, 2×0x44) et sur notre corps émis. Pas un MAC.
+- VU : 0x2c = proc_uniqueid de l'appelant ; 0x34 = ASID d'audit (cred+0x80→+0x24 ; 100000/100001…), pas l'uid ; 0x38 = cdhash par processus.
+- VU : u64 @0x58 = constante 1 aux deux appelants du builder (`w2,#1`) ; 8/8 macOS = 1 ; notre corps émis = 0 (`build_media_unwrap` passe `o.handle_y` défaut 0).
+- Interprété (hypothèse forte) : -11 natif = argument @0x58 = 0 (même champ/même code qu'en J15 create_keybag), pas un échec master ; à trancher par un re-run avec @0x58 = 1 seul changé.
