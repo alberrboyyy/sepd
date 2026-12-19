@@ -11,7 +11,7 @@
 //! Exit code: 0 = the verdict aimed at (`success`), 1 = any other verdict, 2 = preflight / device / file error
 //! (nothing sent).
 use sbiod::hw::{self, HwSensor, Line, SepDev, Spi};
-use sbiod::{calib_from_c12, check_calib, run, success, Mesa, Upto};
+use sbiod::{calib_from_c12, check_calib, run_bl, success, Mesa, Upto};
 use std::cell::RefCell;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -102,9 +102,10 @@ fn main() {
     );
     let mut enroll_uid: Option<u32> = None;
     let mut catacombdir: Option<PathBuf> = None;
+    let mut biolockoutf: Option<PathBuf> = None;
     let usage = || -> ! {
         eprintln!(
-            "usage: sbiod preflight|run|power-off [--dev /dev/sep_sbio] [--log FILE] [--upto patch|params|calib|pass2|enroll-start|enroll-probe|import-catacomb|match-probe] [--uid N] [--calib FILE] [--catacomb DIR]\n       sbiod calib-prepare --from DIR --out FILE"
+            "usage: sbiod preflight|run|power-off [--dev /dev/sep_sbio] [--log FILE] [--upto patch|params|calib|pass2|enroll-start|enroll-probe|import-catacomb|match-probe|bit2-match] [--uid N] [--calib FILE] [--catacomb DIR] [--biolockout FILE]\n       sbiod calib-prepare --from DIR --out FILE"
         );
         exit(64)
     };
@@ -114,6 +115,7 @@ fn main() {
             ("--log", Some(v)) => logf = Some(v.into()),
             ("--calib", Some(v)) => calibf = Some(v.into()),
             ("--catacomb", Some(v)) => catacombdir = Some(v.into()),
+            ("--biolockout", Some(v)) => biolockoutf = Some(v.into()),
             ("--from", Some(v)) => from = Some(v.into()),
             ("--out", Some(v)) => out = Some(v.into()),
             ("--uid", Some(v)) => enroll_uid = Some(v.parse().unwrap_or_else(|_| usage())),
@@ -128,6 +130,7 @@ fn main() {
                     "enroll-probe" => Upto::EnrollProbe(0),
                     "import-catacomb" => Upto::ImportCatacomb,
                     "match-probe" => Upto::MatchProbe,
+                    "bit2-match" => Upto::Bit2Match,
                     _ => usage(),
                 }
             }
@@ -172,7 +175,7 @@ fn main() {
         "run" => {
             // Calibration file checked before anything is opened (nothing sent on error).
             let calib = match (upto, &calibf) {
-                (Upto::Calib | Upto::Pass2 | Upto::EnrollStart | Upto::EnrollProbe(_) | Upto::ImportCatacomb | Upto::MatchProbe, None) => die(2, "--upto calib|pass2|enroll-start|enroll-probe|import-catacomb|match-probe exige --calib FILE"),
+                (Upto::Calib | Upto::Pass2 | Upto::EnrollStart | Upto::EnrollProbe(_) | Upto::ImportCatacomb | Upto::MatchProbe | Upto::Bit2Match, None) => die(2, "--upto calib|pass2|enroll-start|enroll-probe|import-catacomb|match-probe|bit2-match exige --calib FILE"),
                 (_, Some(f)) => {
                     let b = std::fs::read(f).unwrap_or_else(|e| die(2, &format!("{} : {e}", f.display())));
                     check_calib(&b).unwrap_or_else(|e| die(2, &e));
@@ -182,9 +185,9 @@ fn main() {
                 (_, None) => None,
             };
             // Catacomb store loaded and LTFC-validated before anything is opened (import-catacomb / match-probe).
-            let imports = if matches!(upto, Upto::ImportCatacomb | Upto::MatchProbe) {
+            let imports = if matches!(upto, Upto::ImportCatacomb | Upto::MatchProbe | Upto::Bit2Match) {
                 let d = catacombdir.as_deref().unwrap_or_else(|| {
-                    die(2, "--upto import-catacomb|match-probe exige --catacomb DIR")
+                    die(2, "--upto import-catacomb|match-probe|bit2-match exige --catacomb DIR")
                 });
                 let v = sbiod::load_catacomb_store(d).unwrap_or_else(|e| die(2, &e));
                 log.line(&format!(
@@ -195,6 +198,18 @@ fn main() {
                 v
             } else {
                 Vec::new()
+            };
+            // allow_sks=24 : enregistrement HRLB (0x71) optionnel, structure vérifiée AVANT toute ouverture.
+            let biolockout = match (&biolockoutf, upto) {
+                (Some(_), u) if u != Upto::Bit2Match => die(2, "--biolockout n'est admis qu'avec --upto bit2-match"),
+                (Some(f), _) => {
+                    let b = std::fs::read(f).unwrap_or_else(|e| die(2, &format!("{} : {e}", f.display())));
+                    sep_proto::sbio_gate::check_biolockout_record(&b)
+                        .unwrap_or_else(|e| die(2, &format!("{} : pas un enregistrement HRLB 0x69 o valide ({e})", f.display())));
+                    log.line(&format!("biolockout : {} ({} o, HRLB, corps NON interprété) → 0x71 après la chaîne EP 0x12", f.display(), b.len()));
+                    Some(b)
+                }
+                (None, _) => None,
             };
             log.line(&format!("cible : {upto:?}"));
             let p = preflight(Some(&dev), &log).unwrap_or_else(|e| die(2, &e));
@@ -239,7 +254,7 @@ fn main() {
                 s: &mut sensor,
                 log: &mut l2,
             };
-            let v = run(&mut sep, &mut m, upto, calib.as_deref(), &imports);
+            let v = run_bl(&mut sep, &mut m, upto, calib.as_deref(), &imports, biolockout.as_deref());
             drop(sensor);
             drop(power);
             log.line(&v.line());

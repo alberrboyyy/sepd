@@ -1686,7 +1686,11 @@ pub const MK_TAIL1: u32 = 0xffff_ffff;
 /// Mot de classe @0x90 (VU 000431 = 0x0e).
 pub const MK_CLASS: u32 = 0x0e;
 pub const OFF_MK_STATE: usize = OFF_STATE; // 0x54 (VU = 1)
-pub const OFF_MK_HANDLE_Y: usize = OFF_ARG; // 0x58 (u64 session, VU = 1, LIBRE userland)
+pub const OFF_MK_HANDLE_Y: usize = OFF_ARG; // 0x58 (u64 = constante 1, cf. MK_HANDLE_Y)
+/// u64 @0x58 = **1, constant** (`docs/bit2_lift_spec.md` §G, `source: kext` : les deux appelants du builder passent
+/// `w2 = #1` ; 8/8 requêtes macOS = 1 ; VU matériel 2026-12-19 : 0 → PARAM -11 kIOReturnBadArgument, 1 → PARAM 0).
+/// La porte EXIGE 1 (fail-closed) ; ce n'est PAS un handle de session libre.
+pub const MK_HANDLE_Y: u64 = 1;
 pub const OFF_MK_B1LEN: usize = 0x60; // u32 = 0x28 (VU)
 pub const OFF_MK_BLOB: usize = 0x64; // 40 o media-key enveloppée (OPAQUE ; VU longueur, contenu = blob disque)
 pub const OFF_MK_TAIL1: usize = 0x8c; // u32 de queue = 0xffffffff (VU)
@@ -1726,9 +1730,9 @@ pub struct MediaUnwrapReq {
     pub blob_len: usize,
 }
 
-/// Porte noyau sur les 0x94 octets (VU 000431) : longueur exacte, état @0x54 = 1, blob#1 len 0x28, queue @0x8c
-/// 0xffffffff, mot de classe @0x90 0x0e, condensé v2, forme cdhash. NON contraint : handle_y @0x58 et les 40 o de
-/// media-key enveloppée (OPAQUES, jamais lus/relevés). Fail-closed à la 1re incohérence.
+/// Porte noyau sur les 0x94 octets (VU 000431) : longueur exacte, état @0x54 = 1, u64 @0x58 = 1 (`MK_HANDLE_Y`,
+/// §G), blob#1 len 0x28, queue @0x8c 0xffffffff, mot de classe @0x90 0x0e, condensé v2, forme cdhash. NON contraint :
+/// les 40 o de media-key enveloppée (OPAQUES, jamais lus/relevés). Fail-closed à la 1re incohérence.
 pub fn check_media_frame(b: &[u8]) -> Result<MediaUnwrapReq> {
     if b.len() != MK_LEN {
         return Err(Error::OutOfRange("unwrap_media_key request length (want 0x94)", b.len() as u64));
@@ -1736,6 +1740,9 @@ pub fn check_media_frame(b: &[u8]) -> Result<MediaUnwrapReq> {
     check_header_constants(b)?;
     if le32(b, OFF_MK_STATE)? != MK_STATE {
         return Err(Error::OutOfRange("unwrap_media_key état (0x54) != 1 (VU 000431)", u64::from(le32(b, OFF_MK_STATE)?)));
+    }
+    if le64(b, OFF_MK_HANDLE_Y)? != MK_HANDLE_Y {
+        return Err(Error::OutOfRange("unwrap_media_key u64 @0x58 != 1 (constante kext, §G ; 0 => -11 BadArgument)", le64(b, OFF_MK_HANDLE_Y)?));
     }
     if le32(b, OFF_MK_B1LEN)? != MK_BLOB_LEN as u32 {
         return Err(Error::OutOfRange("unwrap_media_key blob#1 len (0x60) != 0x28 (VU 000431)", u64::from(le32(b, OFF_MK_B1LEN)?)));
@@ -1766,6 +1773,9 @@ pub fn rebuild_media_header(b: &mut [u8], f: &KeybagFields, handle_y: u64) -> Re
     if b.len() != MK_LEN {
         return Err(Error::OutOfRange("unwrap_media_key frame length (want 0x94)", b.len() as u64));
     }
+    if handle_y != MK_HANDLE_Y {
+        return Err(Error::OutOfRange("unwrap_media_key u64 @0x58 must be 1 (§G)", handle_y));
+    }
     for x in &mut b[..OFF_STATE] {
         *x = 0;
     }
@@ -1784,6 +1794,64 @@ pub fn rebuild_media_header(b: &mut [u8], f: &KeybagFields, handle_y: u64) -> Re
 
 /// Porte d'envoi (un mot, une fois par boot) d'unwrap_media_key. Armée avec `media_unwrap_word()` au moment de l'envoi.
 pub type MediaUnwrapGate = VarWordGate;
+
+// --- LIGNE ROUGE SECRET : réponse d'unwrap_media_key (PARAM 0 = media-key EN CLAIR dans OOL B) -----------------------
+// La réponse n'est JAMAIS copiée vers l'espace utilisateur ni journalisée. Le noyau la remplace, dans l'enregistrement
+// /dev/sep_sks, par un RÉSUMÉ : magic `MKREDACT`, longueur déclarée (DATA >> 16), octets lus, octets non nuls,
+// sha256 tronqué à 8 o. Le reste de l'instantané est à zéro.
+/// Plus grande réponse lue pour le résumé (VU 0xb4 sur 8/8 réponses macOS) ; au-delà, seuls les `MK_REPLY_MAX`
+/// premiers octets entrent dans le condensé.
+pub const MK_REPLY_MAX: usize = 0x200;
+pub const MK_REDACT_MAGIC: [u8; 8] = *b"MKREDACT";
+
+/// Résumé non secret d'une réponse unwrap_media_key.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct RedactedReply {
+    /// Longueur déclarée par le mot réponse (DATA >> 16).
+    pub declared: u32,
+    /// Octets effectivement lus et condensés.
+    pub len: u32,
+    pub nonzero: u32,
+    pub sha8: [u8; 8],
+}
+
+impl RedactedReply {
+    /// Instantané d'enregistrement (`OUT_SNAP` o) : magic ‖ declared ‖ len ‖ nonzero ‖ sha8 ‖ zéros.
+    pub fn encode(&self) -> [u8; crate::sks_ipc::OUT_SNAP] {
+        let mut r = [0u8; crate::sks_ipc::OUT_SNAP];
+        r[0..8].copy_from_slice(&MK_REDACT_MAGIC);
+        r[8..12].copy_from_slice(&self.declared.to_le_bytes());
+        r[12..16].copy_from_slice(&self.len.to_le_bytes());
+        r[16..20].copy_from_slice(&self.nonzero.to_le_bytes());
+        r[20..28].copy_from_slice(&self.sha8);
+        r
+    }
+
+    /// Relit un résumé ; `None` si l'instantané n'est PAS un résumé caviardé (l'appelant ne doit alors RIEN afficher).
+    pub fn decode(snap: &[u8]) -> Option<Self> {
+        if snap.len() < 28 || snap[0..8] != MK_REDACT_MAGIC || snap[28..].iter().any(|&x| x != 0) {
+            return None;
+        }
+        let u = |o: usize| u32::from_le_bytes([snap[o], snap[o + 1], snap[o + 2], snap[o + 3]]);
+        let mut sha8 = [0u8; 8];
+        sha8.copy_from_slice(&snap[20..28]);
+        Some(Self { declared: u(8), len: u(12), nonzero: u(16), sha8 })
+    }
+}
+
+/// Résume `reply` (octets lus de OOL B, au plus `MK_REPLY_MAX`) sans jamais en garder le contenu.
+pub fn redact_reply(reply: &[u8], declared: usize) -> RedactedReply {
+    let n = reply.len().min(MK_REPLY_MAX);
+    let d = crate::hash::sha256(&reply[..n]);
+    let mut sha8 = [0u8; 8];
+    sha8.copy_from_slice(&d[..8]);
+    RedactedReply {
+        declared: declared as u32,
+        len: n as u32,
+        nonzero: reply[..n].iter().filter(|&&x| x != 0).count() as u32,
+        sha8,
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -2525,28 +2593,65 @@ mod tests {
         b[OFF_MK_B1LEN..OFF_MK_B1LEN + 4].copy_from_slice(&(MK_BLOB_LEN as u32).to_le_bytes());
         b[OFF_MK_TAIL1..OFF_MK_TAIL1 + 4].copy_from_slice(&MK_TAIL1.to_le_bytes());
         b[OFF_MK_CLASS..OFF_MK_CLASS + 4].copy_from_slice(&MK_CLASS.to_le_bytes());
-        rebuild_media_header(&mut b, &f, EX_HANDLE64).unwrap();
+        // §G : u64 @0x58 = 1 constant ; toute autre valeur est refusée à la reconstruction.
+        assert!(rebuild_media_header(&mut b.clone(), &f, 0).is_err());
+        assert!(rebuild_media_header(&mut b.clone(), &f, EX_HANDLE64).is_err());
+        rebuild_media_header(&mut b, &f, MK_HANDLE_Y).unwrap();
         assert_eq!(le32(&b, 0x54).unwrap(), 1); // MK_STATE (VU 000431)
-        assert_eq!(le64(&b, 0x58).unwrap(), EX_HANDLE64); // handle_y / session
+        assert_eq!(le64(&b, 0x58).unwrap(), 1); // constante kext (§G)
         assert_eq!(le32(&b, 0x60).unwrap(), 0x28); // blob#1 len
         assert_eq!(le32(&b, 0x8c).unwrap(), 0xffff_ffff); // tail word
         assert_eq!(le32(&b, 0x90).unwrap(), 0x0e); // class word
         assert_eq!(&b[0x04..0x14], &sha256(&b[0x14..0x94])[..16]); // v2 digest base
         let r = check_media_frame(&b).unwrap();
-        assert_eq!((r.fields, r.handle_y, r.blob_len), (f, EX_HANDLE64, 0x28));
-        // Gate: header (0x00/0x14), state (0x54), blob len (0x60), tail (0x8c), class (0x90) and digest are checked.
-        for &o in &[0x00usize, 0x14, 0x54, 0x60, 0x8c, 0x90] {
+        assert_eq!((r.fields, r.handle_y, r.blob_len), (f, 1, 0x28));
+        // Gate: header (0x00/0x14), state (0x54), u64 @0x58 (= 1), blob len (0x60), tail (0x8c), class (0x90), digest.
+        for &o in &[0x00usize, 0x14, 0x54, 0x58, 0x60, 0x8c, 0x90] {
             let mut bad = b;
             bad[o] ^= 0x01;
             assert!(check_media_frame(&bad).is_err(), "media offset {o:#x}");
         }
         assert!(check_media_frame(&b[..0x90]).is_err()); // wrong length refused
+        // @0x58 = 0 (the -11 of 2026-12-19 00:42), re-digested so ONLY that field is wrong: refused.
+        let mut z = b;
+        z[0x58..0x60].copy_from_slice(&0u64.to_le_bytes());
+        let d = sha256(&z[0x14..0x94]);
+        z[0x04..0x14].copy_from_slice(&d[..16]);
+        assert!(check_media_frame(&z).is_err());
         // The media-key bytes are free (opaque): re-digesting after changing them still validates.
         let mut b2 = b;
         b2[OFF_MK_BLOB] ^= 0xff;
         let d = sha256(&b2[0x14..0x94]);
         b2[0x04..0x14].copy_from_slice(&d[..16]);
         assert!(check_media_frame(&b2).is_ok());
+    }
+
+    #[test]
+    fn media_reply_is_redacted() {
+        // A stand-in reply (NOT a real key): the summary keeps only lengths + sha8, never the bytes.
+        let mut reply = [0u8; 0xb4];
+        for (i, x) in reply.iter_mut().enumerate() {
+            *x = (i as u8).wrapping_mul(7) | 1;
+        }
+        let r = redact_reply(&reply, 0xb4);
+        assert_eq!((r.declared, r.len, r.nonzero), (0xb4, 0xb4, 0xb4));
+        assert_eq!(&r.sha8[..], &sha256(&reply)[..8]);
+        let snap = r.encode();
+        assert_eq!(RedactedReply::decode(&snap), Some(r));
+        // No 8-byte window of the reply survives in the record.
+        for w in reply.windows(8) {
+            assert!(!snap.windows(8).any(|s| s == w));
+        }
+        // A raw (non-redacted) snapshot is NOT accepted as a summary.
+        let mut raw = [0u8; crate::sks_ipc::OUT_SNAP];
+        raw.copy_from_slice(&reply[..crate::sks_ipc::OUT_SNAP]);
+        assert_eq!(RedactedReply::decode(&raw), None);
+        let mut tail = snap;
+        tail[0x40] = 1;
+        assert_eq!(RedactedReply::decode(&tail), None);
+        // Oversized declared length: only MK_REPLY_MAX bytes are hashed.
+        let big = [1u8; MK_REPLY_MAX + 16];
+        assert_eq!(redact_reply(&big, big.len()).len as usize, MK_REPLY_MAX);
     }
 
     #[test]
