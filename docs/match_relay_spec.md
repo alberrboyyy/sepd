@@ -363,3 +363,131 @@ systématique ⇒ jeton exigé ⇒ D6 = mur ACM d'enrôlement.** C'est le test l
 
 > Note : cette section corrige le §6.1 et le §3 (« origine non lue ») — l'origine EST lue (ACM userspace), le layout EST
 > cartographié ; ce qui reste INDÉTERMINÉ est l'**acceptation SEP d'un match token-less**, pas la structure du `0x06`.
+
+---
+
+## 8. Code `1` au `0x09` après levée de bit2 — flux token-less de macOS, flags, préconditions (reverse 2026-12-20, reverseur Opus 5.5)
+
+**Contexte (`source: trace`, run natif du 2026-12-19/20, consigne) :** catacombe importée, bit2 uid 501 levé
+(`lockState 0x11`), `0x07` exploitable, puis `> EP 0x08 fc 0x09` → `< TAG 0xff`, OOL B `+0x10` = **u32 1**. Même code
+qu'avec bit2=1 ⇒ **bit2 n'est pas la cause** (la branche « D2 » de `match_code1.md` §5 est réfutée par ce run).
+Binaire `macos/kernel.macho` (13.7.8), adresses longues. Hors-ligne, lecture seule, **protocole uniquement** : aucune
+valeur de jeton, d'image ou de gabarit. Statuts : **VU** (désassemblé/strings), **DÉDUIT**, **INCONNU** ; tout est
+`source: kext` sauf mention.
+
+### 8.1 Le code d'erreur GT : aucune table côté AP (VU)
+| fait | adresse | statut |
+|---|---|---|
+| `_gt_read_error` renvoie le u32 brut à `OOL+0x10` (garde : taille OOL > `0x1c`), sans table ni traduction | `0xfffffe00099457ec` | VU |
+| `handleMatch` : `cmp w22,#0x56` → pose seulement un drapeau (`strb 1,[this+0x2afd]`), puis **retombe sur le même assert `err == 0` et la même sortie** que tous les autres codes non nuls. `0x56` n'est donc **pas** une reprise, juste un code mémorisé (corrige « soft-retry » de `match_code1.md` §1) | `0xfffffe00097a2c78`-`0x97a2cd8` | VU |
+| Aucune chaîne/enum dans Mesa, GenericTransfer ou `biometrickitd` ne nomme les codes SEP `1`/`0x56` | strrefs des 3 binaires | VU (absence) |
+| `0x4b/0x4f/0x50` (et `0x3f/0x4a/0x5a/0x5b/0x63`…) sont des **ID de message d'état** passés à `messageMesaClients(0xe3ff8001, 1, id)` par une vingtaine de fonctions (startCapture `0x5a`, pauseCapture `0x5b`, commandCancel `0x63`…), **pas** des `noMatchReason`. Ceci corrige `d2_gating_verdict.md` §5, `sbio_match.md` §3 et `match_code1.md` §1 | callers de `0xfffffe000979facc` | VU (liste), nom exact DÉDUIT |
+
+⇒ Le sens de `1` ne se lit pas côté AP. Indice faible (**hypothèse**) : `biometrickitd` formate les retours sbio en
+`%{errno}d` (42 chaînes), et les codes sbio déjà vus collent à errno (`0x16` = EINVAL au `0x28` macOS). Dans cette
+lecture, `1` = **EPERM, « opération non permise »** : un refus de contexte, pas une image ou un format mauvais.
+
+### 8.2 `matchFlags` : nom de chaque bit (`commandStartMatch` `0xfffffe0009790d8c`)
+| bit | nom / rôle | preuve | statut |
+|---|---|---|---|
+| 0 `0x01` | **kMatchingFlagMatchForUnlock** : exige `ctx->_enabledForUnlock` (uid ≠ -1) ou `isEnabledForUnlock()` (uid = -1). **Aucun jeton requis par le kext** | combinaison invalide « ForUnlock \| ExtendEnrollment » quand bit0+bit1 (`0x9791610`), test `ctx` à `0x97910d4` | VU |
+| 1 `0x02` | **kMatchingFlagMatchForExtendEnrollment** : identité `+0x08` (uid = `_matchUserID`), auth `+0x1c/+0x20/+0x24`, envoie l'armement **`0x27`** (0x3c o) | `0x9790eec`-`0x9790fac` | VU |
+| 2 `0x04` | recopié dans `this+0x1dd4` ; nom INCONNU | `0x9790ee4` | VU / nom INCONNU |
+| 3 `0x08` | **kMatchingFlagMatchForCredentialSet** : **exige** `acmContext.length` dans 1..32 (`+0x08`, données `+0x0c`), sinon assert. Pas de trafic SEP | combinaison « CredentialSet \| ExtendEnrollment » (`0x9791658`) ; assert `0x97915ec` | VU |
+| 4 `0x10` | **noLockout** (contournement du biolockout par AuthToken) : auth `+0x0c/+0x10/+0x14`, envoie **`0x25`** (0x44 o) ; incompatible avec les bits 0/1/3 | `0x9791008`-`0x97910ac` | VU |
+| 7 `0x80` | interdit avec bit8 ; reporté dans le résultat (`this+0x2afc`) ; nom INCONNU | `0x9791120`, handleMatch `0x97a25f0` | VU / nom INCONNU |
+| 8 `0x100` | exclusif (bits 0/1/3/4/7 doivent être à 0) ; fait partie du masque « but » `0x109` ; nom INCONNU | `0x9791110`-`0x9791120` | VU / nom INCONNU |
+| 13 `0x2000` | parcourt les accessoires (clavier Magic Keyboard) | `0x9791128` | VU |
+| 14 `0x4000` | liste d'identités sélectionnées à `matchInit+0x44` (`numIdentities` × 0x14) | `0x97911a0`-`0x979120c` | VU |
+
+`match_init_v1_t` ≥ **0x44 o** (`cmp x21,#0x43`) : `+0x00` flags, `+0x04` userID, puis une **union** selon le bit
+(bit3 : acmLen `+0x08`/acm `+0x0c` ; bit4 : `+0x08`..`+0x14` ; bit1 : identité `+0x08`, auth `+0x1c`..`+0x24`).
+macOS unlock = **`0x89`** = ForUnlock + ForCredentialSet + bit7 (`§7.3`) ⇒ le jeton à `+0x97` vient de **bit3
+(CredentialSet)**, pas de ForUnlock. Le jeton est « gated » par le kext **uniquement** via bits 1/3/4 (cohérent avec
+`sbio_gate.rs` `MATCH_FLAGS_ACM_BITS = 0x1A`).
+
+### 8.3 Le seul flux macOS token-less : **auto-match** sur appui du bouton Touch ID, verdict **différé** (VU)
+1. **Déclencheur** : `checkAutoMatchConditions(touchIDButtonPressed)` (`0xfffffe000979221c`) appelle
+   **`commandStartMatch(NULL, 0)`** (`0x97923e8`, seul site NULL ; les 2 autres sites viennent de
+   `performSpecificCommandGated` avec le `matchInit` client). Conditions VU, toutes côté AP : bouton pressé ;
+   `!_mesaDisabled` ; `isEnabledForUnlock()` ; **`isAtLeastOneLocked()`** (au moins un keybag verrouillé) ;
+   `isAtLeastOneWithoutPasscodeLockout()` ; templates présents (`isAtLeastOneWithTemplates()` sauf cache) ; pas
+   d'auto-match déjà lancé (`_autoMatchStarted` `this+0x1d58`) ; capot fermé = non (`this+0x39a`) ; `this+0x1d55` = 0.
+   Si le mode est déjà Match **avec** ForUnlock, l'auto-match ne démarre pas.
+2. **Contexte posé** : `clearMatchingContext` (`0xfffffe00097a5494`) met **`_matchFlags = 0` ET `_matchUserID =
+   0xffffffff`** (`movi d0,#0xffffffff00000000 ; str d0,[this+0x1d70]`). Avec uid = -1, le kext exige
+   `isEnabledForIdentification()` (assert `0x979188c`). Aucun `sepTransact` (ni `0x27` ni `0x25`).
+3. **`0x06` résultant** (`asyncCaptureHandler`, `0x978635c`-`0x9786380`, log `kImageProcessingInit` à `0x97865a0`
+   qui fixe les noms) : `+0x00 matchFlags = 0`, **`+0x04 postponeMatchProcessing = 1`** (posé si `_autoMatchStarted`
+   ou `this+0x1d59`, ET `(matchFlags & 0x109) == 0`), **`+0x67 userID = 0xffffffff`**, `+0x93 = 0`, longueur `0x97`.
+   Mapping des octets du log, VU : `+0x05` chargerOn, `+0x07` firstImage, `+0x08` lastImageEnroll, `+0x09`
+   lastImageMatch, **`+0x04` postponeMatchProcessing**, `+0x00` matchFlags. La valeur de `+0x04` est aussi mémorisée
+   dans `this+0x1d5c`.
+4. **Le `0x09` part quand même** (requête vide, gate = `getCommandMode()==2`), et macOS **attend un `match_info_t`
+   0xca2 normal** (`w22 == 0`) : même code `handleMatch`. Après le verdict, si `this+0x1d5c` (verdict différé) est
+   posé, `handleMatch` appelle **`applyPostponedMatch(NULL, 0)`** (`0x97a2560`) **au lieu de** `matchResult`. Sans
+   but (`flags & 0x109 == 0`), cette fonction **sort sans transaction SEP** : le verdict reste en attente.
+5. **Application du verdict** : quand un client lance ensuite `commandStartMatch(matchInit)` avec un but
+   (`flags & 0x109`), le kext appelle `applyPostponedMatch(&out, lock=1)` (`0x9791380`), qui émet **un opcode sbio
+   NEUF : `0x0A`** (`w1=#0xa` à `0x97a348c`). Requête : `+0x00` userID, `+0x04` matchFlags, puis si bit3 `+0x08`
+   acmLen et `+0x0c` acmContext (longueur `0x0c + acmLen`, plus la liste bit14 si présente). Réponse : **0x1c o**
+   (assert `0x97a34bc`), `+0x00` u32 statut (`1` = résultat à publier), `+0x04` identité 0x14 (uid, `-1` = aucun),
+   `+0x18` u32 drapeaux. Si statut = 1 et uid ≠ -1, le kext appelle `checkMatchStop`.
+   **`source: trace` : `0x0A` n'apparaît dans AUCUNE capture EP 0x08** (grep `TYPE=0x0a` sur tous les `sep.log`
+   = 0). macOS n'a donc jamais exercé ce flux devant nous : tous les matchs capturés sont des matchs client `0x89`.
+
+### 8.4 Préconditions AP avant `0x09` (VU)
+- **Aucun opcode sbio obligatoire entre `0x07` et `0x09`** côté kext, hormis le `0x28` (`cacheCaptureData`
+  `0xfffffe000979dcf8`, qui émet aussi `0x58`/`0x5a` selon le type de journalisation). `0x1f` (`cacheMatchPolicy`
+  `0xfffffe0009794e20`, réponse `match_policy_info_t`) est émis **après** le verdict ou sur la branche no-match
+  (avec `0x0c`), **pas avant**. `0x22`, `0x21`, `0x70` sont en aval (`match_pass_wire.md`). `0x26` = `dropUnlockToken`
+  (`0xfffffe0009799c44`, message brut).
+- Le gate AP du `0x09` est **seulement `getCommandMode() == Match`** plus un `_lastImageProcessingParams` non nul
+  (`0x97a2088`/`0x97a2094`). Les gates « bit2 / templates / locked » vivent dans `checkAutoMatchConditions` et
+  `checkAutoMatchLockoutConditions`, **en amont** : ils décident si l'AP démarre, pas ce que le SEP accepte.
+
+### 8.5 Écart entre notre `0x06` et la seule forme token-less de macOS
+| champ | macOS auto-match (VU §8.3) | notre probe (`sbio_gate::build_match_params`) |
+|---|---|---|
+| `+0x00` matchFlags | 0 | 0 |
+| **`+0x04` postponeMatchProcessing** | **1** | **0** |
+| **`+0x67` userID** | **`0xffffffff`** (identification, tous users) | **501** |
+| `+0x93` / longueur | 0 / `0x97` | 0 / `0x97` |
+| après `0x09` | `0x0A` {uid, flags avec but} plus tard | rien |
+
+Notre trame **« flags = 0, non différée, uid explicite »** est une combinaison que macOS **ne produit jamais** sur le
+chemin auto-match. Le seul autre producteur possible serait un client avec `matchInit.flags = 0`. Ce cas est permis
+par le kext mais n'apparaît dans aucune capture. Note : le commentaire de `sbio_gate.rs` « `+0x07` firstImage » est
+juste ; `+0x04` n'y est pas posé.
+
+### 8.6 Hypothèses classées sur le code `1`, et l'expérience la moins chère
+1. **H1 (la plus probable)** : le SEP refuse de rendre un verdict pour un match **sans but et non différé**. C'est
+   cohérent avec un code générique « non permis » et avec `assesment = 0` au `0x07`. Il faut adopter la forme exacte de
+   macOS : **`+0x04 = 1`, `+0x67 = 0xffffffff`**. Ce sont deux champs AP, sans secret ni jeton, et
+   `check_match_params_probe` les laisse passer tels quels.
+   Attendu si H1 est juste : `0x09` → `w22 = 0` + `match_info_t` 0xca2 (uid 501 ou `0xffffffff`).
+   Pour isoler : variante A = `+0x04 = 1` seul (uid 501), variante B = A + uid `-1`.
+2. **H2** : le SEP exige un **but** (`ForUnlock`, bit0) dès que le match n'est pas différé. Test : `matchFlags =
+   0x01`, `+0x04 = 0`, sans jeton (le kext l'admet, la longueur reste `0x97`, le gate `0x1A` du driver le laisse
+   passer). C'est moins fidèle à macOS (macOS n'envoie jamais bit0 sans bit3), donc à tester seulement après H1.
+3. **H3** : le gabarit importé (`0x6d`) n'est pas « armé » pour l'uid. Signature : `1` persiste sous H1 **et** H2.
+   La suite serait alors `getTemplatesValidity` / `0x1f` matchPolicy.
+4. **H4 (mur D6)** : le SEP exige le credential ACM (bit3) pour tout verdict. Même signature que H3. Ils se
+   départagent si le `0x09` différé (H1) renvoie bien un `match_info_t` mais que le `0x0A` sans acm est refusé.
+   Dans ce cas, pour Linux, le **verdict `match_info_t` suffirait déjà** (pas besoin de libérer le keybag).
+
+**Expérience la moins chère** : rejouer **exactement** la passe du run d'aujourd'hui (même époque, même catacombe,
+`lockState 0x11`) avec `build_match_params` modifié en **`+0x04 = 1` et `+0x67 = 0xffffffff`** (variante B ;
+variante A si on veut séparer les deux champs). Aucun opcode nouveau, aucun jeton, toujours token-less. Mais c'est
+un **script modifié**, donc `pending/` et le go d'Albert pour le 1er run, avec le doigt d'Albert. Si `match_info_t`
+revient, l'étape suivante (classe neuve, go Albert) est le `0x0A` {uid 501, flags `0x01`, acmLen 0}.
+**Ne jamais** poser les bits 1/3/4.
+
+### 8.7 Points ouverts (honnêtes)
+- Le sens SEPOS de `1` reste **INCONNU** ; la lecture EPERM n'est qu'un indice errno.
+- Noms des bits 2, 7 et 8 : **INCONNU**. Nom officiel de l'opcode `0x0A` (« apply postponed match ») : **DÉDUIT** du
+  nom de la fonction appelante.
+- La réponse de `0x09` en mode différé n'a **jamais été vue** (0 capture `0x0A`) : on ne sait pas si le SEP met
+  l'uid dans `match_info_t` ou `0xffffffff` jusqu'au `0x0A`.
+- `this+0x1d55` (condition d'auto-match) et `this+0x1d59` (2e déclencheur du différé) : rôle exact INCONNU.
+- Rien ici n'est `vérifié` ; tout run correspond à une classe de trame neuve : `pending/` + go Albert.

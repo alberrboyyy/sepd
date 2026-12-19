@@ -419,6 +419,11 @@ post-DFU : enrôlement Touch ID neuf, uid 0x1f5=501 ; catacombe importée depuis
 - **INTERPRÉTÉ** : TAG 0xff + code 1 sur 0x09 = match refusé car bit2 (preuve passcode macOS) non levé — attendu pour ce
   run (époque fraîche, bit2 non levé). L'enchaînement 0x23→0x06→0x65→0x07→0x28→0x09→0x0b va **au bout** nativement : la
   seule divergence avec un succès attendu est le verdict 0x09. **Rien n'est passé `vérifié` ici** (décision du sceptique).
+- **MAJ 2026-12-20 (analyste)** : lecture « bit2 » **réfutée** par le run mk24 (bit2 = 0, même code 1). VU
+  (`docs/match_code1_diff.md`, `analysis/match_verdict_scan.py`) : 87/87 `0x09` macOS → TAG 0xfc (jamais 0xff) ; les
+  87 partent avec le bit lockState **`0x0200`** posé pour l'uid ciblé (`0x0209`/`0x0208`/`0x0228`), les 2 `0x09` natifs
+  sans (`0x0015`, `0x0011`) ; 55/55 `0x06` macOS à verdict portent `acmLen 0x10` + jeton. Hypothèse : code 1 = pas de
+  bit `0x0200` (posé par `device_state_transition` 0x18 sur -501) ; concurrente : jeton ACM absent. Statut `hypothèse`.
 
 **Init capteur (1re passe) — VU** (`sbiod_run.out`) : `> 0x5b setCalibration` 64665 o → `< TAG=0xfc TYPE=0x5b` vide =
 **ACK** (L120-122) ; `> 0x63 calibrationInfo` 0 o → `< TAG=0xfc TYPE=0x63`, 28 o
