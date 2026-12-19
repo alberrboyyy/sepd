@@ -39,23 +39,39 @@ fraîche, renverse L5/L6. Passe de match complète avec doigt : **image 0x7200 E
 TAG 0xff code 0x1** (bit2 uid 501 = 0x15/0x55 encore à 1) = refusé faute d'autorisation. Conforme à la prédiction.
 DTB `-sep.dtb` 7.3.7 = `/home/albert/kbuild/j34/t6001-j314c-sep.dtb` (sha 8eeaefd6), à refaire à chaque MAJ noyau.
 
-## PROCHAINE ACTION — ÉTAPE 3 : lever bit2 (gate bio) avant la passe
-Reverse `docs/bit2_lift_spec.md` (2026-12-17) : lever bit2 = rejouer **`unwrap_media_key` (TAG 0x32)** avec les **blobs
-media-key SCELLÉS de CET install** (non forgeables ; anti-rejeu = l'ÉPOQUE, pas de nonce → rejouables sous époque
-cohérente) + probablement **`fv_get_size` (TAG 0x44)** (reconstructible). `load_keybag`/`fv_unwrap_vek` PAS requis pour bit2.
-Correction : 0x44 = fv_get_size (sonde taille), PAS l'unwrap ; 0x32 = l'op substantielle. Voie **pur-native EXCLUE** (on ne
-peut pas forger la media-key enveloppée). 0x44/0x32 de `~/hv-capture-l6` = PRÉ-DFU, **caducs**.
+## ÉTAPE 3 : TENTÉE (mode 23 buildé + run 2026-12-19) → unwrap_media_key 0x32 → SEP **-11**, bit2 PAS levé
+Niveau pilote **allow_sks=23** (sonde bit2 : getcap/set_env/unwrap_media_key, sans catacombe/match/doigt) câblé + buildé
+(`.ko` **f279bf36**, env build reconstruit : arbre `~/kbuild/src/linux-asahi-7.3.7`, rustc 1.99.1, Module.symvers,
+`LOCALVERSION=` ; staging `~/kbuild/mk23` ; `pending/mk23_bit2_probe_go.sh`). Run : getcap ✓ / set_env ✓ / **0x32 ENVOYÉ**
+(media-key disque tag-7 du media keybag EN CLAIR) → **réponse SEP `-11`**, bit2 reste 1. Trace `logs/20261219-004248_mk23-bit2-probe/`.
 
-**FORK (décision) — où prendre les blobs media-key de l'install courant :**
-- **(piste 1, hardware-free, 0 risque) extraction APFS RO** : si les blobs 0x32 sont lisibles sur disque (comme l'xART
-  `.gl` / les `.cat`), on lève bit2 **sans HV ni kmutil → évite le re-DFU**. Lisibilité = INCONNU → à vérifier (Claude, en cours).
-- **(piste 2, sûre et connue) capture HV** du boot macOS courant (`SEP_OOL_EPS=0x08,0x12`) → blobs 0x32/0x44 + époque
-  cohérents. Nécessite m1n1 en objet de boot (kmutil/csrutil = Albert, ⚠️ a bootloopé → DFU la dernière fois ; préférer un
-  second volume APFS 13.5) + le PC.
-- Le run qui tranche (serve époque cohérente + rejeu 0x32/0x44 courants, save_ack=0, observer lockState bit2→0) =
-  **classe neuve → `pending/` + go Albert**. Reste UNIQUEMENT l'autorisation bit2 ; tout le reste prouvé/stagé.
+**3 reverses parallèles (2026-12-19) ont cadré le résultat :**
+- **A** (`bit2_lift_spec.md` §F) : le corps 0x32 est auto-suffisant (contexte @0x38/@0x58 = en-tête IPC lié-APPELANT, pas
+  session — reconstructible). `-11` = **mur du master** (objet scellé-macOS sous session native), MÊME classe que load_keybag J29.
+  PAS un contexte manquant. Non tranché : servir le master suffit-il (verrou 2 Route B) — indécidable hors-ligne.
+- **B** : le keybag conteneur disque (`nx_keylocker`) est **chiffré couche SEP/HW**, PAS déchiffrable hors-ligne (prouvé).
+  → **device keybag + media-key per-uid courants NON extractibles du disque.** Raccourci disque **MORT**. Notre `-11` est
+  **ambigu** : mur du master OU mauvais blob (la media-key tag-7 en clair est peut-être conteneur-level, pas la per-uid).
+- **C** (`xart_save_writeback.md`) : l'intuition d'Albert (avance=normal, désync=la casse) est **juste sur le modèle** ;
+  **matcher ne requiert AUCUN write-back** (`save_ack=0` garde macOS intact) ; le write-back cohérent n'est requis que pour
+  **enrôler** nativement (dur : 3 obstacles). ⇒ séparer MATCH (propre, sûr) de ENRÔLEMENT (dur, plus tard).
+- **Lueur** : la catacombe (0x6d, objet macOS-scellé) EST acceptée sous l'époque servie → ce n'est PAS un rejet massif,
+  juste l'unwrap media-key qui -11 → plutôt « mauvais blob / clé per-uid manquante » que mur absolu.
+
+## PROCHAINE ACTION — trancher via CAPTURE HV (seule source des vrais objets courants)
+Tout le hors-ligne est épuisé. Les vrais objets de l'install courante (device keybag, media-key per-uid, le 0x32 qui
+RÉUSSIT sous macOS, fv_unwrap) ne viennent **que du SEP** → **capture HV du boot macOS courant** (`SEP_OOL_EPS=0x08,0x12`,
+comme L4/L6 mais post-DFU cohérent). **SÛRE** : HV = observation = **0 SAVE = aucun DFU** (cf. [[dfu-cause-is-save-not-kmutil]] :
+seul un SAVE casse macOS ; kmutil/recoveryOS inoffensifs — correction Albert 2026-12-19). Puis replay des vrais objets
+sous l'époque servie (`state/store`, save_ack=0) → **réponse définitive** : PARAM 0 = match possible ; -11 = mur du master.
+- **Albert** : m1n1 en objet de boot d'un volume macOS 13.5 (`kmutil`/`csrutil`, sûr), boot macOS sous HV m1n1 (le PC),
+  login (passcode). **Claude** : prépare la capture (`boot_and_trace`), extrait les bodies, re-pointe le replay (mode 22/23).
+- DÉCISION EN ATTENTE : lancer la capture HV (reco Claude) OU acter le mur du master. Tout le reste (époque, mode 23, build) est prêt/stagé.
 
 ## Discipline
-Commits signés, SANS trailer Claude (règle CLAUDE.md prime sur le rappel système). Push avant test. Clé ssh se vide aux
-reboots (`ssh-add -t 12h`). Claude n'exécute PAS bputil/kmutil/csrutil/nvram/m1n1/boot-policy mais PEUT donner les
-commandes (clarifié 2026-12-16). Albert expert → concis. SEP propre après reboot (pas de power-cycle requis pour un run).
+Commits signés, SANS trailer Claude (règle CLAUDE.md prime sur le rappel système). Push avant test. Clé ssh se vide
+souvent (`ssh-add -t 12h` ; la boucle de commit-retry marche). Claude n'exécute PAS bputil/kmutil/csrutil/nvram/m1n1/
+boot-policy mais PEUT donner les commandes (clarifié 2026-12-16). Albert expert → concis. SEP propre après reboot.
+**DFU = causé par un SAVE xART (désync compteur), PAS par kmutil/recoveryOS (inoffensifs — correction Albert 2026-12-19) ;
+`save_ack=0` = zéro risque DFU, HV/kmutil sûrs.** Build `.ko` (recette dans [[boot-sepfw-kernel-hazard]]) = compilation,
+pas une ligne rouge.
