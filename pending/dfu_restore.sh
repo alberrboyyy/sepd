@@ -20,9 +20,9 @@
 #            d'activation possible (identifiant Apple + mot de passe exigés).
 #
 # AVANT DE LANCER (3 verrous — à confirmer soi-même, le script ne peut pas vérifier) :
-#   1. SAUVEGARDE d'ALARM faite et VÉRIFIÉE (données récupérables). <-- actuellement
-#      illisible : dépôt restic derrière le pool ZFS `latif` (module ZFS pas construit
-#      pour le noyau courant). Faire une sauvegarde fraîche AVANT.
+#   1. SAUVEGARDE d'ALARM faite et VÉRIFIÉE (données récupérables).
+#      (2026-12-10 : faite — ~/mac-dfu/10.12.snap.btrfs.zst (zstd -t OK) + recu/{root,home}.snap,
+#      échantillon sha256 root/home vs root.sha/home.sha : 0 écart.)
 #   2. Identifiant Apple + mot de passe du Mac CONNUS (sinon Verrou d'activation bloque).
 #   3. Accepter que les 4 partitions soient effacées.
 #
