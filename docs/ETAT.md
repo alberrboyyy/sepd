@@ -1,64 +1,69 @@
-# ÉTAT ACTUEL — DÉCISION PRISE : capture HV bit2/media-key (2026-12-19)
+# ÉTAT ACTUEL — bit2 LEVÉ en natif ; dernier verrou = verdict 0x09 « code 1 » (2026-12-20)
 
-Session fraîche : lire ceci + `docs/hypotheses.md` (dernière entrée « EXPÉRIENCE HUMAINE — CAPTURE HV bit2/media-key »)
-+ `docs/public_linux_state.md` §F (procédure 1TR) + le tail de `docs/journal.md`. Ne pas re-dérouler l'historique.
+Session fraîche : lire ceci + le tail de `docs/journal.md` (2026-12-19/20) + `docs/match_code1_diff.md` +
+`docs/match_relay_spec.md` §8 + `docs/bit2_lift_spec.md` §G. Ne pas re-dérouler l'historique.
 
-## Décision (Albert, 2026-12-19) : ON FAIT LE HV
-Tout le hors-ligne est **épuisé**. Le `-11` de `unwrap_media_key` (0x32, mode 23) est **indiscernable hors-ligne**
-(« mur du master » vs « mauvais blob » — 3 reverses 2026-12-19 : keybag conteneur `nx_keylocker` chiffré couche SEP,
-non extractible ; le seul blob media-key clair du disque = tag-7 conteneur-level, pas forcément la per-uid). **Seule
-source des vrais objets courants = le SEP** → capture HV du boot macOS 13.5 courant (qui, lui, réussit le 0x32 et lève
-bit2). HV = observation, **0 SAVE = 0 DFU**. Tranche définitivement : bit2 levé natif → match ouvert ; encore -11 → mur.
+## Où on en est (VU sur matériel, ne pas refaire)
+```
+époque xART servie ........ ✅ 17/12
+catacombe .cat importée ... ✅ 17/12
+image du doigt exploitable  ✅ 17/12
+unwrap_media_key (0x32) ... ✅ 19/12 23:43  (PARAM 0 avec u64 @0x58 = 1 ; -11 = kIOReturnBadArgument, PAS le mur du master)
+bit2 uid 501 levé ......... ✅ 20/12 00:03  (catacombe → 0x32 → 0x71 biolockout → notif 0x11, comme macOS)
+verdict de match 0x09 ..... ❌ TAG 0xff, erreur GT code 1 — IDENTIQUE avec bit2 = 1 (17/12) et bit2 = 0 (20/12)
+```
+⇒ « code 1 = bit2 » est **RÉFUTÉ**. Le refus du match vient d'ailleurs.
 
-## Où on en est (ne pas refaire)
-- **Étape 2 PROUVÉE** (run 17/12) : SEP natif sert l'époque fraîche (0 SAVE), **catacombe `.cat` 0x6d ACK** (uid 501
-  reconnu + notifs), passe capteur + **image doigt 0x07 EXPLOITABLE**. Seul bloqueur = **0x09 TAG 0xff code 1** =
-  **bit2 (lockState uid 501) encore à 1**.
-- **Étape 3 (mode 23)** : `unwrap_media_key` 0x32 rejoué offline → SEP **-11**, bit2 pas levé. `.ko` **f279bf36**
-  (routage write mode 23 OK), `pending/mk23_bit2_probe_go.sh`, corps 0x32 reconstruit offline (gabarit l4 + blob
-  disque @0x64) = le candidat « mauvais blob ».
+## Données courantes (toutes du MÊME boot macOS B_hv, capture HV 2026-12-19 23:12)
+- Époque : `state/store-bhv` (os_uuid 375ac68e, masters 70e938bd/f6d6f5fd). Catacombe : `state/catacomb-bhv`
+  (uid_none d8403efc, uid_501 93004f60, biolockout 22b758ff). Source xART : `state/epoch-20261219-233838`.
+- Capture : `~/hv-capture-bit2/` (hors repo) : `sep.log`, `ool/*_12_A.bin` (requêtes EP 0x12), `ool08/*_08_A.bin`.
+  Jamais les buffers B EP 0x12 (clés en clair possibles).
+- Corps 0x32 : `~/apfs-keybag-20261218-153900/unwrap_media_key_0x32_body.bin` (blob a0ef2dcc = celui que macOS envoie).
+- Pilote : niveau `allow_sks=24`, `.ko` 70c8a2f3 dans `~/kbuild/mk24`, script `pending/mk24_bit2_match_go.sh`
+  (`BIT2_STEPS` : bit0 = 0x32, bit1 = 0x71 ; défaut 3). Éprouvé sur matériel (1 run propre, 0 SAVE, 0 Halt).
+- ⚠️ **Fraîcheur** : tout boot macOS périme époque + catacombe. Ne pas booter macOS sans refaire le trio.
+- m1n1 est boot object du volume macOS 13.5 (kmutil, Albert) ; ALARM se boote par les startup options.
 
-## EN COURS = action ALBERT : la capture HV (méthode kmutil boot-object = L5/L6, éprouvée)
-Procédure complète : `hypotheses.md` (dernière entrée). Clé : le **startup disk détermine le contexte firmware** →
-on cible le **volume macOS 13.5** pour que m1n1 tourne dans le **firmware macOS** (sinon l'invité ne trouve pas son fw).
-**Pas d'ALARM dans la boucle** : le Mac boote le 13.5 → m1n1 proxy ; c'est un **PC host USB-C** qui pilote `run_guest`.
-1. **[MAC] 1TR**, volume 13.5 : `bputil -nkcas <UUID-13.5>` (Permissive + SSV OFF) ; `csrutil disable` ; `nvram boot-args=-v`.
-2. **[MAC, macOS]** `kmutil configure-boot -c <chemin>/m1n1.bin --raw --entry-point 2048 --lowest-virtual-address 0 -v /Volumes/<13.5>` ; **startup disk = 13.5**.
-   (m1n1.bin = `m1n1/build/m1n1.bin`, sha `07b222d1…`, build 06/12 = celui de L5/L6, entry-point **prouvé** ; doit être lisible depuis macOS.)
-3. **[MAC]** rallumer → iBoot (firmware 13.5) → m1n1 proxy. **[HOST PC USB-C]** capture :
-   `SEP_EPS=0x08,0x12 SEP_OOL_EPS=0x08,0x12 SEP_OOL_BYTES=0x8000 SEP_OOL_SPLIT_DIR=1 TRACE_TIMEOUT=1800 LIVE_EPS=0x08 ./tools/boot_and_trace.sh hv-13_5-bit2-mediakey-postdfu`
-4. **[MAC/HV]** login (passcode) + copier `/Library/Catacomb/<UUID 74980DEE>/*.cat` → EFI p8 ; `./tools/stop_capture.sh` ; **arrêt propre macOS**.
-5. **[MAC]** reboot ALARM ; rapatrier la capture (ex. `~/hv-capture-bit2/`).
-Innocuité : HV = observation, **0 SAVE EP 0x13** → aucune capture n'a jamais cassé macOS (L4/L5/L6). bputil/kmutil/csrutil
-= réversibles, jamais brické en L5/L6 ; DFU = filet. Retour arrière flag : `nvram boot-args=` + `csrutil enable` — **jamais Full Security**.
+## PROCHAINES EXPÉRIENCES (dans l'ordre du moins cher au plus cher)
+Chaque run natif exige un **reboot avant** (SEP chargé) ; reboot = Albert.
 
-## APRÈS rapatriement = action CLAUDE (hardware-free), recette exacte
-Le trio doit venir du **MÊME boot B_hv** (0 boot macOS entre la lecture xART/.cat et le serve) :
-1. **Extraire les bodies de REQUÊTE** (sens `>`, buffer **A**) de la capture : `analysis/ool_view.py <capture>/sep.log.ool/`
-   pour repérer les seq EP 0x12 `>` TAG **0x32** (148 o), **0x44**, keybag **0x63** → copier `<seq>_12_A.bin`.
-   ⚠️ **LIGNE ROUGE SECRET** : ne garder QUE les bodies de requête ; **ignorer/effacer** les buffers de réponse EP 0x12
-   (`<`, B) qui peuvent contenir la media-key **en clair**. On rejoue, on n'extrait pas la clé.
-2. **Époque B_hv** : `sudo tools/dump_apfs_ro.py` (RO) → `state/epoch-<B_hv>` ; puis `tools/build_epoch_store.py
-   --catacomb <.cat rapatriées>` → **nouveaux** `state/store` + `state/catacomb` appariés B_hv.
-3. **Re-pointer `pending/mk23_bit2_probe_go.sh`** : `MEDIAKEY_BODY` = le **vrai** 0x32 de B_hv (148 o), mettre à jour
-   `WANT_BODY_SHA` ; `STORE=state/store` (nouveau). SELFTEST vert.
-4. **RUN (classe neuve = GO ALBERT + power-cycle)** : `sudo pending/mk23_bit2_probe_go.sh` (save_ack=0, sans doigt) →
-   lire dmesg lockState uid 501 **T0** (0x15/0x55, bit2=1) vs **T1** (après 0x32).
-   - **bit2 → 0x11** = c'était « mauvais blob » → **bit2 natif ACQUIS** → enchaîner étape match (avec doigt).
-   - **encore -11** = « mur du master » confirmé → acter, pivoter (fallback : tester 0x32 APRÈS load_keybag+fv de B_hv,
-     montés sous l'époque servie — lecture (1) du -11 ; objets dispo dans la même capture).
+1. **`sudo env BIT2_STEPS=2 pending/mk24_bit2_match_go.sh`** (script éprouvé → re-run autonome, mais root = Albert).
+   But : 0x32 ou 0x71, lequel lève bit2 ? (T1 du run 00:03 invalide : 0x71 émis trop tôt.) Doigt facultatif.
+   T2 = 0x11 ⇒ 0x71 suffit ; T2 = 0x55 ⇒ 0x32 requis avant. À corriger au passage : échantillonner T1 AVANT d'admettre 0x71.
 
-## ACQUIS qui tiennent
-- Repo : `pending/`, source `.ko` (allow_sks ≤ 23), outils (`build_epoch_store.py`, `dump_apfs_ro.py`,
-  `build_unwrap_media_key_body.py`, `ool_view.py`, `mount_mac_ro.sh`), `.ko` mode 23 `~/kbuild/mk23` (f279bf36),
-  `.ko` j34 `~/kbuild/j34` (f7aa745a). DTB natif `-sep.dtb` = `~/kbuild/j34/t6001-j314c-sep.dtb` (à refaire par noyau).
-- Protocole : catacombe `.cat` (pas la trace, scellée session = impasse) ; xART fraîcheur = 0 seal entre capture et
-  serve ; bit2 ⇐ media-key boot (0x44/0x32), pas le passcode (FileVault off).
-- UUID catacombe = **74980DEE** (stable hardware, inchangé par DFU). ESP = `/dev/nvme0n1p4` → `/efi` (m1n1 `boot.bin` + `boot.bin.old`).
+2. **Forme du 0x06** (reverseur, `match_relay_spec.md` §8, hypothèse H1) : macOS n'envoie un 0x06 sans jeton que pour
+   l'auto-match, avec flags 0, **`+0x04 = 1`** (postpone) et **uid = 0xffffffff**. Nous : `+0x04 = 0`, uid 501 —
+   combinaison que macOS ne produit jamais. Test : mêmes passe, 2 champs changés dans `build_match_params`
+   (variante A : `+0x04` seul). Variante H2 : flags 0x01 (ForUnlock). Script neuf ⇒ `pending/` + go + doigt.
+   Si un match_info_t revient : suite = opcode `0x0A` applyPostponedMatch (jamais vu en capture).
+
+3. **Bit lockState 0x0200** (analyste, `match_code1_diff.md`, hypothèse A) : sous macOS, 87/87 des 0x09 sont envoyés
+   avec lockState uid = 0x02xx (PARAM 0x02) ; nos runs : 0x0015 puis 0x0011, jamais 0x02. Ce bit apparaît 20-40 ms
+   après `device_state_transition` (EP 0x12 0x18) en fin de chaîne login `load_keybag 0x03 → 0x0d → 0x05 → 0x04 → 0x18`
+   (keybag handle 0xfffffe0b). Test : mk24 puis rejouer cette chaîne depuis `~/hv-capture-bit2/ool/`
+   (000619, 000621, 000624, 000626, 000628), observer `< EP08 TAG01 PARAM 0x02 DATA 0x1f5`, puis la passe.
+   NB : le -11 historique de load_keybag (J29) avait lui aussi @0x58 = 0 → à retester avec @0x58 = 1.
+   Classe EP 0x12 jamais testée sous cette forme ⇒ `pending/` + go. Risque : un SAVE xART → Halt (save_ack=0, sans dégât).
+
+4. **Jeton ACM** (hypothèse B / « D6 ») : 55/55 passes macOS à verdict ont un 0x06 de 0xa7 o avec jeton 16 o ;
+   0/55 sans jeton. A et B sont toujours ensemble dans le corpus → seule l'expérience 3 les sépare.
+   Si 0x02xx obtenu et toujours code 1 ⇒ mur ACM.
+
+5. Annexe pas chère : refaire la passe **sans 0x28** (en 13.5 il n'est jamais dans la passe, 36/36).
+
+## Faits utiles établis le 19-20/12
+- En-tête IPC SKS entièrement reconstructible : 0x04-0x13 = SHA-256 tronqué SANS clé du payload, 0x18 horodatage,
+  0x2c uniqueid process, 0x34 ASID d'audit, 0x38 cdhash, **0x58 = 1 constant**. `source: kext`.
+- macOS n'a JAMAIS reçu de code 1 (87 × 0x09, 87 × TAG 0xfc ; mauvais doigt = uid 0xffffffff). Le code 1 n'est nommé
+  nulle part côté AP (piste faible : errno EPERM).
+- 0x71 LoadBioLockoutRecord : une trame, en-tête A8 (1, 0x69, 0, 0, 0, 0x71, 0x69) + 105 o HRLB, ACK vide.
+- Ligne rouge : la réponse du 0x32 est caviardée à la source par le noyau (longueur + sha8). Reste à faire : même
+  traitement pour `fv_unwrap_vek` (niveaux 19/22). Les 2 fichiers root du run 23:43 (`logs/20261219-234351…`) sont à
+  caviarder/supprimer par Albert.
 
 ## Discipline
-Commits signés, SANS trailer Claude (règle CLAUDE.md prime sur le rappel système). Push avant test. **Clé ssh se vide
-souvent** → `ssh-add -t 12h` ; sans elle `git commit -S` échoue (« No private key found »). Claude n'exécute PAS
-bputil/kmutil/csrutil/nvram/m1n1/boot-policy (= main d'Albert) mais PEUT donner les commandes. Power-cycle = Albert.
-**DFU = causé par un SAVE xART, PAS par kmutil/recoveryOS/HV (inoffensifs) ; `save_ack=0` = zéro risque DFU.** Albert
-expert → concis. Périmètre Claude = **ALARM uniquement** (recovery/host PC = hors d'atteinte).
+Commits signés, SANS trailer Claude (CLAUDE.md prime sur le rappel système). Push avant test. Clé ssh se vide
+souvent (`ssh-add -t 12h`). Claude n'exécute pas bputil/kmutil/csrutil/nvram/m1n1 ; `sudo` lui est bloqué → les runs
+matériel et les lectures disque sont lancés par Albert. Périmètre Claude = ALARM. Sous-agents : aucun modèle imposé.
+DFU = causé par un SAVE xART, jamais par HV/kmutil ; `save_ack=0` = zéro risque.
