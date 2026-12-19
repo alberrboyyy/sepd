@@ -18,15 +18,19 @@ bit2). HV = observation, **0 SAVE = 0 DFU**. Tranche définitivement : bit2 lev�
   (routage write mode 23 OK), `pending/mk23_bit2_probe_go.sh`, corps 0x32 reconstruit offline (gabarit l4 + blob
   disque @0x64) = le candidat « mauvais blob ».
 
-## EN COURS = action ALBERT : la capture HV (voie §B, flag 1TR)
-Procédure complète : `hypotheses.md` (dernière entrée) + `public_linux_state.md` §F. Résumé :
-1. **[MAC]** Asahi = **défaut de boot** (sinon pairing error au 1TR).
-2. **[MAC] 1TR** (power maintenu → Options → Terminal), **volume Asahi** : `csrutil disable` ; `nvram boot-args=-v` ; éteindre.
-3. **[MAC+HOST]** rallumer, fenêtre 5 s, [HOST] ouvre ACM → proxy → capture :
+## EN COURS = action ALBERT : la capture HV (méthode kmutil boot-object = L5/L6, éprouvée)
+Procédure complète : `hypotheses.md` (dernière entrée). Clé : le **startup disk détermine le contexte firmware** →
+on cible le **volume macOS 13.5** pour que m1n1 tourne dans le **firmware macOS** (sinon l'invité ne trouve pas son fw).
+**Pas d'ALARM dans la boucle** : le Mac boote le 13.5 → m1n1 proxy ; c'est un **PC host USB-C** qui pilote `run_guest`.
+1. **[MAC] 1TR**, volume 13.5 : `bputil -nkcas <UUID-13.5>` (Permissive + SSV OFF) ; `csrutil disable` ; `nvram boot-args=-v`.
+2. **[MAC, macOS]** `kmutil configure-boot -c <chemin>/m1n1.bin --raw --entry-point 2048 --lowest-virtual-address 0 -v /Volumes/<13.5>` ; **startup disk = 13.5**.
+   (m1n1.bin = `m1n1/build/m1n1.bin`, sha `07b222d1…`, build 06/12 = celui de L5/L6, entry-point **prouvé** ; doit être lisible depuis macOS.)
+3. **[MAC]** rallumer → iBoot (firmware 13.5) → m1n1 proxy. **[HOST PC USB-C]** capture :
    `SEP_EPS=0x08,0x12 SEP_OOL_EPS=0x08,0x12 SEP_OOL_BYTES=0x8000 SEP_OOL_SPLIT_DIR=1 TRACE_TIMEOUT=1800 LIVE_EPS=0x08 ./tools/boot_and_trace.sh hv-13_5-bit2-mediakey-postdfu`
 4. **[MAC/HV]** login (passcode) + copier `/Library/Catacomb/<UUID 74980DEE>/*.cat` → EFI p8 ; `./tools/stop_capture.sh` ; **arrêt propre macOS**.
-5. **[MAC]** reboot ALARM (ne pas ouvrir le TTY dans les 5 s) ; rapatrier la capture (ex. `~/hv-capture-bit2/`).
-Retour arrière flag : `nvram boot-args=` + `csrutil enable` — **jamais Full Security** (désinstalle m1n1).
+5. **[MAC]** reboot ALARM ; rapatrier la capture (ex. `~/hv-capture-bit2/`).
+Innocuité : HV = observation, **0 SAVE EP 0x13** → aucune capture n'a jamais cassé macOS (L4/L5/L6). bputil/kmutil/csrutil
+= réversibles, jamais brické en L5/L6 ; DFU = filet. Retour arrière flag : `nvram boot-args=` + `csrutil enable` — **jamais Full Security**.
 
 ## APRÈS rapatriement = action CLAUDE (hardware-free), recette exacte
 Le trio doit venir du **MÊME boot B_hv** (0 boot macOS entre la lecture xART/.cat et le serve) :
