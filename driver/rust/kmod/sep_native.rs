@@ -127,6 +127,16 @@
 //! filet que 20 (`save_ack=0` → Halt sur tout SAVE). Rien n'est `vérifié` ; classe d'écriture jamais testée sur matériel
 //! (1er run = go Albert, doigt = Albert, power-cycle = Albert).
 //!
+//! allow_sks=24 (bit2 puis match, `pending/mk24_bit2_match_go.sh`, `docs/hv_bit2_capture_analyse.md` §6.2) : la combinaison
+//! de 21/22 (relais capteur + 2 imports `0x6d` + passe de match, SANS 0x03), mais la chaîne EP 0x12 DIFFÉRÉE est celle de
+//! 23 (getcap, set_env, `unwrap_media_key` 0x32 avec u64 @0x58 = 1 imposé par `check_media_frame`). Jalons journalisés
+//! « BIT2 T0/T1/T2 » (dernière notif lockState uid 501) : T0 après les imports, T1 après la chaîne EP 0x12, T2 après UN
+//! `0x71` LoadBioLockoutRecord (blob `HRLB` 0x69 o, une trame gt, `sbio_gate::check_biolockout`) admis entre la chaîne et
+//! la 1re étape de match. `bit2_steps` (défaut 0) : bit0 = envoyer le 0x32, bit1 = admettre le 0x71 — pour départager
+//! 0x32 vs 0x71 sans rebuild. La réponse du 0x32 (media-key EN CLAIR si PARAM 0) n'est JAMAIS journalisée ni remise à
+//! l'espace utilisateur : seuls longueur, octets non nuls et sha256/8 (`sks_keybag::redact_reply`). Classe 0x71 jamais
+//! émise en natif : 1er run = go Albert, doigt = Albert, power-cycle = Albert.
+//!
 //! Une fois le premier mot envoyé au SEP, le module garde une référence sur lui-même (rmmod → EBUSY) et
 //! un unbind fuit volontairement mailbox, shmem et mapping firmware (le SEP peut encore faire du DMA ;
 //! seul un power-cycle le remet à zéro).
@@ -240,6 +250,10 @@ kernel::module_platform_driver! {
         scrd_acm_uid: u32 {
             default: 0,
             description: "J20-A (allow_sks=12) scrd ContextCreate session UID put in the 12-byte frame (VU acm_token.md §13: CreateCredentialSet reads uid = *(u32 LE); the 8-byte no-UID frame returned SEP error 94). 0 (default) = reuse the uid of the get_capabilities request (our account, e.g. 1000); non-zero = override (e.g. 502 to try the captured-macOS session uid). Only consulted at allow_sks=12.",
+        },
+        bit2_steps: u32 {
+            default: 0,
+            description: "allow_sks=24 only (bit2 then match): bitmask of the two candidate bit2-lifting steps. bit0 = send ONE unwrap_media_key 0x32 on EP 0x12 after getcap/set_env (deferred chain, after the two 0x6d imports); bit1 = admit ONE 0x71 LoadBioLockoutRecord on EP 0x08 (HRLB blob, 0x69 bytes, single gt_packet) after that chain and before the MATCH_SEQUENCE pass. 0 (default) = neither (getcap/set_env only, no 0x71). Values above 3 refused at probe",
         },
     },
 }
@@ -393,6 +407,13 @@ mod drv {
     const SBIO_DUMP_LEN: usize = 0x80;
     const SBIO_DUMP_LIMIT: u32 = 4;
     const SBIO_LOG_LIMIT: u32 = 128;
+    /// DATA des notifications lockState de l'uid 501 (compte enrôlé macOS) sur EP 0x08 (`< TAG 0x01 TYPE t DATA 0x1f5`).
+    const LOCK_UID_501: u32 = 0x1f5;
+    /// Bit « bio gate » de lockState (0x15/0x55 = 1, 0x11 = 0 ; `docs/hv_bit2_capture_analyse.md`).
+    const LOCK_BIT2: u8 = 0x04;
+    /// allow_sks=24 : attente passive après chaque étape candidate avant le jalon T0/T1/T2 (macOS : notif +0.1..12 ms
+    /// après le `> fc 0x71`, 24/24 ; marge large).
+    const BIT2_SETTLE_MS: i64 = 500;
     /// Annonce 0x1d de sbio sur 0x13 : DATA = 'sbi' (24 bits bas), PARAM = 'o' (c12 : `TYPE 0x1d PARAM 0x6f DATA
     /// 0x00736269`). Ouverture précoce (sbio_open=1) dès que son ack (TYPE 0x16) est envoyé, comme macOS (~35 ms).
     const SBIO_ANNOUNCE_DATA: u32 = 0x0073_6269;
@@ -496,7 +517,7 @@ mod drv {
     /// A1 est SANS SAVE). Rien n'est `vérifié`. WRITE CLASS NEVER TESTED ON HARDWARE : 1st run = go Albert, finger =
     /// Albert, power-cycle = Albert.
     fn defer_keystore() -> bool {
-        matches!(param_allow_sks(), 21 | 22 | 23)
+        matches!(param_allow_sks(), 21 | 22 | 23 | 24)
     }
 
     /// J19/J20-A/J21/J22: levels that append a native keybag unlock (change_lock_state A1) after the identity chain
@@ -605,8 +626,31 @@ mod drv {
         *crate::module_parameters::scrd_acm_uid.value_ref()
     }
 
+    /// allow_sks=23 (sonde media-key) et 24 (bit2 puis match) : la chaîne EP 0x12 différée est getcap/set_env/0x32.
     fn mediakey_level() -> bool {
-        matches!(param_allow_sks(), 23)
+        matches!(param_allow_sks(), 23 | 24)
+    }
+
+    /// allow_sks=24 (`pending/mk24_bit2_match_go.sh`, `docs/hv_bit2_capture_analyse.md` §6.2) : relais capteur 2 passes +
+    /// 2 imports 0x6d (T0), PUIS la chaîne différée getcap/set_env/[0x32] (T1), PUIS [0x71 LoadBioLockoutRecord] (T2),
+    /// PUIS la passe MATCH_SEQUENCE. Les deux étapes candidates (0x32, 0x71) sont désactivables par `bit2_steps`.
+    fn bit2_match_level() -> bool {
+        param_allow_sks() == 24
+    }
+
+    /// `bit2_steps` (allow_sks=24) : bit0 = 0x32 unwrap_media_key, bit1 = 0x71 LoadBioLockoutRecord. 0 = aucune.
+    fn param_bit2_steps() -> u32 {
+        *crate::module_parameters::bit2_steps.value_ref()
+    }
+    const BIT2_STEP_MEDIAKEY: u32 = 1;
+    const BIT2_STEP_BIOLOCKOUT: u32 = 2;
+    /// allow_sks=24 : le 0x32 n'est envoyé que si bit0 ; allow_sks=23 l'envoie toujours (comportement inchangé).
+    fn mediakey_step_enabled() -> bool {
+        !bit2_match_level() || param_bit2_steps() & BIT2_STEP_MEDIAKEY != 0
+    }
+    /// allow_sks=24 : le 0x71 n'est admis que si bit1. Aucun autre niveau ne l'admet jamais.
+    fn biolockout_step_enabled() -> bool {
+        bit2_match_level() && param_bit2_steps() & BIT2_STEP_BIOLOCKOUT != 0
     }
 
     /// Raison lisible d'une erreur de `sep-proto`.
@@ -940,6 +984,14 @@ mod drv {
         /// Étape-2 (allow_sbio_match=1) : indice de la prochaine étape admise dans `sbio_gate::MATCH_SEQUENCE`, une
         /// fois l'import catacombe fini (`cat_done >= CATACOMB_IMPORTS`). Reste 0 sans allow_sbio_match.
         match_next: usize,
+        /// allow_sks=24 : le 0x71 LoadBioLockoutRecord (au plus UN, entre la chaîne EP 0x12 différée et la passe de
+        /// match, si `bit2_steps` bit1) a été acquitté.
+        bl_done: bool,
+        /// allow_sks=24 (et journal T0/T1/T2) : TYPE de la dernière notification lockState `< EP 0x08 TAG 0x01` dont
+        /// DATA = uid 501 (0x1f5) ; None tant qu'aucune n'est arrivée. bit2 = TYPE & 0x04.
+        lock501: Option<u8>,
+        /// Nombre de notifications lockState uid 501 reçues (pour dater T0/T1/T2 dans le journal).
+        lock501_n: u32,
         txn: Option<Txn>,
         counter: CounterChecker,
         /// Réponse réassemblée (préallouée à MAX_REPLY au probe) ; `reply` = mot final, en attente de lecture.
@@ -1418,6 +1470,9 @@ mod drv {
                     next: 0,
                     cat_done: 0,
                     match_next: 0,
+                    bl_done: false,
+                    lock501: None,
+                    lock501_n: 0,
                     txn: None,
                     counter: CounterChecker::new(),
                     buf: relay_buf,
@@ -1979,17 +2034,24 @@ mod drv {
             if w.ep == EP_SKS && core.sks_media == MediaPhase::Sent {
                 core.sks_media_rx_after = core.sks_media_rx_after.saturating_add(1);
                 if core.sks_media_reply.is_none() && sks_keybag::is_media_unwrap_reply(&w) {
-                    if let Some(bufs) = self.ks_ool.as_ref() {
-                        let mut snap = [0u8; sks_ipc::OUT_SNAP];
-                        self.read_b8(&bufs[KS_SKS].1, &mut snap);
-                        core.sks_media_snap = snap;
-                    }
-                    core.sks_media_reply = Some(raw);
                     let rw = sks_keybag::reply_word(&w);
+                    // LIGNE ROUGE SECRET : la réponse (PARAM 0) contient la media-key EN CLAIR. Jamais copiée vers
+                    // l'espace utilisateur ni journalisée : seuls longueur, octets non nuls et sha256 tronqué (8 o)
+                    // sortent (`sks_keybag::redact_reply`), dans l'enregistrement /dev/sep_sks ET dans le journal.
+                    let mut sum = sks_keybag::RedactedReply::default();
+                    if let Some(bufs) = self.ks_ool.as_ref() {
+                        let mut tmp = [0u8; sks_keybag::MK_REPLY_MAX];
+                        let n = usize::from(rw.len).min(tmp.len());
+                        self.read_b8(&bufs[KS_SKS].1, &mut tmp[..n]);
+                        sum = sks_keybag::redact_reply(&tmp[..n], usize::from(rw.len));
+                        tmp.fill(0);
+                    }
+                    core.sks_media_snap = sum.encode();
+                    core.sks_media_reply = Some(raw);
                     dev_info!(
                         self.dev,
-                        "sks unwrap_media_key < réponse appariée : TAG {:#04x} TYPE {:#04x} PARAM {} DATA {:#010x} (longueur {:#x}, drapeaux d'appel {:#06x}) : {:#018x}\n",
-                        w.tag, w.ty, rw.status, w.data, rw.len, rw.call_flags, raw
+                        "sks unwrap_media_key < réponse appariée : TAG {:#04x} TYPE {:#04x} PARAM {} DATA {:#010x} (longueur {:#x}, drapeaux d'appel {:#06x}) : {:#018x} ; B12 CAVIARDÉ : {} o lus, {} non nuls, sha256[0..8] {:02x?}\n",
+                        w.tag, w.ty, rw.status, w.data, rw.len, rw.call_flags, raw, sum.len, sum.nonzero, sum.sha8
                     );
                 }
             }
@@ -2059,7 +2121,9 @@ mod drv {
                     core.sbio_alive_msg = true;
                 }
             }
-            if core.sbio_rx <= SBIO_LOG_LIMIT {
+            // Les notifications lockState (TAG 0x01) sont TOUJOURS journalisées (même au-delà de la limite) : ce sont
+            // les lectures T0/T1/T2 de bit2 (allow_sks=21..24).
+            if core.sbio_rx <= SBIO_LOG_LIMIT || w.tag == 0x01 {
                 let what = match w.tag {
                     0x01 => "notification lockState",
                     0x02..=0x04 => "notification TAG 0x02-0x04",
@@ -2085,6 +2149,10 @@ mod drv {
         fn on_relay(&self, core: &mut Core, w: Word, raw: u64) {
             if sbio_gate::is_notification(w.tag) {
                 let r = &mut core.relay;
+                if w.tag == 0x01 && w.data == LOCK_UID_501 {
+                    r.lock501 = Some(w.ty);
+                    r.lock501_n = r.lock501_n.saturating_add(1);
+                }
                 if r.n_notes < NOTE_LEN {
                     r.notes[r.n_notes] = w;
                     r.n_notes += 1;
@@ -3020,7 +3088,8 @@ mod drv {
             //      (`relay.next >= LIMIT_PASS2`), juste assez pour que les notifs lockState uid 501 arrivent sur EP 0x08.
             //      PAS de catacombe, PAS de match, PAS de doigt — la sonde ne fait qu'OBSERVER bit2 à T0 puis T1.
             //    Poll : `cat_done`/`next` sont avancés par le fil sbiod (relay_cmd), pas forcément avec un réveil ciblé.
-            let media = mediakey_level();
+            //    - 24 (bit2 puis match) : comme 21/22, les DEUX imports catacombe (T0 = notif lockState uid 501 attendue).
+            let media = param_allow_sks() == 23;
             let t0 = Instant::<Monotonic>::now();
             loop {
                 let ready = if media {
@@ -3044,7 +3113,13 @@ mod drv {
                     return;
                 }
             }
-            if media {
+            if bit2_match_level() {
+                // Laisser arriver les notifs lockState émises pendant/juste après le 2e 0x6d (macOS : avant son ACK).
+                self.bit2_settle(&mut core, BIT2_SETTLE_MS);
+                self.log_bit2(&core, "T0", "après les 2 imports catacombe 0x6d, AVANT toute op EP 0x12");
+                dev_info!(self.dev, "bit2 (allow_sks=24, bit2_steps={:#x}) : lancement DIFFÉRÉ de la chaîne EP 0x12 (getcap/set_env{})\n",
+                          param_bit2_steps(), if mediakey_step_enabled() { "/unwrap_media_key 0x32" } else { ", 0x32 SAUTÉ" });
+            } else if media {
                 dev_info!(self.dev, "media-key : 2 passes capteur init terminées (next={}, T0 : lockState uid 501 attendu dans le journal) ; lancement DIFFÉRÉ de la chaîne EP 0x12 (getcap/set_env/unwrap_media_key)\n", core.relay.next);
             } else {
                 dev_info!(self.dev, "J32 : {} imports catacombe acquittés (T0 : lockState uid 501 attendu dans le journal) ; lancement DIFFÉRÉ de la chaîne identité+unlock EP 0x12\n", core.relay.cat_done);
@@ -3082,7 +3157,35 @@ mod drv {
                 self.halt(&mut core, "chaîne EP 0x12 différée non terminée : passe de match jamais autorisée", None);
                 return;
             }
-            dev_info!(self.dev, "chaîne EP 0x12 différée terminée (21 : unlock / 22 : import) ; la porte de match est maintenant ouverte\n");
+            if bit2_match_level() {
+                self.bit2_settle(&mut core, BIT2_SETTLE_MS);
+                self.log_bit2(&core, "T1", if mediakey_step_enabled() { "après getcap/set_env/unwrap_media_key 0x32" } else { "après getcap/set_env (0x32 SAUTÉ, bit2_steps bit0=0)" });
+                dev_info!(self.dev, "bit2 : 0x71 LoadBioLockoutRecord {} ; puis passe de match\n", if biolockout_step_enabled() { "ADMIS (une fois, bit2_steps bit1=1)" } else { "NON admis (bit2_steps bit1=0)" });
+            }
+            dev_info!(self.dev, "chaîne EP 0x12 différée terminée (21 : unlock / 22 : import / 23-24 : media-key) ; la porte de match est maintenant ouverte\n");
+        }
+
+        /// Attente passive bornée (`ms`), `core` relâché pendant l'attente : laisse le work journaliser les notifications
+        /// lockState arrivées juste après une étape. N'envoie rien. Sort tôt si l'état n'est plus Running ou sur signal.
+        fn bit2_settle(&self, core: &mut MutexGuard<'_, Core>, ms: i64) {
+            let t0 = Instant::<Monotonic>::now();
+            while t0.elapsed().as_millis() < ms && core.state == State::Running {
+                if let CondVarTimeoutResult::Signal { .. } = self.cv.wait_interruptible_timeout(core, msecs_to_jiffies(SBIO_POLL_MS)) {
+                    return;
+                }
+            }
+        }
+
+        /// allow_sks=24 : jalon de lecture de bit2 (T0/T1/T2) — dernière notif lockState uid 501 reçue à cet instant.
+        fn log_bit2(&self, core: &Core, t: &str, what: &str) {
+            match core.relay.lock501 {
+                Some(ty) => dev_info!(
+                    self.dev,
+                    "BIT2 {} ({}) : lockState uid 501 = TYPE {:#04x} → bit2 = {} ({} notif(s) uid 501 depuis le début)\n",
+                    t, what, ty, u8::from(ty & LOCK_BIT2 != 0), core.relay.lock501_n
+                ),
+                None => dev_info!(self.dev, "BIT2 {} ({}) : AUCUNE notif lockState uid 501 reçue jusqu'ici\n", t, what),
+            }
         }
 
         /// J9a : attend la requête de /dev/sep_sks (KS_REQ_WAIT_MS), la recontrôle, la copie dans A12 (relue), puis
@@ -4033,6 +4136,12 @@ mod drv {
         /// VERBATIM — jamais lue/dérivée. Aucun handle à brancher (pas de load_keybag préalable), aucun 2e op. PARAM 0 =
         /// désenveloppé ; le VRAI signal de bit2 est la notif lockState EP 0x08 à T1 (après cet envoi). CLASSE NEUVE.
         fn sks_mediakey_run(&self, core: &mut MutexGuard<'_, Core>, a12: &Ool, b12: &Ool) -> Result {
+            if !mediakey_step_enabled() {
+                // allow_sks=24, bit2_steps bit0 = 0 : run de contrôle SANS 0x32 (départage 0x32 vs 0x71). Rien envoyé.
+                dev_info!(self.dev, "sks unwrap_media_key : SAUTÉ (allow_sks=24, bit2_steps bit0=0) : rien envoyé à 0x12\n");
+                self.sks_media_finish(core);
+                return Ok(());
+            }
             if !core.se_accepted_ok {
                 dev_info!(self.dev, "sks unwrap_media_key : set_env non ACCEPTÉ : rien envoyé à 0x12 (sonde media-key sans objet)\n");
                 self.sks_media_finish(core);
@@ -4104,16 +4213,19 @@ mod drv {
                     dev_warn!(self.dev, "signal pendant l'écoute d'unwrap_media_key : écoute écourtée\n");
                     break;
                 }
+                // LIGNE ROUGE SECRET : avec PARAM 0, B12 contient la media-key EN CLAIR. On ne journalise JAMAIS son
+                // contenu (pas de dump_ool) — seulement le nombre de mots reçus ; la réponse est résumée (longueur +
+                // sha256 tronqué) par le gestionnaire de réception.
                 if core.sks_media_rx_after != seen && dumps < KS_DUMP_LIMIT {
                     seen = core.sks_media_rx_after;
                     dumps += 1;
-                    self.dump_ool(b12, "B12 après un mot (unwrap_media_key)", "sks ");
+                    dev_info!(self.dev, "sks unwrap_media_key : {} mot(s) 0x12 reçu(s) depuis l'envoi (B12 NON journalisé : secret)\n", seen);
                 }
             }
             if core.state != State::Running {
                 return Err(EIO);
             }
-            self.dump_ool(b12, "B12 en fin d'écoute (unwrap_media_key)", "sks ");
+            let _ = b12;
             self.sks_media_finish(core);
             // T1 : après l'envoi d'unwrap_media_key, la (les) notif(s) lockState uid 501 EP 0x08 journalisée(s) par le
             // relais donnent le verdict bit2 (design doc §20/§39). Marqueur pour comparer T0 (avant) et T1 (ici).
@@ -6177,8 +6289,15 @@ mod drv {
             // Pour 10/17/20, sks_cls est déjà Done (l'unlock a eu lieu AVANT le 0x73) : cette attente ne les concerne pas.
             if defer_keystore() && param_allow_sbio_match() != 0 && core.relay.cat_done >= sbio_gate::CATACOMB_IMPORTS {
                 let t0 = Instant::<Monotonic>::now();
-                // 21 attend `sks_cls == Done` (unlock) ; 22 attend `sks_fv == Done` (import load_keybag+fv_unwrap).
-                while !(if import_level() { core.sks_fv == FvPhase::Done } else { core.sks_cls == ClsPhase::Done }) {
+                // 21 attend `sks_cls == Done` (unlock) ; 22 attend `sks_fv == Done` (import load_keybag+fv_unwrap) ; 24
+                // attend `sks_media == Done` (getcap/set_env/[0x32]) — ce qui ordonne aussi le 0x71 APRÈS T1.
+                while !(if mediakey_level() {
+                    core.sks_media == MediaPhase::Done
+                } else if import_level() {
+                    core.sks_fv == FvPhase::Done
+                } else {
+                    core.sks_cls == ClsPhase::Done
+                }) {
                     if core.state != State::Running {
                         return Err(EIO);
                     }
@@ -6192,9 +6311,25 @@ mod drv {
                     }
                 }
             }
-            let match_mode = param_allow_sbio_match() != 0 && core.relay.cat_done >= sbio_gate::CATACOMB_IMPORTS;
-            let catacomb = !match_mode && param_allow_catacomb() != 0 && core.relay.next >= sbio_gate::LIMIT_PASS2;
-            let gated = if match_mode {
+            // allow_sks=24 : UN 0x71 LoadBioLockoutRecord admis entre la chaîne EP 0x12 différée (attendue ci-dessus) et la
+            // 1re étape de la passe de match, SEULEMENT si bit2_steps bit1 ; hors de cette fenêtre, un 0x71 tombe dans la
+            // porte de match (qui le refuse → Halted). Sans bit1, un 0x71 est refusé ici même (Halted).
+            let bl_window = bit2_match_level()
+                && param_allow_sbio_match() != 0
+                && core.relay.cat_done >= sbio_gate::CATACOMB_IMPORTS
+                && core.relay.match_next == 0
+                && !core.relay.bl_done
+                && op == sbio_gate::OP_LOAD_BIOLOCKOUT;
+            if bl_window && !biolockout_step_enabled() {
+                dev_err!(self.dev, "sbio relais : 0x71 LoadBioLockoutRecord refusé (bit2_steps bit1=0)\n");
+                self.halt(&mut core, "0x71 non autorisé par bit2_steps", None);
+                return Err(EPERM);
+            }
+            let match_mode = !bl_window && param_allow_sbio_match() != 0 && core.relay.cat_done >= sbio_gate::CATACOMB_IMPORTS;
+            let catacomb = !bl_window && !match_mode && param_allow_catacomb() != 0 && core.relay.next >= sbio_gate::LIMIT_PASS2;
+            let gated = if bl_window {
+                sbio_gate::check_biolockout(core.relay.bl_done, op, payload)
+            } else if match_mode {
                 sbio_gate::check_match(core.relay.match_next, op, payload)
             } else if catacomb {
                 sbio_gate::check_catacomb(core.relay.cat_done, op, payload)
@@ -6315,6 +6450,16 @@ mod drv {
             // (On n'utilise PAS cat_done ici : juste après le 2e import cat_done vaut 2 mais ce 0x6d n'est PAS un match.)
             if match_mode {
                 core.relay.match_next += 1;
+            }
+            // allow_sks=24 : 0x71 acquitté (`< fc 0x71` vide) → jalon T2 (la notif lockState, si elle vient, arrive
+            // entre la requête et l'ACK sous macOS ; on laisse encore BIT2_SETTLE_MS pour une notif tardive).
+            if core::ptr::eq(step, &sbio_gate::LOAD_BIOLOCKOUT) {
+                core.relay.bl_done = true;
+                self.bit2_settle(&mut core, BIT2_SETTLE_MS);
+                if core.state != State::Running {
+                    return Err(EIO);
+                }
+                self.log_bit2(&core, "T2", "après 0x71 LoadBioLockoutRecord (ACK reçu), AVANT la passe de match");
             }
             core.relay.reply = Some(t.last);
             core.relay.reply_kind = if t.bio { KIND_BIO_REPLY } else { KIND_REPLY };
@@ -7076,7 +7221,7 @@ mod drv {
                 // J29 (19) / J34 (22) = getcap, set_env, load_keybag (import), fv_unwrap_vek = 4 records (distinct layout from 5/7).
                 5 | 7 | 19 | 22 => 4,
                 // allow_sks=23 (media-key) = getcap, set_env, unwrap_media_key = 3 records.
-                4 | 6 | 23 => 3,
+                4 | 6 | 23 | 24 => 3,
                 3 => 2,
                 _ => 1,
             };
@@ -7098,7 +7243,7 @@ mod drv {
                     10 | 11 | 17 | 20 | 21 => core.sks_cls == ClsPhase::Done,
                     5..=7 | 9 => core.sks_mskb == MskbPhase::Done,
                     4 => core.sks_ndk == NdkPhase::Done,
-                    23 => core.sks_media == MediaPhase::Done,
+                    23 | 24 => core.sks_media == MediaPhase::Done,
                     3 => core.sks_se == SePhase::Done,
                     _ => core.sks_gc == GcPhase::Done,
                 };
@@ -7117,7 +7262,7 @@ mod drv {
                         rec[sks_ipc::OUT_SIZE * 2..sks_ipc::OUT_SIZE * 3].copy_from_slice(&core.mskb_out);
                     }
                     // allow_sks=23 : le 3e enregistrement est unwrap_media_key (media-key).
-                    if param_allow_sks() == 23 {
+                    if mediakey_level() {
                         rec[sks_ipc::OUT_SIZE * 2..sks_ipc::OUT_SIZE * 3].copy_from_slice(&core.media_out);
                     }
                     if records == 4 && import_level() {
@@ -7224,7 +7369,7 @@ mod drv {
                 19 | 22 => true,
                 // allow_sks=23 (media-key): writes getcap (0x64), set_env (0x470), unwrap_media_key (0x94), all phase-routed
                 // through `sks_submit_identity` (like import), so set_env and the 0x32 body are accepted in mode 23.
-                23 => true,
+                23 | 24 => true,
                 _ => false,
             };
             let getcap = n == sks_ipc::GETCAP_LEN && !sks_full_identity();
@@ -7399,6 +7544,8 @@ mod drv {
                                 // moment. Échec de création → le fil du probe n'aura aucune requête : rien envoyé à 0x12.
                                 if param_allow_sks() >= 2 {
                                     let tool = match param_allow_sks() {
+                                        24 => "sks_setenv run --mediakey-file … (allow_sks=24 : catacombe T0, puis getcap/set_env/[0x32 si bit2_steps bit0] T1, puis [0x71 si bit2_steps bit1] T2 via sbiod --upto bit2-match, puis passe de match)",
+                                        23 => "sks_setenv run --mediakey-file … (allow_sks=23 : sonde media-key, getcap/set_env/0x32 après 2 passes capteur)",
                                         22 => "sks_setenv run --enroll-import --lkb-file … --fv-file … (J34 : MÊME passe de match que 21, mais la chaîne EP 0x12 DIFFÉRÉE IMPORTE le vrai keybag/escrow macOS 13.5 — load_keybag + fv_unwrap_vek — au lieu de l'identité ; sepd sert l'époque macOS fraîche L5 ; sbiod --upto match-probe)",
                                         21 => "sks_setenv run --unlock (J32 : MÊME chaîne que 20, mais lancée APRÈS les 2 imports catacombe — sbiod --upto match-probe importe la catacombe AVANT l'unlock ; observer lockState uid 501 T0/T1)",
                                         20 => "sks_setenv run --unlock (J-match : identité + change_lock_state(cible 0), sans secret — MÊME chaîne que 10/17 ; le match suit sur 0x08 via sbiod --upto match-probe)",
@@ -7525,7 +7672,21 @@ mod drv {
             // et SANS catacombe ni porte match (allow_catacomb=0 allow_sbio_match=0). Même garde d'exception que
             // 20/21/22 pour le relais ; bio reste 0.
             let j23mediakey_identity_plus_sensor = param_allow_sks() == 23 && param_allow_relay() && param_sbio_params() == 3;
-            if param_allow_sks() > 23
+            // allow_sks=24 (bit2 puis match, `pending/mk24_bit2_match_go.sh`) : relais capteur + 2 imports catacombe (T0) +
+            // chaîne EP 0x12 différée getcap/set_env/[0x32] (T1) + [UN 0x71] (T2) + passe de match. EXIGE allow_catacomb=1
+            // et allow_sbio_match=1 (sans eux la chaîne différée n'est jamais déclenchée). bit2_steps choisit 0x32/0x71.
+            let j24bit2_identity_plus_sensor = param_allow_sks() == 24
+                && param_allow_relay()
+                && param_sbio_params() == 3
+                && param_sbio_bio() == 0
+                && param_allow_catacomb() == 1
+                && param_allow_sbio_match() == 1;
+            if param_bit2_steps() > (BIT2_STEP_MEDIAKEY | BIT2_STEP_BIOLOCKOUT) || (param_bit2_steps() != 0 && param_allow_sks() != 24) {
+                dev_err!(pdev, "bit2_steps vaut 0..3 et n'est admis qu'avec allow_sks=24 : refus\n");
+                return Err(EINVAL);
+            }
+            if param_allow_sks() > 24
+                || (param_allow_sks() == 24 && !j24bit2_identity_plus_sensor)
                 || (param_allow_sks() == 17 && !j26_identity_plus_sensor)
                 || (param_allow_sks() == 20 && !j20match_identity_plus_sensor)
                 || (param_allow_sks() == 21 && !j32_identity_plus_sensor)
@@ -7535,9 +7696,9 @@ mod drv {
                     && (!param_allow_sbio()
                         || param_sbio_open() != 1
                         || (param_sbio_bio() != 0 && !j18_enroll_probe && !j26_enroll_probe)
-                        || (param_allow_relay() && !j17_identity_plus_sensor && !j26_identity_plus_sensor && !j20match_identity_plus_sensor && !j32_identity_plus_sensor && !j34match_identity_plus_sensor && !j23mediakey_identity_plus_sensor)))
+                        || (param_allow_relay() && !j17_identity_plus_sensor && !j26_identity_plus_sensor && !j20match_identity_plus_sensor && !j32_identity_plus_sensor && !j34match_identity_plus_sensor && !j23mediakey_identity_plus_sensor && !j24bit2_identity_plus_sensor)))
             {
-                dev_err!(pdev, "allow_sks vaut 0..23 ; allow_sks>=1 exige allow_sbio=1, sbio_open=1, allow_sbio_relay=0 (sauf J17 : +allow_sbio_relay=1 allow_sbio_params=3 ; J18 : +allow_sbio_bio=1 ; J26 allow_sks=17 : +allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=2, sonde d'enrôlement sous keybag déverrouillé ; J-match allow_sks=20 : +allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=0 allow_catacomb=1 allow_sbio_match=1, unlock natif PUIS passe de match ; J32 allow_sks=21 : mêmes exigences que 20, mais catacombe PUIS unlock PUIS match ; J34 allow_sks=22 : mêmes exigences que 21, mais IMPORT du vrai keybag/escrow macOS différé PUIS match ; allow_sks=23 (sonde bit2 media-key) : +allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=0 allow_catacomb=0 allow_sbio_match=0, chaîne EP 0x12 différée 0x44/0x32 SANS catacombe ni match ; J19 allow_sks=10/11, J20-A allow_sks=12, J21 phase 1 allow_sks=13, J22 allow_sks=14, J24 allow_sks=15, J25 allow_sks=16, J27 allow_sks=18, J29 allow_sks=19 : relais/bio TOUJOURS interdits) : refus\n");
+                dev_err!(pdev, "allow_sks vaut 0..24 (24 = bit2 puis match : +allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=0 allow_catacomb=1 allow_sbio_match=1) ; allow_sks>=1 exige allow_sbio=1, sbio_open=1, allow_sbio_relay=0 (sauf J17 : +allow_sbio_relay=1 allow_sbio_params=3 ; J18 : +allow_sbio_bio=1 ; J26 allow_sks=17 : +allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=2, sonde d'enrôlement sous keybag déverrouillé ; J-match allow_sks=20 : +allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=0 allow_catacomb=1 allow_sbio_match=1, unlock natif PUIS passe de match ; J32 allow_sks=21 : mêmes exigences que 20, mais catacombe PUIS unlock PUIS match ; J34 allow_sks=22 : mêmes exigences que 21, mais IMPORT du vrai keybag/escrow macOS différé PUIS match ; allow_sks=23 (sonde bit2 media-key) : +allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=0 allow_catacomb=0 allow_sbio_match=0, chaîne EP 0x12 différée 0x44/0x32 SANS catacombe ni match ; J19 allow_sks=10/11, J20-A allow_sks=12, J21 phase 1 allow_sks=13, J22 allow_sks=14, J24 allow_sks=15, J25 allow_sks=16, J27 allow_sks=18, J29 allow_sks=19 : relais/bio TOUJOURS interdits) : refus\n");
                 return Err(EINVAL);
             }
             if (param_allow_xart() && param_allow_boot() == 0)
@@ -7558,7 +7719,7 @@ mod drv {
                     && (param_sbio_params() != 3
                         || !param_allow_relay()
                         || param_sbio_bio() != 0
-                        || (param_allow_sks() != 0 && param_allow_sks() != 20 && param_allow_sks() != 21 && param_allow_sks() != 22)))
+                        || (param_allow_sks() != 0 && param_allow_sks() != 20 && param_allow_sks() != 21 && param_allow_sks() != 22 && param_allow_sks() != 24)))
                 || param_allow_sbio_match() > 1
                 || (param_allow_sbio_match() != 0 && param_allow_catacomb() == 0)
             {

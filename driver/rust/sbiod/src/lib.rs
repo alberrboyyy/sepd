@@ -204,6 +204,11 @@ pub enum Upto {
     /// 0x0b. Needs --calib and --catacomb DIR. REQUIRES A FINGER (Albert). The verdict (uid or 0xffffffff) is the
     /// measurement; a refusal is informative too.
     MatchProbe,
+    /// allow_sks=24 (kernel `bit2_steps`): import the catacomb (T0), then — if a `HRLB` record is given — ONE 0x71
+    /// LoadBioLockoutRecord (blocks in the kernel until the deferred EP 0x12 chain is done = T1; T2 after its ack),
+    /// then the SAME token-less match pass as MatchProbe. Needs --calib, --catacomb DIR, optional --biolockout FILE.
+    /// REQUIRES A FINGER (Albert).
+    Bit2Match,
 }
 
 /// Final result of a run.
@@ -1190,6 +1195,45 @@ pub fn match_probe<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>, imports: &
         Verdict::CatacombImported { n } => n,
         other => return other,
     };
+    match_pass(sep, m, imported)
+}
+
+/// allow_sks=24 — import the catacomb (T0), then OPTIONALLY ONE 0x71 LoadBioLockoutRecord with the `HRLB` record of
+/// the served epoch (structure checked BEFORE anything is sent; the kernel holds the write until the deferred EP 0x12
+/// chain is done, then logs BIT2 T2 after the ack), then the token-less match pass. The 0x71 REQUIRES the empty
+/// `< fc TYPE 0x71` ack (VU macOS 24/24); anything else stops the run (fail-closed, no match).
+pub fn bit2_match<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>, imports: &[Vec<u8>], biolockout: Option<&[u8]>) -> Verdict {
+    if let Some(rec) = biolockout {
+        if let Err(e) = sbio_gate::check_biolockout_record(rec) {
+            return Verdict::Stopped(format!("biolockout : enregistrement HRLB refusé avant envoi ({e})"));
+        }
+    }
+    let imported = match import_catacomb(sep, m.log, imports) {
+        Verdict::CatacombImported { n } => n,
+        other => return other,
+    };
+    match biolockout {
+        Some(rec) => {
+            (m.log)(&format!(
+                "bit2 : 0x71 LoadBioLockoutRecord ({:#x} o, HRLB, corps NON interprété) — le noyau l'émet APRÈS la chaîne EP 0x12 différée (T1)",
+                rec.len()
+            ));
+            let r = match sep.cmd(sbio_gate::OP_LOAD_BIOLOCKOUT, rec) {
+                Ok(r) => r,
+                Err(e) => return Verdict::Stopped(format!("biolockout 0x71 : {e}")),
+            };
+            if !r.is_empty() {
+                return Verdict::Stopped(format!("biolockout 0x71 : ack de {} o (attendu < fc TYPE 0x71 vide)", r.len()));
+            }
+            (m.log)("bit2 : 0x71 ACQUITTÉ (< fc TYPE 0x71 vide) — lire « BIT2 T2 » dans dmesg");
+        }
+        None => (m.log)("bit2 : 0x71 NON émis (pas de --biolockout) — run de contrôle"),
+    }
+    match_pass(sep, m, imported)
+}
+
+/// The token-less match pass proper (after the catacomb import, and for Bit2Match after the optional 0x71).
+fn match_pass<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>, imported: usize) -> Verdict {
     (m.log)(&format!(
         "catacombe importée ({imported} blob(s)) → PASSE DE MATCH token-less (étape 2) ; 0x06 = sonde SANS contexte d'autorisation"
     ));
@@ -1277,7 +1321,19 @@ pub fn match_probe<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>, imports: &
 /// checked first) for `Upto::Calib`; the later steps run only after a loaded patch. `imports` holds the catacomb
 /// blobs for `Upto::ImportCatacomb` (empty otherwise).
 pub fn run<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>, upto: Upto, calib: Option<&[u8]>, imports: &[Vec<u8>]) -> Verdict {
-    if matches!(upto, Upto::Calib | Upto::Pass2 | Upto::EnrollStart | Upto::EnrollProbe(_) | Upto::ImportCatacomb | Upto::MatchProbe) {
+    run_bl(sep, m, upto, calib, imports, None)
+}
+
+/// `run` plus the optional `HRLB` record for `Upto::Bit2Match` (ignored by every other target).
+pub fn run_bl<S: Sensor>(
+    sep: &mut dyn Sep,
+    m: &mut Mesa<'_, S>,
+    upto: Upto,
+    calib: Option<&[u8]>,
+    imports: &[Vec<u8>],
+    biolockout: Option<&[u8]>,
+) -> Verdict {
+    if matches!(upto, Upto::Calib | Upto::Pass2 | Upto::EnrollStart | Upto::EnrollProbe(_) | Upto::ImportCatacomb | Upto::MatchProbe | Upto::Bit2Match) {
         match calib.map(check_calib) {
             Some(Ok(())) => {}
             Some(Err(e)) => return Verdict::Stopped(e),
@@ -1321,6 +1377,9 @@ pub fn run<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>, upto: Upto, calib:
     if upto == Upto::MatchProbe {
         return match_probe(sep, m, imports);
     }
+    if upto == Upto::Bit2Match {
+        return bit2_match(sep, m, imports, biolockout);
+    }
     if let Upto::EnrollProbe(uid) = upto {
         return enroll_probe(sep, m, uid);
     }
@@ -1341,7 +1400,7 @@ pub fn success(upto: Upto, v: &Verdict) -> bool {
         // Both catacomb blobs pushed and acked.
         Upto::ImportCatacomb => matches!(v, Verdict::CatacombImported { n } if *n == sbio_gate::CATACOMB_IMPORTS),
         // The match pass ran to the verdict (whatever it is: match, no-match — both are a successful measurement).
-        Upto::MatchProbe => matches!(v, Verdict::MatchProbe { .. }),
+        Upto::MatchProbe | Upto::Bit2Match => matches!(v, Verdict::MatchProbe { .. }),
     }
 }
 
@@ -1405,6 +1464,69 @@ mod catacomb_tests {
             }
         }
         assert!(matches!(import_catacomb(&mut NoisySep, &mut log, &[small, big]), Verdict::Stopped(_)));
+    }
+
+    fn hrlb() -> Vec<u8> {
+        let mut b = vec![0x33u8; sbio_gate::BIOLOCKOUT_LEN];
+        b[..4].copy_from_slice(&sbio_gate::BIOLOCKOUT_MAGIC);
+        b[4..8].copy_from_slice(&1u32.to_le_bytes());
+        b
+    }
+
+    struct NoSensor;
+    impl Sensor for NoSensor {
+        fn xfer(&mut self, _tx: &[u8], _rx: bool) -> Result<Vec<u8>, String> {
+            Err("pas de capteur (test)".into())
+        }
+        fn power(&mut self, _on: bool) -> Result<(), String> {
+            Ok(())
+        }
+        fn ready(&mut self) -> Option<bool> {
+            None
+        }
+        fn sleep_ms(&mut self, _ms: u64) {}
+        fn now_ms(&mut self) -> u64 {
+            u64::MAX / 2
+        }
+    }
+
+    #[test]
+    fn bit2_match_sends_0x71_after_imports_and_before_the_match() {
+        let small = ltfc(sbio_gate::CATACOMB_UID_NONE, 0xf4);
+        let big = ltfc(0x1f5, 0x9317);
+        let mut log = |_: &str| {};
+        let mut s = NoSensor;
+        // With the record: 0x6d, 0x6d, 0x71 (exact record), then the match pass starts (finger read fails here, no
+        // sensor, so the run stops before any match opcode is sent).
+        let mut sep = AckSep::default();
+        let rec = hrlb();
+        let v = bit2_match(&mut sep, &mut Mesa { s: &mut s, log: &mut log }, &[small.clone(), big.clone()], Some(&rec));
+        assert!(matches!(v, Verdict::Stopped(_)));
+        let ops: Vec<u8> = sep.sent.iter().map(|(o, _)| *o).collect();
+        assert_eq!(ops, vec![0x6d, 0x6d, 0x71]);
+        assert_eq!(sep.sent[2].1, rec);
+        // Without the record: no 0x71 at all.
+        let mut sep = AckSep::default();
+        let _ = bit2_match(&mut sep, &mut Mesa { s: &mut s, log: &mut log }, &[small.clone(), big.clone()], None);
+        assert!(sep.sent.iter().all(|(o, _)| *o == 0x6d));
+        // A malformed record is refused BEFORE anything is sent.
+        let mut sep = AckSep::default();
+        let mut bad = hrlb();
+        bad[0] = 0;
+        assert!(matches!(bit2_match(&mut sep, &mut Mesa { s: &mut s, log: &mut log }, &[small.clone(), big.clone()], Some(&bad)), Verdict::Stopped(_)));
+        assert!(sep.sent.is_empty());
+        // A non-empty ack to 0x71 stops the run before the match.
+        struct Noisy71(Vec<u8>);
+        impl Sep for Noisy71 {
+            fn cmd(&mut self, op: u8, _p: &[u8]) -> Result<Vec<u8>, String> {
+                self.0.push(op);
+                Ok(if op == 0x71 { vec![9] } else { Vec::new() })
+            }
+        }
+        let mut n = Noisy71(Vec::new());
+        let v = bit2_match(&mut n, &mut Mesa { s: &mut s, log: &mut log }, &[small, big], Some(&rec));
+        assert!(matches!(v, Verdict::Stopped(ref e) if e.contains("0x71")));
+        assert_eq!(n.0, vec![0x6d, 0x6d, 0x71]);
     }
 
     #[test]

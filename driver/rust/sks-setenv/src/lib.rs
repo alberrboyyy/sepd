@@ -1190,17 +1190,67 @@ pub fn describe_media_unwrap_verdict(v: &MediaUnwrapVerdict, raw: u64, snap: &[u
             let _ = writeln!(s, "VERDICT sks unwrap_media_key : REFUS ({reason}) mot {raw:#018x}");
         }
     }
-    if !matches!(v, MediaUnwrapVerdict::NotSent) {
-        s.push_str("instantané de B12 (0x80 o) :\n");
-        s.push_str(&dump(snap));
+    // LIGNE ROUGE SECRET : avec PARAM 0, B12 porte la media-key EN CLAIR. Jamais d'octets ici : seulement le résumé
+    // caviardé du noyau (longueur, octets non nuls, sha256/8). Un instantané qui n'est PAS ce résumé n'est pas affiché.
+    if !matches!(v, MediaUnwrapVerdict::NotSent | MediaUnwrapVerdict::Silence) {
+        match sks_keybag::RedactedReply::decode(snap) {
+            Some(r) => {
+                let _ = writeln!(
+                    s,
+                    "réponse B12 CAVIARDÉE : longueur déclarée {:#x}, {:#x} o lus, {} non nuls, sha256[0..8] {}",
+                    r.declared, r.len, r.nonzero, hex(&r.sha8)
+                );
+            }
+            None => s.push_str("réponse B12 NON affichée (instantané non caviardé par le noyau : ancien .ko ? — octets ignorés)\n"),
+        }
     }
     s
+}
+
+/// Remplace, dans l'enregistrement d'outcome unwrap_media_key (`OUT_SIZE` o), tout instantané qui ne serait pas le
+/// résumé caviardé par des zéros, AVANT toute écriture sur disque. Défense en profondeur (le noyau caviarde déjà).
+pub fn sanitize_media_record(rec: &mut [u8]) {
+    if rec.len() < sks_ipc::OUT_SIZE {
+        rec.fill(0);
+        return;
+    }
+    let snap = &mut rec[sks_ipc::OUT_HDR..sks_ipc::OUT_SIZE];
+    match sks_keybag::RedactedReply::decode(snap) {
+        Some(r) => snap.copy_from_slice(&r.encode()),
+        None => snap.fill(0),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use sep_proto::sks_ipc::{encode_outcome, OUT_NOT_SENT, OUT_REPLIED, OUT_SILENCE, OUT_SNAP};
+
+    #[test]
+    fn media_outcome_never_shows_reply_bytes() {
+        let raw = Word::new(0x12, 0xb2, 3, 0, 0x00b4_0000).encode();
+        // Stand-in reply bytes (NOT a key) that must never be printed nor written.
+        let mut secret = [0u8; OUT_SNAP];
+        for (i, x) in secret.iter_mut().enumerate() {
+            *x = 0xc0 ^ i as u8;
+        }
+        // (a) old kernel: raw snapshot in the record -> sanitized to zeros, describe prints no byte.
+        let mut rec = encode_outcome(OUT_REPLIED, raw, &secret);
+        sanitize_media_record(&mut rec);
+        assert!(rec[sks_ipc::OUT_HDR..].iter().all(|&x| x == 0));
+        let (v, r, snap) = media_unwrap_verdict(&rec).unwrap();
+        assert_eq!(v, MediaUnwrapVerdict::Unwrapped);
+        let txt = describe_media_unwrap_verdict(&v, r, &snap);
+        assert!(txt.contains("NON affichée") && !txt.contains("+0x0"));
+        // (b) new kernel: redacted summary kept, printed as length + sha8 only.
+        let sum = sks_keybag::redact_reply(&secret, 0xb4);
+        let mut rec = encode_outcome(OUT_REPLIED, raw, &sum.encode());
+        sanitize_media_record(&mut rec);
+        let (v, r, snap) = media_unwrap_verdict(&rec).unwrap();
+        let txt = describe_media_unwrap_verdict(&v, r, &snap);
+        assert!(txt.contains("CAVIARDÉE") && txt.contains(&hex(&sum.sha8)));
+        assert!(!txt.contains(&hex(&secret[..8])));
+    }
 
     #[test]
     fn requests_build_and_describe() {

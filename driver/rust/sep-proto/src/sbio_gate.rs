@@ -571,6 +571,61 @@ pub fn check_catacomb(done: usize, op: u8, payload: &[u8]) -> Result<&'static St
     Ok(&LOAD_CATACOMB)
 }
 
+// --- LoadBioLockoutRecord 0x71 (kernel allow_sks=24, bit2_steps bit1), docs/hv_bit2_capture_analyse.md ---------
+// macOS boot: after the catacomb import sub-sequence, ONE `> fc TYPE 0x71 DATA 0` whose A8 is a single gt_packet
+// { 1, total 0x69, offset 0, 0, 0, opcode 0x71, len 0x69 } + the 0x69-byte `HRLB` record (magic +0x00, u32 1 +0x04,
+// body opaque). The SEP answers with the empty `< fc TYPE 0x71` ack (B8 header total 0); in 24/24 macOS boots the
+// lockState uid 501 notification 0x11 (bit2 = 0) arrives BETWEEN the request and its ack. Framing VU byte-near in
+// `~/hv-capture-bit2/ool08/000425_08_A.bin` (bit2 capture L395) and `~/hv-capture-l6/sep.log.ool/000435_08_A.bin`
+// (L6 seq 435) — messages.md §LoadCatacomb (+0x1c charge, single fragment). The record is the AP's persisted copy
+// (`.cat` biolockout of the served epoch), NEVER interpreted; the gate pins only magic, version word and length.
+
+/// LoadBioLockoutRecord opcode (`source: kext` name, messages.md table 0x71).
+pub const OP_LOAD_BIOLOCKOUT: u8 = 0x71;
+/// `HRLB` record length: 0x69 in every capture/store seen (L4, L6, bit2, catacomb stores 17/12 and B_hv).
+pub const BIOLOCKOUT_LEN: usize = 0x69;
+pub const BIOLOCKOUT_MAGIC: [u8; 4] = *b"HRLB";
+/// u32 at +0x04 of the AP->SEP record = 1 (VU 13.5 captures/stores; the 0x70 SEP->AP output of C8 carried 2).
+pub const BIOLOCKOUT_VERSION: u32 = 1;
+
+/// The 0x71 relay step: one chunk (no AP->SEP fragmentation), empty ack (bounds (0, 0)).
+pub static LOAD_BIOLOCKOUT: Step = Step {
+    op: OP_LOAD_BIOLOCKOUT,
+    name: "loadBioLockoutRecord",
+    cmd_len: BIOLOCKOUT_LEN,
+    cmd_fixed: None,
+    frag_in: false,
+    reply_min: 0,
+    reply_max: 0,
+};
+
+/// Structure check of an `HRLB` record (magic, version word, exact length). Body never read.
+pub fn check_biolockout_record(payload: &[u8]) -> Result<()> {
+    if payload.len() != BIOLOCKOUT_LEN {
+        return Err(Error::Unexpected("biolockout 0x71: length != 0x69"));
+    }
+    if payload[..4] != BIOLOCKOUT_MAGIC {
+        return Err(Error::BadMagic);
+    }
+    if crate::le_u32(payload, 4)? != BIOLOCKOUT_VERSION {
+        return Err(Error::Unexpected("biolockout 0x71: version word (+0x04) != 1"));
+    }
+    Ok(())
+}
+
+/// Gate of the ONE 0x71 (kernel: allow_sks=24 + bit2_steps bit1, after both catacomb imports and the deferred EP
+/// 0x12 chain, before the first MATCH_SEQUENCE step). `done` = a 0x71 was already acked. Fail-closed.
+pub fn check_biolockout(done: bool, op: u8, payload: &[u8]) -> Result<&'static Step> {
+    if done {
+        return Err(Error::Unexpected("biolockout 0x71: already pushed once"));
+    }
+    if op != OP_LOAD_BIOLOCKOUT {
+        return Err(Error::Unexpected("biolockout gate: only 0x71 is admitted here"));
+    }
+    check_biolockout_record(payload)?;
+    Ok(&LOAD_BIOLOCKOUT)
+}
+
 // --- MATCH probe pass 0x08 (kernel parameter allow_sbio_match=1), docs/match_pass_wire.md ----------------------
 // The decisive étape-2 test: a SINGLE auto-match attempt on the imported catacomb (uid 501), TOKEN-LESS, to read the
 // SEP's verdict. One attempt is enough to measure (a refusal is itself the measurement). Pass, in order (wire sizes
@@ -862,6 +917,42 @@ mod tests {
             p[..f.len()].copy_from_slice(f);
         }
         p
+    }
+
+    #[test]
+    fn biolockout_0x71_framing_matches_capture() {
+        // Stand-in HRLB record (NOT a real one): magic + version 1 + opaque body, 0x69 bytes.
+        let mut rec = [0x5au8; BIOLOCKOUT_LEN];
+        rec[..4].copy_from_slice(&BIOLOCKOUT_MAGIC);
+        rec[4..8].copy_from_slice(&1u32.to_le_bytes());
+        let s = check_biolockout(false, OP_LOAD_BIOLOCKOUT, &rec).unwrap();
+        assert!(core::ptr::eq(s, &LOAD_BIOLOCKOUT));
+        assert!(!s.frag_in && (s.reply_min, s.reply_max) == (0, 0));
+        // A8 header VU in ~/hv-capture-bit2/ool08/000425_08_A.bin and L6 000435_08_A.bin (first 0x1c bytes):
+        // 01 00 00 00 | 69 00 00 00 | 00.. | 00.. | 00.. | 71 00 00 00 | 69 00 00 00, then HRLB at +0x1c.
+        let want: [u8; OOL_HDR] = [
+            1, 0, 0, 0, 0x69, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x71, 0, 0, 0, 0x69, 0, 0, 0,
+        ];
+        let mut out = [0u8; OOL_HDR + MAX_CMD];
+        let n = build_packet(OP_LOAD_BIOLOCKOUT, &rec, &mut out).unwrap();
+        assert_eq!(n, OOL_HDR + 0x69);
+        assert_eq!(&out[..OOL_HDR], &want);
+        assert_eq!(&out[OOL_HDR..OOL_HDR + 4], b"HRLB");
+        // Fail-closed: once, only 0x71, exact length, magic, version.
+        assert!(check_biolockout(true, OP_LOAD_BIOLOCKOUT, &rec).is_err());
+        assert!(check_biolockout(false, OP_LOAD_CATACOMB, &rec).is_err());
+        assert!(check_biolockout(false, OP_LOAD_BIOLOCKOUT, &rec[..0x68]).is_err());
+        let mut bad = rec;
+        bad[0] = b'X';
+        assert!(check_biolockout(false, OP_LOAD_BIOLOCKOUT, &bad).is_err());
+        let mut bad = rec;
+        bad[4] = 2;
+        assert!(check_biolockout(false, OP_LOAD_BIOLOCKOUT, &bad).is_err());
+        // The empty ack header (B8 total 0, opcode 0x71) passes the reply check of the step.
+        let ack = OolHeader { valid: 1, total: 0, offset: 0, ty: 0x71, len: 0 }.to_bytes();
+        assert!(check_fragment(&LOAD_BIOLOCKOUT, &ack, 0, None, 0).is_ok());
+        // The 0x71 is not part of the match pass (the match gate refuses it).
+        assert!(check_match(0, OP_LOAD_BIOLOCKOUT, &rec).is_err());
     }
 
     #[test]

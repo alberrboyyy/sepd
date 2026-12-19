@@ -126,9 +126,19 @@ pub fn describe_verdict(v: &Verdict, raw: u64, snap: &[u8]) -> String {
             );
         }
     }
-    if !matches!(v, Verdict::NotSent | Verdict::Silence) {
-        s.push_str("instantané de B12 (0x80 o) :\n");
-        s.push_str(&dump(snap));
+    // LIGNE ROUGE SECRET (2026-12-19) : l'instantané brut de B12 n'est affiché QUE pour une réponse get_capabilities
+    // validée (aucun secret). Sur tout autre cas (erreur, ou fichier d'outcome d'une autre op passé à `decode`, ex. un
+    // unwrap_media_key dont B12 porte la media-key en clair), seuls longueur et sha256/8 sont affichés.
+    match v {
+        Verdict::Replied { .. } => {
+            s.push_str("instantané de B12 (0x80 o) :\n");
+            s.push_str(&dump(snap));
+        }
+        Verdict::Error { .. } => {
+            let d = sep_proto::hash::sha256(snap);
+            let _ = writeln!(s, "instantané de B12 NON affiché ({} o, sha256[0..8] {})", snap.len(), d[..8].iter().map(|x| format!("{x:02x}")).collect::<String>());
+        }
+        Verdict::NotSent | Verdict::Silence => {}
     }
     s
 }

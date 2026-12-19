@@ -604,14 +604,18 @@ fn build_fv_unwrap(o: &Opts) -> Result<Vec<u8>, String> {
         .map_err(|e| format!("fv_unwrap_vek reconstruction d'en-tête : {e}"))?;
     Ok(b)
 }
-/// allow_sks=23: unwrap_media_key (0x32) body = the 148-byte frame reconstructed offline (gabarit `000431` + the disk
-/// media-key 40 o @0x64), header REBUILT for our session, handle_y @0x58 = `--import-handle` (default 0). Digest
-/// recomputed inside `rebuild_media_header`; the media-key is replayed VERBATIM — never parsed, never committed.
+/// allow_sks=23/24: unwrap_media_key (0x32) body = the 148-byte frame reconstructed offline (gabarit `000431` + the disk
+/// media-key 40 o @0x64), header REBUILT for our session, u64 @0x58 = 1 CONSTANT (`proto_kb::MK_HANDLE_Y`,
+/// `docs/bit2_lift_spec.md` §G, `source: kext` : macOS met 1 en dur ; 0 → -11 kIOReturnBadArgument, VU 2026-12-19).
+/// `--import-handle` n'a plus d'effet sur cette trame. Digest recomputed inside `rebuild_media_header`; the media-key
+/// is replayed VERBATIM — never parsed, never committed.
 fn build_media_unwrap(o: &Opts) -> Result<Vec<u8>, String> {
     let path = o.mediakey_file.as_ref().ok_or_else(|| format!("--mediakey-file manquant (corps unwrap_media_key reconstruit offline) : {USERLAND_HINT}"))?;
     let mut b = read_capture_frame(path, proto_kb::MK_LEN)?;
-    proto_kb::rebuild_media_header(&mut b, &keybag_fields(ts_us(o)?, o.uniqueid, identity_uid(o), o.cdhash), o.handle_y)
+    proto_kb::rebuild_media_header(&mut b, &keybag_fields(ts_us(o)?, o.uniqueid, identity_uid(o), o.cdhash), proto_kb::MK_HANDLE_Y)
         .map_err(|e| format!("unwrap_media_key reconstruction d'en-tête : {e}"))?;
+    // Même porte que le noyau (dont @0x58 == 1), avant toute écriture : fail-closed côté userland aussi.
+    proto_kb::check_media_frame(&b).map_err(|e| format!("unwrap_media_key refusé par la porte (offline) : {e}"))?;
     Ok(b)
 }
 
@@ -1016,8 +1020,8 @@ fn run(o: &Opts) -> Result<i32, String> {
     //       0x08: T0 after the sensor init, T1 after this write). save_ack=0 → Halt on any SAVE.
     if o.mediakey_file.is_some() && se_accepted {
         log(&format!(
-            "media-key : uid {}, handle_y {:#018x} ; unwrap_media_key(REPLAY {:#x} o, {}) — media-key enveloppée rejouée verbatim, en-tête reconstruit",
-            identity_uid(o), o.handle_y, proto_kb::MK_LEN,
+            "media-key : uid {}, u64 @0x58 = {:#018x} (constante §G) ; unwrap_media_key(REPLAY {:#x} o, {}) — media-key enveloppée rejouée verbatim, en-tête reconstruit",
+            identity_uid(o), proto_kb::MK_HANDLE_Y, proto_kb::MK_LEN,
             o.mediakey_file.as_ref().map(|p| p.display().to_string()).unwrap_or_default()
         ));
         let mk_accepted = write_request(&mut f, &mut || build_media_unwrap(o), deadline, "unwrap_media_key")?;
@@ -1128,6 +1132,11 @@ fn run(o: &Opts) -> Result<i32, String> {
     } else {
         "sks_setenv_outcome.bin"
     };
+    // LIGNE ROUGE SECRET : l'enregistrement unwrap_media_key (3e) ne doit porter QUE le résumé caviardé (jamais les octets
+    // de la réponse, qui contient la media-key en clair si PARAM 0). Assaini AVANT l'écriture disque et l'affichage.
+    if o.mediakey_file.is_some() && n >= sks_ipc::OUT_SIZE * 3 {
+        sks_setenv::sanitize_media_record(&mut rec[sks_ipc::OUT_SIZE * 2..sks_ipc::OUT_SIZE * 3]);
+    }
     save(&o.out_dir, outname, &rec[..n]);
     if n < need {
         let mode = if o.enroll_import { 19 } else if o.mediakey_file.is_some() { 23 } else if o.enroll_setpass { 18 } else if o.enroll { 13 } else if o.enroll_nocs { 14 } else if o.enroll_kcwrap { 15 } else if o.enroll_roundtrip { 16 } else if o.enroll_probe { 17 } else if o.acm_context { 12 } else if o.unlock_secret { 11 } else if o.unlock { 10 } else if o.identity { 9 } else if o.keybag { 5 } else if o.loadkeybag { 7 } else if o.nulldkey { 4 } else if o.mskb { 6 } else { 3 };
