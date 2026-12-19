@@ -460,6 +460,27 @@ d'ALARM continue de marcher (juste +5 s et verbose). C'est la voie à privilégi
   (`m1n1-hypervisor`, lue 2026-11-17) liste **13.5 (M1/M2)** **et 14.8.3 (M1→M3)**. À corriger (décision Albert).
 - Aucune contradiction doc↔traces sur ce sujet ; il s'agit d'une évolution de la doc publique.
 
+### F. Re-lecture live 2026-12-19 (post-DFU 17/12) — procédure 1TR confirmée + 2 pièges
+
+Re-lu `tethered-boot` [TB] et `m1n1-user-guide` [UG] aujourd'hui (HTTP 200) pour la capture HV bit2/media-key.
+La voie B (flag recovery, PAS kmutil/boot-object) est **confirmée verbatim** ; `kmutil`/`bputil` ne sont **pas**
+mentionnés pour ce cas. Commandes dans le Terminal de **1TR**, **sur le volume Asahi** :
+`csrutil disable` puis `nvram boot-args=-v` ([TB] forme combinée `csrutil disable && nvram boot-args=-v`, puis
+« shut down the machine »). Entrée 1TR [TB] : machine **éteinte** → **maintenir power** jusqu'à « Loading startup
+options… » → **Options** → identifiants propriétaire → **Utilities → Terminal**. Retour arrière [UG] :
+`nvram boot-args=` puis `csrutil enable` — **jamais Full Security** (désinstalle m1n1).
+- **PIÈGE 1 (nouveau, critique post-DFU)** : [TB] « ensure that m1n1 / Asahi Linux is the **default boot volume** » ;
+  sinon **pairing error** (« the default boot OS does not match the OS you are making the change for »). Le flag est
+  **per-OS** (« doing it for the Asahi/m1n1 volume will not affect any macOS installs »). Post-DFU macOS boote
+  nativement → si macOS est le défaut, le 1TR atteint = recovery **macOS** et le flag Asahi ne prend pas. ⇒ Asahi
+  doit être le **défaut de boot** avant (ou recovery propre à Asahi, cf. `step2.sh` [UG]). Domaine Albert.
+- **PIÈGE 2** : [UG] sur builds récents, **SIP off ET `-v` requis les deux** ; le verbose seul n'ouvre plus le
+  backdoor proxy.
+- Déclenchement inchangé : attente **5 s**, host ouvre un des 2 ACM → proxy (`ttyACM0`=proxy, `ttyACM1`=UART HV) [TB][UG].
+- NON écrit noir sur blanc dans les pages : le cas « m1n1 déjà installé sans kmutil » (décrit le backdoor sur une
+  stage1 release installée par l'installeur = notre cas, mais pas mot pour mot) ; rien de spécifique M1 Max ;
+  `csrutil status` / sortie de 1TR non détaillés.
+
 ---
 
 ## 2026-11-18 — Rejeu xART à travers les boots : viable ou cul-de-sac ? (ré-instruction, sources publiques)
