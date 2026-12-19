@@ -1,12 +1,11 @@
 # Journal des DFU — liste unique
 
 Reconstruit le 2026-12-20 depuis `docs/journal.md` et `docs/RECUPERATION_MAC.md`. Avant cette date, les DFU n'étaient
-notés qu'au fil du journal, sans liste. **6 DFU Restore + 1 Revive. Liste validée par Albert le 2026-12-20.**
+notés qu'au fil du journal, sans liste. **6 DFU. Liste validée par Albert le 2026-12-20.** Procédure : `docs/dfu.md`.
 
 | # | Date | Type | Ce qui s'est passé avant | Cause | Statut de la cause | Source |
 |---|---|---|---|---|---|---|
-| — | ~2026-11-12/15 | Revive | incident « voie C » du 11/11 : rejeu xART au SEP sous m1n1 → macOS, recovery, Startup Options et 1TR en bootloop | désync de l'état scellé du SEP | hypothèse documentée (`incident_voie_c_boot_casse.md`) ; le Revive n'a rien réparé | `RECUPERATION_MAC.md` |
-| 1 | 2026-11-16 | Restore | même incident | idem | idem | journal l.715, `RECUPERATION_MAC.md` |
+| 1 | 2026-11-16 | Restore | incident « voie C » du 11/11 : rejeu xART au SEP sous m1n1 → macOS, recovery, Startup Options et 1TR en bootloop | désync de l'état scellé du SEP | hypothèse documentée (`incident_voie_c_boot_casse.md`) | journal l.715, `RECUPERATION_MAC.md` |
 | 2 | ~2026-11-27 | Restore (macOS 27 encore) | non noté au journal | non notée | DFU **confirmé par Albert (2026-12-20)** ; cause non retrouvée | journal l.4994, Albert |
 | 3 | 2026-12-02 | Revive raté puis réinstall 13.5 | partition recovery cassée (manip d'Albert) ; 1er essai échoué à cause d'usbmuxd | pas le SEP | établie (journal) | journal l.3413, l.3430 |
 | 4 | 2026-12-10 | Restore 13.5 | 09/12 : journée de runs natifs (sondes D2 avec SAVE xART, serve époque K) ; le soir macOS en bootloop | seals natifs acquittés dans la journée (D2 / `save_ack=1` au run de 13:40 « non écarté ») | hypothèse | journal l.4312-4324 |
