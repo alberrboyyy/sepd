@@ -1,0 +1,58 @@
+sks_setenv: cpx-encryption-mode = 0 (/proc/device-tree/defaults/cpx-encryption-mode absent → 0 (comme le kext))
+sks_setenv: /dev/sep_sks ouvert
+sks_setenv: get_capabilities accepté par le noyau après 535 essai(s) EAGAIN
+sks_setenv: écrit /home/albert/Desktop/sep-touchid/logs/20261220-023837_mk28-multipass3-macos-kbchain/sks_getcap_request.bin
+sks_setenv: set_env accepté par le noyau après 0 essai(s) EAGAIN
+sks_setenv: set_env (0x470 o) — mot > EP 0x12 TAG 0x2a TYPE 0x02 PARAM 0 DATA 0x04700000
+sks_setenv:   en-tête v2 ; 0x04 condensé v2 = 989bd2186b673c9166c199dbfdad86dc
+sks_setenv:   état 0 ; u64 1 ; blob 0x40c o : version 1, cpx-encryption-mode 0, mode 4, 0x400 o réservés nuls
+sks_setenv:   horodatage 95583176 µs ; uniqueid 0x0 ; uid 501 ; cdhash 05fe405753166f125559e7c9ac558654f107c7e9 (SHA-1 de l'uniqueid)
+sks_setenv:   +0x000 : 50 00 00 00 98 9b d2 18 6b 67 3c 91 66 c1 99 db
+sks_setenv:   +0x010 : fd ad 86 dc 02 00 00 00 c8 7b b2 05 00 00 00 00
+sks_setenv:   +0x020 : 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+sks_setenv:   +0x030 : 00 00 00 00 f5 01 00 00 05 fe 40 57 53 16 6f 12
+sks_setenv:   +0x040 : 55 59 e7 c9 ac 55 86 54 f1 07 c7 e9 00 00 00 00
+sks_setenv:   +0x050 : 00 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00
+sks_setenv:   +0x060 : 0c 04 00 00 01 00 00 00 00 00 00 00 04 00 00 00
+sks_setenv:   +0x070 .. +0x470 : 0x400 o à zéro (réservé)
+sks_setenv: écrit /home/albert/Desktop/sep-touchid/logs/20261220-023837_mk28-multipass3-macos-kbchain/sks_setenv_request.bin
+sks_setenv: media-key : uid 501, u64 @0x58 = 0x0000000000000001 (constante §G) ; unwrap_media_key(REPLAY 0x94 o, /home/albert/apfs-keybag-20261218-153900/unwrap_media_key_0x32_body.bin) — media-key enveloppée rejouée verbatim, en-tête reconstruit
+sks_setenv: unwrap_media_key accepté par le noyau après 0 essai(s) EAGAIN
+sks_setenv: écrit /home/albert/Desktop/sep-touchid/logs/20261220-023837_mk28-multipass3-macos-kbchain/sks_unwrap_media_key_request.bin
+sks_setenv: chaîne keybag : uid 501, u64 @0x58 = 0x5b95cd8809650017 (valeur macOS de la capture) ; 5 trames rejouées (en-tête reconstruit, corps verbatim, handle @0x60 des 0x0d/0x05 branché par le noyau)
+sks_setenv: chaîne keybag #0 load_keybag (0x03) accepté par le noyau après 38 essai(s) EAGAIN
+sks_setenv: chaîne keybag #0 load_keybag (0x03) : 0x630 o écrits (corps NON affiché, sha256[0..8] du corps @0x60.. 334d50ba8517f6f3)
+sks_setenv: chaîne keybag #1 make_system_keybag (0x0d) accepté par le noyau après 2 essai(s) EAGAIN
+sks_setenv: chaîne keybag #1 make_system_keybag (0x0d) : 0x6c o écrits (corps NON affiché, sha256[0..8] du corps @0x60.. 33b513d7cd8ab484) ; handle macOS @0x60 = 0x1 remplacé par le placeholder 0
+sks_setenv: chaîne keybag #2 unload_keybag (0x05) accepté par le noyau après 2 essai(s) EAGAIN
+sks_setenv: chaîne keybag #2 unload_keybag (0x05) : 0x64 o écrits (corps NON affiché, sha256[0..8] du corps @0x60.. df3f619804a92fdb) ; handle macOS @0x60 = 0x1 remplacé par le placeholder 0
+sks_setenv: chaîne keybag #3 change_lock_state (0x04) accepté par le noyau après 0 essai(s) EAGAIN
+sks_setenv: chaîne keybag #3 change_lock_state (0x04) : 0x6c o écrits (corps NON affiché, sha256[0..8] du corps @0x60.. 474aa9f21ee53368)
+sks_setenv: chaîne keybag #4 device_state_transition (0x18) accepté par le noyau après 1 essai(s) EAGAIN
+sks_setenv: chaîne keybag #4 device_state_transition (0x18) : 0x7c o écrits (corps NON affiché, sha256[0..8] du corps @0x60.. d09f3ef2f6f74d7f)
+sks_setenv: écrit /home/albert/Desktop/sep-touchid/logs/20261220-023837_mk28-multipass3-macos-kbchain/sks_unwrap_media_key_outcome.bin
+VERDICT getcap : RÉPONDU (état 0, theirs 2 → négociée v2, condensé OK) mot 0x006400000001cd12
+VERDICT setenv : ACCEPTÉ (PARAM 0, état 0 ; L 0x50, version d'en-tête 2, condensé OK) mot 0x005800000002aa12
+instantané de B12 (0x80 o) :
+  +0x000 : 50 00 00 00 9a be e6 ab d4 06 95 9d 39 2e 4f 6a
+  +0x010 : c4 30 05 90 02 00 00 00 53 78 11 f4 00 00 00 00
+  +0x020 : 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  +0x030 : 00 00 00 00 f5 01 00 00 05 fe 40 57 53 16 6f 12
+  +0x040 : 55 59 e7 c9 ac 55 86 54 f1 07 c7 e9 00 00 00 00
+  +0x050 : 00 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00
+  +0x060 : 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  +0x070 : 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+VERDICT sks unwrap_media_key : DÉSENVELOPPÉ (PARAM 0 ; le SEP a accepté la media-key disque en session native) mot 0x00b400000003b212
+réponse B12 CAVIARDÉE : longueur déclarée 0xb4, 0xb4 o lus, 115 non nuls, sha256[0..8] ea64bd0da6a57760
+sks_setenv: media-key VERDICT : unwrap_media_key DÉSENVELOPPÉ (PARAM 0) — lire la notif lockState uid 501 EP 0x08 à T1 dans dmesg : bit2 0x15/0x55 → 0x11 = LEVÉ (le verdict bit2 est là, PAS dans ce PARAM)
+VERDICT chaîne keybag #0 load_keybag (0x03) : ACCEPTÉ (PARAM 0) mot 0x005c000000048312
+réponse B12 CAVIARDÉE : longueur déclarée 0x5c, 0x5c o lus, 45 non nuls, sha256[0..8] b44b9dc5aee24247, handle de chaînage 0x00000001
+VERDICT chaîne keybag #1 make_system_keybag (0x0d) : ACCEPTÉ (PARAM 0) mot 0x0058000000058d12
+réponse B12 CAVIARDÉE : longueur déclarée 0x58, 0x58 o lus, 44 non nuls, sha256[0..8] 6cd8fd915dbf3aa3
+VERDICT chaîne keybag #2 unload_keybag (0x05) : ACCEPTÉ (PARAM 0) mot 0x0058000000068512
+réponse B12 CAVIARDÉE : longueur déclarée 0x58, 0x58 o lus, 44 non nuls, sha256[0..8] c1c5f344ea975722
+VERDICT chaîne keybag #3 change_lock_state (0x04) : ACCEPTÉ (PARAM 0) mot 0x0064000000078412
+réponse B12 CAVIARDÉE : longueur déclarée 0x64, 0x64 o lus, 45 non nuls, sha256[0..8] 334353c71155942b
+VERDICT chaîne keybag #4 device_state_transition (0x18) : ACCEPTÉ (PARAM 0) mot 0x0068000000089812
+réponse B12 CAVIARDÉE : longueur déclarée 0x68, 0x68 o lus, 52 non nuls, sha256[0..8] 41e48da752837676
+sks_setenv: chaîne keybag VERDICT : les 5 trames ACCEPTÉES (PARAM 0) — lire « LOCKSTATE T3 » dans dmesg (attendu PARAM 0x02 uid 0x1f5), puis le 0x09
