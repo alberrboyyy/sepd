@@ -1,0 +1,100 @@
+mk28 MULTI-PASSES : match_passes=3 ; fin de passe macOS (0x1f 0x22 [0x0b] 0x70 [0x21 après TAG 0x03]) ; budget de SAVE 20 ; une passe de plus exige lockState uid 501 en 0x02xx sans bit de verrouillage biométrique
+/dev/sep_native prêt (lancer sepd) ; ACK des SAVE : AUTORISÉ (xart_save_policy=2 : époque Linux, chaque SAVE journalisé, 0x09 patient 60 s)
+sbio relais < loadPatch TAG 0xfc fragment 1 : total 0x70ce offset 0x0 long 0x3fe4 (suite demandée)
+sbio relais < loadPatch TAG 0xfd fragment 2 : total 0x70ce offset 0x3fe4 long 0x30ea (complet)
+sbio < TAG 0x01 TYPE 0x15 PARAM 0x00 DATA 0x000001f5 (notification lockState, après le 0x73) : 0x000001f500150108
+sbio < TAG 0x01 TYPE 0x55 PARAM 0x00 DATA 0x000001f5 (notification lockState, après le 0x73) : 0x000001f500550108
+BIT2 T0 (après les 2 imports catacombe 0x6d, AVANT toute op EP 0x12) : lockState uid 501 = TYPE 0x55 PARAM 0x00 (mot 0x0055) → bit2 = 1, bit 0x0200 = 0 (2 notif(s) uid 501 depuis le début)
+sks unwrap_media_key : SAUTÉ (allow_sks=24, bit2_steps bit0=0) : rien envoyé à 0x12
+VERDICT sks unwrap_media_key : NON ENVOYÉ (set_env non ACCEPTÉ, ou requête manquante)
+BIT2 T1 (après getcap/set_env (0x32 SAUTÉ, bit2_steps bit0=0), AVANT d'admettre le 0x71) : lockState uid 501 = TYPE 0x55 PARAM 0x00 (mot 0x0055) → bit2 = 1, bit 0x0200 = 0 (2 notif(s) uid 501 depuis le début)
+bit2 : 0x71 LoadBioLockoutRecord ADMIS (une fois, bit2_steps bit1=1) ; puis passe de match
+chaîne EP 0x12 différée terminée (getcap/set_env/[0x32]) ; mk25 : la passe de match attend encore la chaîne keybag (après le 0x71)
+sbio relais > loadBioLockoutRecord (0x71) : charge 105 o en 1 fragment(s), tête [48, 52, 4c, 42, 01, 00, 00, 00]
+sbio < TAG 0x01 TYPE 0x11 PARAM 0x00 DATA 0x000001f5 (notification lockState, après le 0x73) : 0x000001f500110108
+sbio < TAG 0xfc TYPE 0x71 PARAM 0x00 DATA 0x00000000 (GT, après le 0x73) : 0x000000000071fc08
+sbio relais < loadBioLockoutRecord TAG 0xfc fragment 1 : total 0x0 offset 0x0 long 0x0 (complet)
+BIT2 T2 (après 0x71 LoadBioLockoutRecord (ACK reçu), AVANT la passe de match) : lockState uid 501 = TYPE 0x11 PARAM 0x00 (mot 0x0011) → bit2 = 0, bit 0x0200 = 0 (3 notif(s) uid 501 depuis le début)
+sbio relais : loadBioLockoutRecord (0x71) terminé, réponse 0 o en 1 fragment(s), tête []
+chaîne keybag (mk25) : lancement APRÈS le 0x71 ; 5 trames 0x03 0x0d 0x05 0x04 0x18, TYPE 3..7, arrêt à la 1re PARAM ≠ 0
+sks chaîne keybag #0 load_keybag > EP 0x12 TAG 0x03 TYPE 0x03 PARAM 0x00 DATA 0x06300000 ; A12 = 0x630 o (u64 @0x58 0x5b95cd8809650017, en-tête reconstruit + condensé v2, corps rejoué NON journalisé) ; aucun autre mot vers 0x12
+sks chaîne keybag #0 load_keybag < réponse appariée : TAG 0x83 TYPE 0x03 PARAM 0 DATA 0x005c0000 (longueur 0x5c) : 0x005c000000038312 ; B12 CAVIARDÉ : 92 o lus, 45 non nuls, sha256[0..8] [7d, 14, b8, cf, 44, 62, 7a, ee]
+VERDICT sks chaîne keybag #0 load_keybag (0x03) : ACCEPTÉ (PARAM 0), handle chargé = 0x00000001 (macOS : 1) : 0x005c000000038312
+sks chaîne keybag #1 make_system_keybag > EP 0x12 TAG 0x0d TYPE 0x04 PARAM 0x00 DATA 0x006c0000 ; A12 = 0x6c o (u64 @0x58 0x5b95cd8809650017, handle du 0x03 branché @0x60, en-tête reconstruit + condensé v2, corps rejoué NON journalisé) ; aucun autre mot vers 0x12
+sks chaîne keybag #1 make_system_keybag < réponse appariée : TAG 0x8d TYPE 0x04 PARAM 0 DATA 0x00580000 (longueur 0x58) : 0x0058000000048d12 ; B12 CAVIARDÉ : 88 o lus, 44 non nuls, sha256[0..8] [c6, 7a, b4, 5d, 5b, d3, 3a, 0b]
+VERDICT sks chaîne keybag #1 make_system_keybag (0x0d) : ACCEPTÉ (PARAM 0 ; TAG 0x8d) : 0x0058000000048d12
+sbio < TAG 0x01 TYPE 0x11 PARAM 0x00 DATA 0x000001f5 (notification lockState, après le 0x73) : 0x000001f500110108
+sks chaîne keybag #2 unload_keybag > EP 0x12 TAG 0x05 TYPE 0x05 PARAM 0x00 DATA 0x00640000 ; A12 = 0x64 o (u64 @0x58 0x5b95cd8809650017, handle du 0x03 branché @0x60, en-tête reconstruit + condensé v2, corps rejoué NON journalisé) ; aucun autre mot vers 0x12
+sks chaîne keybag #2 unload_keybag < réponse appariée : TAG 0x85 TYPE 0x05 PARAM 0 DATA 0x00580000 (longueur 0x58) : 0x0058000000058512 ; B12 CAVIARDÉ : 88 o lus, 44 non nuls, sha256[0..8] [60, d3, 15, ce, 0a, a5, 07, c5]
+VERDICT sks chaîne keybag #2 unload_keybag (0x05) : ACCEPTÉ (PARAM 0 ; TAG 0x85) : 0x0058000000058512
+sks chaîne keybag #3 change_lock_state > EP 0x12 TAG 0x04 TYPE 0x06 PARAM 0x00 DATA 0x006c0000 ; A12 = 0x6c o (u64 @0x58 0x5b95cd8809650017, en-tête reconstruit + condensé v2, corps rejoué NON journalisé) ; aucun autre mot vers 0x12
+sks chaîne keybag #3 change_lock_state < réponse appariée : TAG 0x84 TYPE 0x06 PARAM 0 DATA 0x00640000 (longueur 0x64) : 0x0064000000068412 ; B12 CAVIARDÉ : 100 o lus, 45 non nuls, sha256[0..8] [a0, 19, d4, d0, 10, a9, ff, f8]
+VERDICT sks chaîne keybag #3 change_lock_state (0x04) : ACCEPTÉ (PARAM 0 ; TAG 0x84) : 0x0064000000068412
+sks chaîne keybag #4 device_state_transition > EP 0x12 TAG 0x18 TYPE 0x07 PARAM 0x00 DATA 0x007c0000 ; A12 = 0x7c o (u64 @0x58 0x5b95cd8809650017, en-tête reconstruit + condensé v2, corps rejoué NON journalisé) ; aucun autre mot vers 0x12
+sks chaîne keybag #4 device_state_transition < NOTIF déverrouillage TAG 0x00 TYPE 0x01 PARAM 0x00 DATA 0xfffffe0b (handle keybag) : 0xfffffe0b00010012
+sks chaîne keybag #4 device_state_transition < réponse appariée : TAG 0x98 TYPE 0x07 PARAM 0 DATA 0x00680000 (longueur 0x68) : 0x0068000000079812 ; B12 CAVIARDÉ : 104 o lus, 52 non nuls, sha256[0..8] [a0, df, 73, ea, 4b, 3f, ae, 3e]
+VERDICT sks chaîne keybag #4 device_state_transition (0x18) : ACCEPTÉ (PARAM 0 ; TAG 0x98) : 0x0068000000079812
+sbio < TAG 0x01 TYPE 0x28 PARAM 0x02 DATA 0x000001f5 (notification lockState, après le 0x73) : 0x000001f502280108
+FENÊTRE D'ACK OUVERTE : lockState uid 501 = 0x0228 (PARAM 0x02 vu) ; les SAVE xART seront désormais remis au démon et acquittés (xart_save_policy=2)
+LOCKSTATE T3 (après la chaîne keybag, 5/5 trames ACCEPTÉES, notif déverrouillage EP 0x12 VUE) : dernière notif EP 0x08 TAG 0x01 uid 0x1f5 = TYPE 0x28 PARAM 0x02 (mot 0x0228) → bit 0x0200 = 1 (attendu PARAM 0x02), bit2 = 0 ; 5 notif(s) uid 501 depuis le début
+CHAÎNE KEYBAG : TERMINÉE (5 trames ACCEPTÉES) ; la porte de match est maintenant ouverte
+SAVE xART REÇU #1 : seq 23 mot 0xb0cc010359011713 = TAG 0x17 TYPE 0x01 (SAVE master SEP-xART) PARAM 0x59 DATA 0xb0cc0103 ; sélecteur 0x01 (DATA & 0xffff = 0x0103) ; longueur déclarée 857 o ; B13 857 o, sha256[0..8] [1a, aa, 69, fd, 50, 2e, 3f, 53] ; remis au démon (persistance PUIS ACK ; xart_save_policy=2)
+SAVE acquitté #1/20 (compteur scellé avancé)
+SAVE acquitté #1 détail : seq 23 requête 0xb0cc010359011713 = TAG 0x17 TYPE 0x01 sélecteur 0x01 longueur 857 o ; B13 857 o sha256[0..8] [1a, aa, 69, fd, 50, 2e, 3f, 53] ; ACK envoyé 0xb0cc010000001713 (persisté par le démon AVANT l'ACK)
+SAVE xART REÇU #2 : seq 24 mot 0x25d701007f061813 = TAG 0x18 TYPE 0x06 (SAVE locker) PARAM 0x7f DATA 0x25d70100 ; sélecteur 0x01 (DATA & 0xffff = 0x0100) ; longueur déclarée 127 o ; B13 127 o, sha256[0..8] [04, 3d, 4d, e8, 57, 63, 93, 1a] ; remis au démon (persistance PUIS ACK ; xart_save_policy=2)
+SAVE acquitté #2/20 (compteur scellé avancé)
+SAVE acquitté #2 détail : seq 24 requête 0x25d701007f061813 = TAG 0x18 TYPE 0x06 sélecteur 0x01 longueur 127 o ; B13 127 o sha256[0..8] [04, 3d, 4d, e8, 57, 63, 93, 1a] ; ACK envoyé 0x25d7010000001813 (persisté par le démon AVANT l'ACK)
+SAVE xART REÇU #3 : seq 25 mot 0xe398010359011913 = TAG 0x19 TYPE 0x01 (SAVE master SEP-xART) PARAM 0x59 DATA 0xe3980103 ; sélecteur 0x01 (DATA & 0xffff = 0x0103) ; longueur déclarée 857 o ; B13 857 o, sha256[0..8] [9c, 54, 4b, bc, 57, b6, b6, cc] ; remis au démon (persistance PUIS ACK ; xart_save_policy=2)
+SAVE acquitté #3/20 (compteur scellé avancé)
+SAVE acquitté #3 détail : seq 25 requête 0xe398010359011913 = TAG 0x19 TYPE 0x01 sélecteur 0x01 longueur 857 o ; B13 857 o sha256[0..8] [9c, 54, 4b, bc, 57, b6, b6, cc] ; ACK envoyé 0xe398010000001913 (persisté par le démon AVANT l'ACK)
+PASSE 1/3 : 0x23 admis ; lockState uid 501 Some(0228) ; 3 SAVE reçu(s), 3 acquitté(s) jusqu'ici (budget 20)
+sbio relais : 0x09 envoyé, attente du verdict jusqu'à 60000 ms par mot (xart_save_policy=2 ; 3 SAVE acquitté(s) jusqu'ici)
+SAVE xART REÇU #4 : seq 27 mot 0xfea1000472011b13 = TAG 0x1b TYPE 0x01 (SAVE master USER-xART) PARAM 0x72 DATA 0xfea10004 ; sélecteur 0x00 (DATA & 0xffff = 0x0004) ; longueur déclarée 1138 o ; B13 1138 o, sha256[0..8] [33, 6d, 61, 59, 12, d7, 62, d3] ; remis au démon (persistance PUIS ACK ; xart_save_policy=2)
+SAVE acquitté #4/20 (compteur scellé avancé)
+SAVE acquitté #4 détail : seq 27 requête 0xfea1000472011b13 = TAG 0x1b TYPE 0x01 sélecteur 0x00 longueur 1138 o ; B13 1138 o sha256[0..8] [33, 6d, 61, 59, 12, d7, 62, d3] ; ACK envoyé 0xfea1000000001b13 (persisté par le démon AVANT l'ACK)
+PASSE 1/3 : réponse au 0x09 reçue (ligne VERDICT 0x09 suivante) ; depuis le 0x23 de cette passe : 1 SAVE reçu(s), 1 acquitté(s) ; lockState uid 501 Some(0228)
+VERDICT 0x09 : TAG 0xfc longueur 3234 o (match_info_t 0xca2) ; uid +0x00 = 0x000001f5 (MATCH uid 501) ; reste 3230 o sha256[0..8] [67, eb, d1, 6f, be, 55, 5d, 0d] ; lockState uid 501 Some(0228) ; 4 SAVE reçu(s), 4 acquitté(s)
+PASSE 1/3 fin de passe : 0x1f envoyé (mots déjà envoyés : masque 0x01)
+PASSE 1/3 fin de passe : 0x22 envoyé (mots déjà envoyés : masque 0x03)
+PASSE 1/3 fin de passe : 0x0b envoyé (mots déjà envoyés : masque 0x07)
+sbio relais > saveBioLockoutRecord (0x70) : charge 0 o en 1 fragment(s), tête []
+PASSE 1/3 fin de passe : 0x70 envoyé (mots déjà envoyés : masque 0x0f)
+sbio relais : 0x70 SaveBioLockoutRecord APRÈS le verdict (déjà journalisé) ; un échec ici ne change pas le verdict
+SAVE xART REÇU #5 : seq 28 mot 0x9e4a000472011c13 = TAG 0x1c TYPE 0x01 (SAVE master USER-xART) PARAM 0x72 DATA 0x9e4a0004 ; sélecteur 0x00 (DATA & 0xffff = 0x0004) ; longueur déclarée 1138 o ; B13 1138 o, sha256[0..8] [2c, 3a, 0e, 9a, 3b, 8c, 8e, e1] ; remis au démon (persistance PUIS ACK ; xart_save_policy=2)
+SAVE acquitté #5/20 (compteur scellé avancé)
+SAVE acquitté #5 détail : seq 28 requête 0x9e4a000472011c13 = TAG 0x1c TYPE 0x01 sélecteur 0x00 longueur 1138 o ; B13 1138 o sha256[0..8] [2c, 3a, 0e, 9a, 3b, 8c, 8e, e1] ; ACK envoyé 0x9e4a000000001c13 (persisté par le démon AVANT l'ACK)
+sbio < TAG 0xfc TYPE 0x70 PARAM 0x00 DATA 0x00000000 (GT, après le 0x73) : 0x000000000070fc08
+sbio relais : saveBioLockoutRecord (0x70) terminé, réponse 105 o en 1 fragment(s), tête [48, 52, 4c, 42, 01, 00, 00, 00]
+PASSE 1/3 fin de passe : 0x21 envoyé (mots déjà envoyés : masque 0x1f)
+PASSE 2/3 : 0x23 admis ; lockState uid 501 Some(0228) ; 5 SAVE reçu(s), 5 acquitté(s) jusqu'ici (budget 20)
+sbio relais : 0x09 envoyé, attente du verdict jusqu'à 60000 ms par mot (xart_save_policy=2 ; 5 SAVE acquitté(s) jusqu'ici)
+SAVE xART REÇU #6 : seq 29 mot 0x9e33000472011d13 = TAG 0x1d TYPE 0x01 (SAVE master USER-xART) PARAM 0x72 DATA 0x9e330004 ; sélecteur 0x00 (DATA & 0xffff = 0x0004) ; longueur déclarée 1138 o ; B13 1138 o, sha256[0..8] [9a, 20, 13, 3f, d3, ce, 6f, 57] ; remis au démon (persistance PUIS ACK ; xart_save_policy=2)
+SAVE acquitté #6/20 (compteur scellé avancé)
+SAVE acquitté #6 détail : seq 29 requête 0x9e33000472011d13 = TAG 0x1d TYPE 0x01 sélecteur 0x00 longueur 1138 o ; B13 1138 o sha256[0..8] [9a, 20, 13, 3f, d3, ce, 6f, 57] ; ACK envoyé 0x9e33000000001d13 (persisté par le démon AVANT l'ACK)
+PASSE 2/3 : réponse au 0x09 reçue (ligne VERDICT 0x09 suivante) ; depuis le 0x23 de cette passe : 1 SAVE reçu(s), 1 acquitté(s) ; lockState uid 501 Some(0228)
+VERDICT 0x09 : TAG 0xfc longueur 3234 o (match_info_t 0xca2) ; uid +0x00 = 0x000001f5 (MATCH uid 501) ; reste 3230 o sha256[0..8] [a6, cb, 5c, 75, 5a, e0, fe, 95] ; lockState uid 501 Some(0228) ; 6 SAVE reçu(s), 6 acquitté(s)
+PASSE 2/3 fin de passe : 0x1f envoyé (mots déjà envoyés : masque 0x01)
+PASSE 2/3 fin de passe : 0x22 envoyé (mots déjà envoyés : masque 0x03)
+PASSE 2/3 fin de passe : 0x0b envoyé (mots déjà envoyés : masque 0x07)
+sbio relais > saveBioLockoutRecord (0x70) : charge 0 o en 1 fragment(s), tête []
+PASSE 2/3 fin de passe : 0x70 envoyé (mots déjà envoyés : masque 0x0f)
+sbio relais : 0x70 SaveBioLockoutRecord APRÈS le verdict (déjà journalisé) ; un échec ici ne change pas le verdict
+SAVE xART REÇU #7 : seq 30 mot 0x0d51000472011e13 = TAG 0x1e TYPE 0x01 (SAVE master USER-xART) PARAM 0x72 DATA 0x0d510004 ; sélecteur 0x00 (DATA & 0xffff = 0x0004) ; longueur déclarée 1138 o ; B13 1138 o, sha256[0..8] [17, 00, a7, a0, ef, 4b, fc, b0] ; remis au démon (persistance PUIS ACK ; xart_save_policy=2)
+SAVE acquitté #7/20 (compteur scellé avancé)
+SAVE acquitté #7 détail : seq 30 requête 0x0d51000472011e13 = TAG 0x1e TYPE 0x01 sélecteur 0x00 longueur 1138 o ; B13 1138 o sha256[0..8] [17, 00, a7, a0, ef, 4b, fc, b0] ; ACK envoyé 0x0d51000000001e13 (persisté par le démon AVANT l'ACK)
+sbio < TAG 0xfc TYPE 0x70 PARAM 0x00 DATA 0x00000000 (GT, après le 0x73) : 0x000000000070fc08
+sbio relais : saveBioLockoutRecord (0x70) terminé, réponse 105 o en 1 fragment(s), tête [48, 52, 4c, 42, 01, 00, 00, 00]
+PASSE 2/3 fin de passe : 0x21 envoyé (mots déjà envoyés : masque 0x1f)
+PASSE 3/3 : 0x23 admis ; lockState uid 501 Some(0228) ; 7 SAVE reçu(s), 7 acquitté(s) jusqu'ici (budget 20)
+sbio relais : 0x09 envoyé, attente du verdict jusqu'à 60000 ms par mot (xart_save_policy=2 ; 7 SAVE acquitté(s) jusqu'ici)
+PASSE 3/3 : réponse au 0x09 reçue (ligne VERDICT 0x09 suivante) ; depuis le 0x23 de cette passe : 0 SAVE reçu(s), 0 acquitté(s) ; lockState uid 501 Some(0228)
+VERDICT 0x09 : TAG 0xff (erreur GT) longueur 0 o ; code 0x00000191 à OOL +0x10 ; lockState uid 501 Some(0228) ; 7 SAVE reçu(s), 7 acquitté(s)
+PASSE 3/3 fin de passe : 0x1f envoyé (mots déjà envoyés : masque 0x01)
+PASSE 3/3 fin de passe : 0x22 envoyé (mots déjà envoyés : masque 0x03)
+sbio relais > saveBioLockoutRecord (0x70) : charge 0 o en 1 fragment(s), tête []
+PASSE 3/3 fin de passe : 0x70 envoyé (mots déjà envoyés : masque 0x0b)
+sbio relais : 0x70 SaveBioLockoutRecord APRÈS le verdict (déjà journalisé) ; un échec ici ne change pas le verdict
+sbio < TAG 0xfc TYPE 0x70 PARAM 0x00 DATA 0x00000000 (GT, après le 0x73) : 0x000000000070fc08
+sbio relais : saveBioLockoutRecord (0x70) terminé, réponse 105 o en 1 fragment(s), tête [48, 52, 4c, 42, 01, 00, 00, 00]
+PASSE 3/3 : 0x21 NON émis : aucune notification < TAG 0x03 en 2000 ms après le 0x22 (rien envoyé, pas de Halted)
+PASSE 3/3 fin de passe : 0x0b envoyé (mots déjà envoyés : masque 0x0f)
