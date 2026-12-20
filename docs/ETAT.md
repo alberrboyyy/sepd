@@ -10,16 +10,21 @@ match_info_t 0xca2, uid 0x1f5** → `0x70` → nouveau HRLB. 5 SAVE reçus/acqui
 Le « code 1 » était : uid non déverrouillé depuis le boot (bit lockState 0x0200).
 
 ## L'époque a AVANCÉ — ne pas se tromper de store
-- **Store valable = `state/store-linux-20261220-014104`** (scellé, SHA256SUMS sha bd5508bc… ; contient `biolockout_after.bin`).
-  Copie sur le PC : `~/mac-dfu/alarm-extras-20261220/state/` (vérifiée). Ne pas l'éditer, ne pas le perdre.
-- `state/store-bhv` est intact mais **périmé**. Le script refuse de le resservir (sauf `FORCE_FROM_BHV=1`).
+- **Store valable = `state/store-linux-20261220-015441`** (scellé, sha f5b8376c… ; contient `biolockout_after.bin` 6cbf26de).
+  Copie sur le PC : `~/mac-dfu/alarm-extras-20261220/state/` (vérifiée). Chaque run en crée un nouveau : toujours repartir
+  du DERNIER, et le copier sur le PC aussitôt. `store-linux-20261220-014104` et `state/store-bhv` sont périmés.
 - **macOS et l'hyperviseur sont probablement désynchronisés** (non testé). Les retrouver = DFU (`docs/dfu.md`).
-- Run suivant (après reboot) : `sudo env FROM_STORE=/home/albert/Desktop/sep-touchid/state/store-linux-20261220-014104 pending/mk27_save_ack_match_go.sh`
+- Run suivant (après reboot) : `sudo env FROM_STORE=/home/albert/Desktop/sep-touchid/state/store-linux-20261220-015441 pending/mk27_save_ack_match_go.sh`
+
+## Run 2 (01:54, depuis le store Linux) : la chaîne se reproduit, verdict uid 0xffffffff
+Tout repasse sur l'époque avancée : 0x71 avec le HRLB rendu par le 0x70 précédent, chaîne keybag capturée, 5 SAVE, verdict.
+Verdict = pas de match. Cause non établie : image prête 84 ms après l'armement, sans passage par l'état « doigt » (0x13) —
+doigt déjà posé, autre doigt, ou gabarit mis à jour par le SEP après le match de 01:41. 1 refus au compteur (5 ⇒ verrouillage).
 
 ## Prochaines expériences (ordre conseillé)
-1. **Reproductibilité au boot suivant** depuis le store de travail (`FROM_STORE=…`) : la chaîne keybag capturée et la
-   catacombe restent-elles acceptées après l'avance des masters ? le `biolockout_after.bin` passe-t-il au 0x71 ?
-   Script éprouvé → re-run autonome (root = Albert). Chaque run avance encore l'époque : enchaîner les stores.
+1. **Refaire un match positif depuis le store Linux** : bon doigt, posé APRÈS le message « POSE LE DOIGT » (pas avant).
+   Si positif : la reproductibilité complète est acquise. Si négatif encore : suspecter la catacombe (gabarit mis à jour
+   après le 1er match → il faudrait SaveCatacomb 0x6c). Script éprouvé → re-run (root = Albert).
 2. **Contre-épreuve mauvais doigt** : attendu uid 0xffffffff. Une ou deux poses au plus (5 refus ⇒ verrouillage bio 0x0045).
 3. Réduire la séquence au strict nécessaire (0x32 est facultatif ; tester sans), puis penser intégration (démon,
    fprintd/PAM). L'enrôlement d'un doigt reste dépendant de macOS (mur 0x03/ACM).
