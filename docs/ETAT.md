@@ -10,11 +10,14 @@ match_info_t 0xca2, uid 0x1f5** → `0x70` → nouveau HRLB. 5 SAVE reçus/acqui
 Le « code 1 » était : uid non déverrouillé depuis le boot (bit lockState 0x0200).
 
 ## L'époque a AVANCÉ — ne pas se tromper de store
-- **Store valable = `state/store-linux-20261220-020333`** (scellé, sha aa1d3f9c… ; `biolockout_after.bin` 4f89df17).
+- **Store valable = `state/store-linux-20261220-023837`** (scellé, sha 372e14ed… ; copie PC vérifiée).
   Chaque run en crée un nouveau : toujours repartir du DERNIER et le copier aussitôt sur le PC
   (`~/mac-dfu/alarm-extras-20261220/state/`). Les précédents (…-014104, …-015441) et `state/store-bhv` sont périmés.
 - **macOS et l'hyperviseur sont probablement désynchronisés** (non testé). Les retrouver = DFU (`docs/dfu.md`).
-- Run suivant (après reboot) : `sudo env FROM_STORE=/home/albert/Desktop/sep-touchid/state/store-linux-20261220-020333 pending/mk27_save_ack_match_go.sh`
+- Run suivant (après reboot) : `sudo env FROM_STORE=/home/albert/Desktop/sep-touchid/state/store-linux-20261220-023837 pending/mk28_multipass_go.sh`
+
+## mk28 (02:38) : 3 matchs dans la même session, sans reboot ✅
+Fin de passe macOS (`0x1f 0x22 0x0b 0x70 0x21`) + ré-armement capteur `0x41`→repos→`0x40`. Étape 1 du plan du démon validée.
 
 ## Bilan des 3 runs acquittés (3 boots consécutifs, époques chaînées)
 | Run | Source | Doigt | Verdict 0x09 |
