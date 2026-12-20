@@ -16,10 +16,10 @@ Le « code 1 » était : uid non déverrouillé depuis le boot (bit lockState 0x
 - **macOS et l'hyperviseur sont probablement désynchronisés** (non testé). Les retrouver = DFU (`docs/dfu.md`).
 - Run suivant (après reboot) : `sudo env FROM_STORE=/home/albert/Desktop/sep-touchid/state/store-linux-20261220-015441 pending/mk27_save_ack_match_go.sh`
 
-## Run 2 (01:54, depuis le store Linux) : la chaîne se reproduit, verdict uid 0xffffffff
-Tout repasse sur l'époque avancée : 0x71 avec le HRLB rendu par le 0x70 précédent, chaîne keybag capturée, 5 SAVE, verdict.
-Verdict = pas de match. Cause non établie : image prête 84 ms après l'armement, sans passage par l'état « doigt » (0x13) —
-doigt déjà posé, autre doigt, ou gabarit mis à jour par le SEP après le match de 01:41. 1 refus au compteur (5 ⇒ verrouillage).
+## Run 2 (01:54, depuis le store Linux) : chaîne reproduite + contre-épreuve réussie
+Tout repasse sur l'époque avancée (0x71 avec le HRLB du 0x70 précédent, chaîne keybag capturée, 5 SAVE, verdict).
+Albert avait posé un AUTRE doigt : verdict `uid 0xffffffff` = attendu. Doigt enrôlé → 0x1f5, autre doigt → 0xffffffff.
+1 refus au compteur biométrique (5 refus consécutifs ⇒ verrouillage, non déverrouillable sans macOS à ce jour).
 
 ## Prochaines expériences (ordre conseillé)
 1. **Refaire un match positif depuis le store Linux** : bon doigt, posé APRÈS le message « POSE LE DOIGT » (pas avant).

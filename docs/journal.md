@@ -5124,3 +5124,10 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - **Verdict négatif — cause NON établie** : VU dans `sbiod.log`, la capture diffère du run 01:41 : image prête **84 ms** après l'armement et AUCUN passage par l'état capteur 0x13 (run 01:41 : 0x11 pendant 0,63 s → 0x13 → 0x07) ; octet d'état à l'armement `…0e` au lieu de `…0c`. Lecture possible : doigt déjà posé au moment de l'armement (image partielle), ou autre doigt (contre-épreuve). 0x07 dit quand même « image exploitable ». À demander à Albert. Autre hypothèse à garder : gabarit mis à jour par le SEP après le match de 01:41 alors qu'on réimporte l'ancienne catacombe (macOS réécrit les `.cat` ~16 s après un match).
 - Compteur d'échecs : 1 refus enregistré dans le HRLB (5 ⇒ verrouillage bio).
 - Store valable = `state/store-linux-20261220-015441` (scellé, 14 fichiers, sha f5b8376c…), **copié sur le PC** et vérifié. `store-linux-20261220-014104` devient périmé.
+
+## 2026-12-20 ~02:05 — précision d'Albert sur le run 01:54 : c'était un AUTRE doigt → contre-épreuve RÉUSSIE (c, ALARM)
+- Albert a posé volontairement un doigt NON enrôlé au run 01:54. Le verdict `uid 0xffffffff` est donc le résultat attendu.
+- **⇒ VÉRIFIÉ (n=1 de chaque)** : doigt enrôlé → `uid 0x1f5` (01:41) ; doigt non enrôlé → `uid 0xffffffff` (01:54), même séquence, même gabarit, époques consécutives. Le SEP compare réellement ; le match natif n'est pas un artefact du rejeu.
+- L'hypothèse « gabarit mis à jour après le 1er match » n'est plus nécessaire pour expliquer 01:54 ; elle reste non testée (il faut un 2e match POSITIF depuis un store Linux).
+- La capture en 84 ms sans état 0x13 reste une observation à part (doigt déjà posé à l'armement ?), sans conséquence sur le verdict.
+- Compteur d'échecs biométriques : 1 refus depuis le dernier match (voir `docs/hypotheses.md` / captures macOS : après 5 refus, lockState 0x0045 et plus aucun 0x09).
