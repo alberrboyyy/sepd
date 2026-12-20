@@ -653,6 +653,7 @@ impl<S: Sensor> Mesa<'_, S> {
         let t0 = self.s.now_ms();
         let mut last: Option<u8> = None;
         let mut dropped = 0usize;
+        let mut stops = 0usize;
         loop {
             let t = self.s.now_ms() - t0;
             if t >= timeout_ms {
@@ -686,6 +687,17 @@ impl<S: Sensor> Mesa<'_, S> {
                 dropped += 1;
                 (self.log)(&format!("capteur : image surnuméraire n°{dropped} lue et JETÉE ({n} o de transfert, jamais relayée ni journalisée)"));
                 last = None;
+                continue;
+            }
+            // mk30 (run 04:06, passe 15) : doigt levé pendant la lecture de l'image surnuméraire → le capteur se
+            // RÉARME (0x11, balayage) au lieu d'aller au repos, puis capture tout nouveau contact. 0x30 = arrêt du
+            // balayage, repos immédiat (VU ×4 sous macOS, trame d'arrêt après le résultat en C20).
+            if state == Some(sensor::ST_SCANNING) && stops < REST_MAX_STOPS {
+                stops += 1;
+                (self.log)(&format!("capteur réarmé (0x11) après la fin de capture → trame d'arrêt {} (n°{stops})", hex(&sensor::CMD_STOP_SCAN)));
+                self.s.xfer(&sensor::CMD_STOP_SCAN, false).map_err(|e| format!("SPI arrêt du balayage : {e}"))?;
+                last = None;
+                self.s.sleep_ms(20);
                 continue;
             }
             if state == Some(sensor::ST_IDLE) {
@@ -1414,6 +1426,8 @@ pub const MAX_REFUS_CEIL: u32 = 4;
 pub const REST_TIMEOUT_MS: u64 = 20_000;
 /// Pending images read and dropped at most while waiting for the sensor to idle (macOS: up to 10 per pose).
 pub const REST_MAX_DROPPED: usize = 16;
+/// mk30 : trames d'arrêt 0x30 au plus, si le capteur se réarme (0x11) pendant le retour au repos.
+pub const REST_MAX_STOPS: usize = 3;
 
 /// What one pass of the loop gave.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2247,10 +2261,12 @@ mod multipass_tests {
         frames: Vec<u8>,
         stuck: bool,
         no_finger: bool,
+        /// mk30 : après 0x41 le capteur se RÉARME (0x11) au lieu d'attendre le lever (run 04:06, passe 15).
+        rearm: bool,
     }
     impl PoseSensor {
         fn new() -> Self {
-            PoseSensor { state: 0x00, polls: 0, t: 0, frames: Vec::new(), stuck: false, no_finger: false }
+            PoseSensor { state: 0x00, polls: 0, t: 0, frames: Vec::new(), stuck: false, no_finger: false, rearm: false }
         }
     }
     impl Sensor for PoseSensor {
@@ -2283,6 +2299,10 @@ mod multipass_tests {
                     self.polls = 0;
                     self.state = match op {
                         0x40 => 0x11,
+                        0x41 if self.rearm => {
+                            self.no_finger = true;
+                            0x11
+                        }
                         0x41 => 0x10,
                         _ => 0x00,
                     };
@@ -2728,6 +2748,21 @@ mod multipass_tests {
         assert_eq!(req(&mut sep, &mut sensor, &mut st, None).0, Outcome::Match);
         assert_eq!(req(&mut sep, &mut sensor, &mut st, None).0, Outcome::Unavailable);
         assert_eq!(sep.n09, 1);
+    }
+
+    #[test]
+    fn rest_stops_a_sensor_that_rearmed_after_the_end_of_capture() {
+        let mut sensor = PoseSensor::new();
+        sensor.rearm = true;
+        let mut lines: Vec<String> = Vec::new();
+        let r = {
+            let mut log = |s: &str| lines.push(s.to_string());
+            let mut m = Mesa { s: &mut sensor, log: &mut log };
+            m.rest_after_pose(SensorStop::EndCapture41, 20_000)
+        };
+        assert_eq!(r, Ok(()));
+        assert_eq!(sensor.frames, vec![0x41, 0x30]);
+        assert_eq!(sensor.state, 0x00);
     }
 
     #[test]
