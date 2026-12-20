@@ -27,20 +27,35 @@ protocole). Le repo est sur GitHub ; pousser avant.
 
 ## 1. Image LUKS à froid vers le PC (depuis Fedora)
 
-« À froid » = ALARM **n'est pas démarré** : on boote **Fedora** (partition `fedora`) pour que la partition LUKS
-d'ALARM (`/dev/nvme0n1p5`, étiquette `alarm-luks`, UUID LUKS `123dfd25-0a64-4837-87fe-ec02441992da`) ne soit ni
-ouverte ni montée. L'image est alors cohérente à l'octet près.
+Méthode **[VU]** le 2026-12-17 (notes complètes côté PC : `~/mac-dfu/alarm-copy-NOTES-PC.md`). On ne copie pas les
+150 Go de la partition : on **réduit le btrfs**, puis on copie seulement le début de p5 (en-tête LUKS + données).
 
-1. Dans ALARM : `git push`, arrêt propre. Démarrer Fedora (startup options).
-2. **[À VALIDER]** Depuis Fedora, vérifier que p5 n'est pas ouverte (`lsblk` : pas de `cryptroot` sous p5), puis :
+Repères : partition `/dev/nvme0n1p5` (« alarm-luks », 150 000 001 024 o, UUID LUKS `1612c7e5-7bd0-4f21-99b4-a1f448b2420d`),
+données LUKS à partir de 16 MiB. Le reste de la partition est du chiffré sans contenu : inutile de le copier.
+
+1. **Dans ALARM** : `git push`. Dupliquer hors du Mac ce qui n'est pas dans git et qu'on veut garder à part
+   (`state/`, `~/hv-capture-bit2/`) — c'est aussi dans l'image, mais une copie à part évite de dépendre d'elle.
+2. **Dans ALARM, réduire le btrfs** (Albert, sudo) à une taille N au-dessus de l'espace utilisé, avec de la marge :
    ```bash
-   sudo dd if=/dev/nvme0n1p5 bs=4M status=progress | ssh albert@<PC> 'cat > ~/mac-dfu/alarm_p5.img'
-   sudo sha256sum /dev/nvme0n1p5          # sur le Mac (Fedora)
-   sha256sum ~/mac-dfu/alarm_p5.img       # sur le PC
+   sudo btrfs filesystem usage /            # utilisé / alloué
+   sudo btrfs filesystem resize 50G /       # exemple pour ~42 Go utilisés ; si refus : btrfs balance puis réessayer
    ```
-   Les deux sha256 doivent être identiques. Noter la taille exacte de p5 en octets (`blockdev --getsize64`) : la
-   partition recréée après le DFU doit faire **au moins** cette taille.
-3. **[VU]** Chaîne « image bloc de p5 → restauration → ALARM reboote » éprouvée le 2026-11-17 (`alarm_p5.img`).
+   Taille à copier = 16 MiB + N, arrondie au-dessus. Exemple N = 50 GiB → `count=51500` (51 500 MiB = 54 001 664 000 o).
+3. Arrêt propre, démarrer **Fedora** (LUKS d'ALARM fermée : `lsblk /dev/nvme0n1p5` sans enfant).
+4. **Transfert par Wi-Fi avec `nc`** (seule voie qui marche sous Asahi : USB gadget et Thunderbolt échouent).
+   Débit mesuré : ~54 Mo/s, soit ~15 min pour 47 Go.
+   - PC (récepteur, une seule connexion, jamais de sonde) : `~/mac-dfu/recv_alarm.sh`, après y avoir mis l'IP du
+     Mac sous Fedora, le nom de l'image et la taille attendue.
+   - Mac / Fedora (serveur) :
+     ```bash
+     sudo dd if=/dev/nvme0n1p5 bs=1M count=<COUNT> iflag=fullblock status=progress \
+       | tee >(sha256sum > ~/alarm-src.sha256) | nc -l --send-only 5000
+     ```
+5. **Les sha256 doivent être identiques** (`~/alarm-src.sha256` sur le Mac, `alarm-p5.recv.sha256` sur le PC), et la
+   taille reçue exactement `COUNT × 1 048 576`. Écrire le `.sha256` à côté de l'image.
+6. Si on ne fait finalement pas de DFU : de retour sous ALARM, `sudo btrfs filesystem resize max /`.
+
+Plus rapide si on en a un : adaptateur Ethernet USB-C sur le Mac.
 
 ## 2. Vérifications avant de lancer (les « sha bons »)
 
@@ -78,12 +93,18 @@ périme l'époque capturée.
 2. **Albert** : libérer de l'espace et installer Asahi en **« UEFI only »** (option 5 de l'installeur : m1n1 + U-Boot +
    une ESP neuve, sans OS). **[VU]** 2026-11-17.
 3. **Albert** : créer la partition Linux dans l'espace libre, de taille ≥ celle de l'image. (Partitionnement.)
-4. **`dd` de l'image sur la partition neuve** — Claude ou Albert, cible **vide** vérifiée avant :
-   **[À VALIDER]** depuis un Linux démarré en tethered ou depuis le PC selon le montage du moment :
+4. **Recopier l'image sur la partition neuve** — **[VU]** 2026-12-17, sous **macOS** (où le Thunderbolt marche) par
+   **Thunderbolt Bridge** (Mac `bridge0` 10.45.0.2/24, PC `thunderbolt0` 10.45.0.1/24, MTU 9000 ; ~568 Mo/s) :
    ```bash
-   ssh albert@<PC> 'cat ~/mac-dfu/alarm_p5.img' | sudo dd of=/dev/nvme0n1pN bs=4M status=progress
-   sudo sha256sum /dev/nvme0n1pN    # si la partition a exactement la taille de l'image
+   # PC
+   dd if=alarm-p5-<N>MiB.img bs=4M status=progress | nc -N 10.45.0.2 9000
+   # Mac (macOS, Albert, sudo) — partition Linux neuve et vide, vérifiée avant
+   nc -l 9000 | sudo dd of=/dev/rdisk0sNN bs=4m
    ```
+   Contrôle : sha256 des `<N>` premiers MiB de la partition = sha256 de l'image. Claude peut lancer ce `dd`
+   uniquement vers une partition fraîchement créée et vide (règle `dd` de CLAUDE.md).
+   Puis, depuis un Linux : `cryptsetup open` → `cryptsetup resize` → `btrfs filesystem resize max` pour retrouver
+   toute la partition.
 5. **[VU]** Recâbler le boot d'ALARM : `tools/tethered_boot.sh alarm` (noyau envoyé par USB depuis le PC), puis dans
    l'ALARM restauré `pending/recable_boot_image.sh` (corrige l'UUID de l'ESP dans fstab, `grub-install --removable`,
    `grub-mkconfig`, `update-m1n1`). Lancé par Albert (il écrit sur l'ESP et touche m1n1).
