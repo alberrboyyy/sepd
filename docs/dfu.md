@@ -44,8 +44,8 @@ données LUKS à partir de 16 MiB. Le reste de la partition est du chiffré sans
 3. Arrêt propre, démarrer **Fedora** (LUKS d'ALARM fermée : `lsblk /dev/nvme0n1p5` sans enfant).
 4. **Transfert par Wi-Fi avec `nc`** (seule voie qui marche sous Asahi : USB gadget et Thunderbolt échouent).
    Débit mesuré : ~54 Mo/s, soit ~15 min pour 47 Go.
-   - PC (récepteur, une seule connexion, jamais de sonde) : `~/mac-dfu/recv_alarm.sh`, après y avoir mis l'IP du
-     Mac sous Fedora, le nom de l'image et la taille attendue.
+   - PC (récepteur, une seule connexion, jamais de sonde) : `~/mac-dfu/recv_alarm2.sh <IP-du-Mac> <COUNT>`
+     (créé le 2026-12-20 ; vérifie la place, refuse d'écraser, écrit l'image datée et son `.sha256`).
    - Mac / Fedora (serveur) :
      ```bash
      sudo dd if=/dev/nvme0n1p5 bs=1M count=<COUNT> iflag=fullblock status=progress \
