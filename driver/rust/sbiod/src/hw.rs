@@ -2,7 +2,7 @@
 //! (gpio0 = `39b028000.pinctrl`). ioctl numbers and struct layouts are the Linux uapi ones (`linux/spi/spidev.h`,
 //! `linux/gpio.h` v2), checked against the headers with a C program on the PC (sizes 32 / 592 / 68 / 16).
 //! Nothing here is used by the offline tests.
-use crate::{RawWord, SepEvent, Sensor, Sep, StartReply};
+use crate::{CmdErr, RawWord, SepEvent, Sensor, Sep, StartReply};
 use sep_proto::sbio_gate::{self, EvtHdr, CMD_MAX, EVT_MAX, KIND_BIO_REPLY, KIND_NOTIFY, KIND_REPLY, KIND_SPONT, OP_ENROLL_START};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -226,6 +226,10 @@ pub struct SepDev<'a> {
     pub rx: Option<Receiver<Result<Vec<u8>, String>>>,
     /// mk27: where the HRLB record of the post-verdict 0x70 is written (must not exist yet).
     pub biolockout_out: Option<PathBuf>,
+    /// mk28: HRLB records written so far by THIS run (the 2nd and later replace the file atomically).
+    pub biolockout_written: u32,
+    /// mk28: lockState word of the last TAG 0x01 notification for uid 0x1f5.
+    pub lock501: Option<u16>,
 }
 
 fn raw(h: &EvtHdr, p: &[u8]) -> RawWord {
@@ -306,30 +310,68 @@ impl Sep for SepDev<'_> {
 
     fn keep_biolockout(&mut self, rec: &[u8]) -> Result<String, String> {
         let p = self.biolockout_out.as_ref().ok_or("aucun fichier de sortie (--biolockout-out absent)")?;
-        // create_new: never overwrites; the record is durable before the line is logged.
-        let mut f = OpenOptions::new().write(true).create_new(true).open(p).map_err(|e| format!("{} : {e}", p.display()))?;
-        f.write_all(rec).and_then(|()| f.sync_all()).map_err(|e| format!("{} : {e}", p.display()))?;
-        Ok(p.display().to_string())
+        if self.biolockout_written == 0 {
+            // create_new: never overwrites a file this run did not write; durable before the line is logged.
+            let mut f = OpenOptions::new().write(true).create_new(true).open(p).map_err(|e| format!("{} : {e}", p.display()))?;
+            f.write_all(rec).and_then(|()| f.sync_all()).map_err(|e| format!("{} : {e}", p.display()))?;
+        } else {
+            // mk28: one 0x70 per pass. The LATEST record replaces the one this run wrote for the previous pass:
+            // temp file + fsync + rename + fsync of the directory, so the file is always one complete record.
+            let tmp = p.with_extension("bin.tmp");
+            let mut f = OpenOptions::new().write(true).create_new(true).open(&tmp).map_err(|e| format!("{} : {e}", tmp.display()))?;
+            f.write_all(rec).and_then(|()| f.sync_all()).map_err(|e| format!("{} : {e}", tmp.display()))?;
+            fs::rename(&tmp, p).map_err(|e| format!("{} → {} : {e}", tmp.display(), p.display()))?;
+            if let Some(d) = p.parent() {
+                File::open(d).and_then(|d| d.sync_all()).map_err(|e| format!("fsync {} : {e}", d.display()))?;
+            }
+        }
+        self.biolockout_written += 1;
+        Ok(format!("{} (enregistrement n°{} de ce run{})", p.display(), self.biolockout_written, if self.biolockout_written > 1 { ", remplace le précédent" } else { "" }))
+    }
+
+    fn last_lock(&self) -> Option<u16> {
+        self.lock501
     }
 
     fn cmd(&mut self, op: u8, payload: &[u8]) -> Result<Vec<u8>, String> {
+        self.cmd_x(op, payload).map_err(|e| match e {
+            CmdErr::NotSent(e) | CmdErr::Fatal(e) => e,
+        })
+    }
+
+    fn cmd_x(&mut self, op: u8, payload: &[u8]) -> Result<Vec<u8>, CmdErr> {
         let mut rec = vec![0u8; CMD_MAX];
-        let n = sbio_gate::encode_cmd(op, payload, &mut rec).map_err(|e| e.to_string())?;
-        self.f.write_all(&rec[..n]).map_err(|e| format!("write : {e} (EIO/EINVAL = sep_native Halted, voir dmesg)"))?;
+        let n = sbio_gate::encode_cmd(op, payload, &mut rec).map_err(|e| CmdErr::Fatal(e.to_string()))?;
+        // One write() per record (write_all would retry EAGAIN-like kinds; a short write is impossible: the kernel
+        // takes the whole record or fails).
+        match self.f.write(&rec[..n]) {
+            Ok(k) if k == n => {}
+            Ok(k) => return Err(CmdErr::Fatal(format!("write : {k} o écrits sur {n}"))),
+            // mk28: EPERM = pass refused by the gate, EAGAIN = no TAG 0x03 for the 0x21. Nothing sent, no Halted.
+            Err(e) if matches!(e.raw_os_error(), Some(1) | Some(11)) => {
+                return Err(CmdErr::NotSent(format!("write : {e} (refus de la porte noyau, rien envoyé, pas de Halted ; voir dmesg)")))
+            }
+            Err(e) => return Err(CmdErr::Fatal(format!("write : {e} (EIO/EINVAL = sep_native Halted, voir dmesg)"))),
+        }
         let mut buf = vec![0u8; EVT_MAX];
         loop {
-            let k = self.read_evt(&mut buf)?;
-            let (h, p) = EvtHdr::decode(&buf[..k]).map_err(|e| format!("événement illisible : {e}"))?;
+            let k = self.read_evt(&mut buf).map_err(CmdErr::Fatal)?;
+            let (h, p) = EvtHdr::decode(&buf[..k]).map_err(|e| CmdErr::Fatal(format!("événement illisible : {e}")))?;
             match h.kind {
-                KIND_NOTIFY => (self.log)(&format!(
-                    "SEP notification TAG {:#04x} TYPE {:#04x} PARAM {:#04x} DATA {:#010x}",
-                    h.tag, h.ty, h.param, h.data
-                )),
+                KIND_NOTIFY => {
+                    if h.tag == 0x01 && h.data == crate::MATCH_UID {
+                        self.lock501 = Some(u16::from(h.param) << 8 | u16::from(h.ty));
+                    }
+                    (self.log)(&format!(
+                        "SEP notification TAG {:#04x} TYPE {:#04x} PARAM {:#04x} DATA {:#010x}",
+                        h.tag, h.ty, h.param, h.data
+                    ))
+                }
                 KIND_REPLY if h.ty == op => {
                     (self.log)(&format!("SEP< mot final TAG {:#04x} TYPE {:#04x} DATA {:#010x}", h.tag, h.ty, h.data));
                     return Ok(p.to_vec());
                 }
-                _ => return Err(format!("événement inattendu kind {} TYPE {:#04x}", h.kind, h.ty)),
+                _ => return Err(CmdErr::Fatal(format!("événement inattendu kind {} TYPE {:#04x}", h.kind, h.ty))),
             }
         }
     }

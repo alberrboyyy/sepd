@@ -21,6 +21,16 @@ pub const RESP_ANNOUNCE: u8 = 0x16;
 pub const ACK_MASK: u32 = 0xFFFF_FF00;
 /// SAVE budget (`MAX_SAVES` of the proven script): the kernel halts right after the 48th acknowledged SAVE.
 pub const MAX_SAVES: u32 = 48;
+/// mk28 : budget de SAVE selon le nombre de passes de match déclaré. Une passe = le budget historique (48, mk27 exact).
+/// Plusieurs passes : 8 + 4 par passe (attendu sous macOS : 3 au login + 2 par passe, `docs/multipass_plan.md` §2),
+/// jamais plus que `MAX_SAVES`.
+pub const fn save_budget(passes: u32) -> u32 {
+    if passes <= 1 {
+        return MAX_SAVES;
+    }
+    let b = 8 + 4 * passes;
+    if b > MAX_SAVES { MAX_SAVES } else { b }
+}
 /// fw-boot ack DATA (observed, every capture).
 pub const FWBOOT_ACK_DATA: u32 = 0x100;
 
@@ -279,5 +289,18 @@ mod tests {
         let (g, p) = RecHdr::decode(&b).unwrap();
         assert_eq!((g, p), (h, &[1u8, 2, 3][..]));
         assert!(RecHdr::decode(&b[..REC_HDR + 2]).is_err());
+    }
+
+    #[test]
+    fn mk28_save_budget_follows_the_pass_count() {
+        assert_eq!(save_budget(0), MAX_SAVES);
+        assert_eq!(save_budget(1), MAX_SAVES); // une passe = mk27 exact
+        assert_eq!(save_budget(2), 16);
+        assert_eq!(save_budget(3), 20);
+        assert_eq!(save_budget(8), 40);
+        assert_eq!(save_budget(1000), MAX_SAVES);
+        for n in 2..=8u32 {
+            assert!(save_budget(n) >= 3 + 2 * n + 4 && save_budget(n) <= MAX_SAVES); // 3 au login + 2 par passe, marge
+        }
     }
 }

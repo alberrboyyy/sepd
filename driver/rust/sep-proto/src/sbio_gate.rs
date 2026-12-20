@@ -829,7 +829,10 @@ pub const MV_KEYBAG_CHAIN: u32 = 0x10;
 /// `match_variant` bit5 (mk27, admis seulement avec xart_save_policy=2) : UN `0x70 SaveBioLockoutRecord` après le verdict
 /// 0x09 (et le 0x0b), pour récupérer l'enregistrement HRLB à rejouer au 0x71 du boot suivant.
 pub const MV_PLAY_70: u32 = 0x20;
-pub const MV_ALL: u32 = MV_POSTPONE | MV_UID_ANY | MV_FOR_UNLOCK | MV_SKIP_28 | MV_KEYBAG_CHAIN | MV_PLAY_70;
+/// `match_variant` bit6 (mk28, admis seulement avec xart_save_policy=2) : fin de passe macOS après le verdict
+/// (`0x1f 0x22 [0x0b] 0x70 [0x21]`, `docs/multipass_plan.md` §5) au lieu de la fin mk27 (`0x0b 0x70`).
+pub const MV_TAIL_MACOS: u32 = 0x40;
+pub const MV_ALL: u32 = MV_POSTPONE | MV_UID_ANY | MV_FOR_UNLOCK | MV_SKIP_28 | MV_KEYBAG_CHAIN | MV_PLAY_70 | MV_TAIL_MACOS;
 /// `+0x04` du 0x06 : postponeMatchProcessing (u8, VU §8.3 ; nom fixé par le log `kImageProcessingInit`).
 pub const MATCH_POSTPONE_OFF: usize = 0x04;
 /// matchFlags bit0 = ForUnlock. Le SEUL bit de matchFlags qu'une variante peut poser (jamais 1/3/4 : `MATCH_FLAGS_ACM_BITS`).
@@ -843,6 +846,7 @@ pub struct MatchVariant {
     pub for_unlock: bool,
     pub skip_28: bool,
     pub play_70: bool,
+    pub tail_macos: bool,
 }
 
 impl MatchVariant {
@@ -858,6 +862,7 @@ impl MatchVariant {
             for_unlock: bits & MV_FOR_UNLOCK != 0,
             skip_28: bits & MV_SKIP_28 != 0,
             play_70: bits & MV_PLAY_70 != 0,
+            tail_macos: bits & MV_TAIL_MACOS != 0,
         })
     }
     pub const fn bits(&self) -> u32 {
@@ -866,7 +871,106 @@ impl MatchVariant {
             | (if self.for_unlock { MV_FOR_UNLOCK } else { 0 })
             | (if self.skip_28 { MV_SKIP_28 } else { 0 })
             | (if self.play_70 { MV_PLAY_70 } else { 0 })
+            | (if self.tail_macos { MV_TAIL_MACOS } else { 0 })
     }
+}
+
+// --- mk28 : plusieurs passes de match dans une même session (docs/multipass_plan.md) -------------------------------
+// Source : captures macOS 13.5 (68 verdicts, `analysis/interpass_scan.py`). Après CHAQUE verdict l'AP envoie
+// `0x1f`, `0x22`, [`0x0b` si match], `0x70`, et `0x21` quand la notification `< TAG 0x03` est arrivée ; puis le `0x23`
+// de la tentative suivante. Rien ici n'est `vérifié` en natif. Toutes les requêtes de fin de passe sont VIDES.
+/// Plafond de `match_passes` (passes de match admises dans une session).
+pub const MATCH_PASSES_MAX: u32 = 8;
+pub const OP_MATCH_POLICY: u8 = 0x1F;
+pub const OP_BGOPS_ENABLE: u8 = 0x22;
+pub const OP_BGOPS_RESULT: u8 = 0x21;
+/// Fin de passe : bornes de réponse larges (jamais émis en natif à cette place ; macOS : 2 o, 0 o, 0xc8e o).
+pub static TAIL_MATCH_POLICY: Step = step(OP_MATCH_POLICY, "cacheMatchPolicy", 0, Some(&[]), (0, MAX_REPLY));
+pub static TAIL_BGOPS_ENABLE: Step = step(OP_BGOPS_ENABLE, "enableBgOps", 0, Some(&[]), (0, MAX_REPLY));
+pub static TAIL_BGOPS_RESULT: Step = step(OP_BGOPS_RESULT, "checkBgOpsResult", 0, Some(&[]), (0, MAX_REPLY));
+/// Mots de fin de passe déjà envoyés pour la passe courante (un bit chacun, chacun au plus une fois par passe).
+pub const TAIL_1F: u8 = 0x01;
+pub const TAIL_22: u8 = 0x02;
+pub const TAIL_0B: u8 = 0x04;
+pub const TAIL_70: u8 = 0x08;
+pub const TAIL_21: u8 = 0x10;
+/// Bit lockState « uid déverrouillé depuis le boot » (PARAM 0x02) exigé avant chaque passe (87/87 `0x09` macOS).
+pub const LOCK_UNLOCKED: u16 = 0x0200;
+/// Bits lockState du verrouillage biométrique (0x0045 après 5 refus sous macOS ; 0x0055/0x0015 avant le `0x71`).
+pub const LOCK_BIOLOCKOUT_BITS: u16 = 0x0044;
+
+/// True pour les trois Step propres à la fin de passe (le noyau tolère un `TAG 0xff` dessus comme sur une étape de match).
+pub fn is_tail_step(s: &Step) -> bool {
+    core::ptr::eq(s, &TAIL_MATCH_POLICY) || core::ptr::eq(s, &TAIL_BGOPS_ENABLE) || core::ptr::eq(s, &TAIL_BGOPS_RESULT)
+}
+
+/// Porte d'un mot de FIN DE PASSE (après le verdict `0x09` de la passe courante, avant le `0x23` suivant). `sent` = bits
+/// `TAIL_*` déjà envoyés pour cette passe ; `tag03` = une notification `< TAG 0x03` est arrivée depuis le `0x23` de la
+/// passe et n'a pas encore été consommée par un `0x21`. Rend le Step et le bit à poser. Ordre admis :
+/// - `v.tail_macos` : `0x1f` en premier, `0x22` juste après, puis `0x0b` / `0x70` / `0x21` (chacun une fois, après le
+///   `0x22`) ; le `0x21` seulement avec `tag03` ;
+/// - sinon (fin mk27) : `0x0b` et `0x70` seulement, chacun une fois.
+/// Le `0x70` exige `v.play_70`. Toute charge non vide, tout autre opcode, toute répétition → erreur (fail-closed).
+pub fn check_pass_tail(v: &MatchVariant, sent: u8, tag03: bool, op: u8, payload: &[u8]) -> Result<(&'static Step, u8)> {
+    if !payload.is_empty() {
+        return Err(Error::Unexpected("pass tail: every post-verdict request is empty"));
+    }
+    let (step, bit): (&'static Step, u8) = match op {
+        OP_MATCH_POLICY => (&TAIL_MATCH_POLICY, TAIL_1F),
+        OP_BGOPS_ENABLE => (&TAIL_BGOPS_ENABLE, TAIL_22),
+        OP_CANCEL => (&MATCH_SEQUENCE[MATCH_STEPS - 1], TAIL_0B),
+        OP_SAVE_BIOLOCKOUT => (&SAVE_BIOLOCKOUT, TAIL_70),
+        OP_BGOPS_RESULT => (&TAIL_BGOPS_RESULT, TAIL_21),
+        _ => return Err(Error::Unexpected("pass tail: opcode not whitelisted after the verdict")),
+    };
+    if sent & bit != 0 {
+        return Err(Error::Unexpected("pass tail: word already sent for this pass"));
+    }
+    match bit {
+        TAIL_1F | TAIL_22 | TAIL_21 if !v.tail_macos => {
+            return Err(Error::Unexpected("pass tail: 0x1f/0x22/0x21 need match_variant bit6 (macOS tail)"));
+        }
+        TAIL_1F if sent != 0 => return Err(Error::Unexpected("pass tail: 0x1f must be the first word after the verdict")),
+        TAIL_22 if sent != TAIL_1F => return Err(Error::Unexpected("pass tail: 0x22 must directly follow 0x1f")),
+        TAIL_0B | TAIL_70 | TAIL_21 if v.tail_macos && sent & TAIL_22 == 0 => {
+            return Err(Error::Unexpected("pass tail: 0x0b/0x70/0x21 only after 0x1f 0x22 (macOS tail)"));
+        }
+        TAIL_70 if !v.play_70 => return Err(Error::Unexpected("pass tail: 0x70 needs match_variant bit5")),
+        TAIL_21 if !tag03 => return Err(Error::Unexpected("pass tail: 0x21 only after a TAG 0x03 notification")),
+        _ => {}
+    }
+    Ok((step, bit))
+}
+
+/// lockState (mot 16 bits `PARAM << 8 | TYPE` de la dernière notif `< 0x08 TAG 0x01` de l'uid) compatible avec une passe
+/// de plus : bit 0x0200 posé (0x0208 / 0x0209 / 0x0228 sous macOS) et aucun bit de verrouillage biométrique (0x0045).
+/// Rend la raison du refus sinon.
+pub fn pass_lock_ok(lock: Option<u16>) -> core::result::Result<(), &'static str> {
+    match lock {
+        None => Err("aucune notification lockState reçue pour l'uid"),
+        Some(ls) if ls & LOCK_UNLOCKED == 0 => Err("le lockState de l'uid a quitté 0x02xx (uid plus déverrouillé)"),
+        Some(ls) if ls & LOCK_BIOLOCKOUT_BITS != 0 => Err("lockState de verrouillage biométrique (bits 0x40/0x04, 0x0045 sous macOS)"),
+        Some(_) => Ok(()),
+    }
+}
+
+/// Porte du `0x23` d'une passe SUIVANTE (la passe courante a rendu son verdict). `started` = passes déjà commencées,
+/// `sent` = bits `TAIL_*` de la passe courante. Refus (rien n'est envoyé) si : plafond `max_passes` atteint ; fin de
+/// passe incomplète (`0x1f` + `0x22` en fin macOS ; `0x70` si `v.play_70` : 68/68 sous macOS) ; lockState incompatible.
+pub fn check_next_pass(v: &MatchVariant, max_passes: u32, started: u32, sent: u8, lock: Option<u16>) -> core::result::Result<(), &'static str> {
+    if max_passes == 0 || max_passes > MATCH_PASSES_MAX {
+        return Err("match_passes hors bornes");
+    }
+    if started >= max_passes {
+        return Err("nombre de passes déclaré (match_passes) atteint");
+    }
+    if v.tail_macos && sent & (TAIL_1F | TAIL_22) != (TAIL_1F | TAIL_22) {
+        return Err("fin de passe incomplète : 0x1f et 0x22 non envoyés (fin macOS)");
+    }
+    if v.play_70 && sent & TAIL_70 == 0 {
+        return Err("fin de passe incomplète : 0x70 non envoyé");
+    }
+    pass_lock_ok(lock)
 }
 
 /// Le 0x06 token-less de la variante `v` pour le compte `uid`. Variante par défaut = `build_match_params(uid, handle)`
@@ -1432,7 +1536,7 @@ mod tests {
 
     #[test]
     fn mk25_variant_bits_and_exact_frames() {
-        assert!(MatchVariant::from_bits(0x40).is_none()); // 0x20 = MV_PLAY_70 since mk27 // unknown bit
+        assert!(MatchVariant::from_bits(0x80).is_none()); // 0x20 = MV_PLAY_70 (mk27), 0x40 = MV_TAIL_MACOS (mk28) // unknown bit
         assert!(MatchVariant::from_bits(MV_POSTPONE | MV_FOR_UNLOCK).is_none()); // kext never sets +0x04 with a purpose flag
         assert_eq!(MatchVariant::from_bits(MV_KEYBAG_CHAIN).unwrap(), MatchVariant::default()); // chain bit: not a sbio variant
         for bits in [MV_POSTPONE, MV_UID_ANY, MV_FOR_UNLOCK, MV_POSTPONE | MV_UID_ANY, MV_UID_ANY | MV_FOR_UNLOCK, MV_SKIP_28] {
@@ -1569,5 +1673,69 @@ mod tests {
         b[0..4].copy_from_slice(&0xffff_ffffu32.to_le_bytes());
         b[4] = 1;
         assert!(matches!(decode_match_info(&b), MatchVerdict::NonConforming(_)));
+    }
+
+    /// mk28 : fin de passe macOS (`0x1f 0x22 [0x0b] 0x70 [0x21]`), fin mk27 (`0x0b 0x70`), et porte de la passe suivante.
+    #[test]
+    fn mk28_pass_tail_and_next_pass() {
+        let mac = MatchVariant::from_bits(MV_PLAY_70 | MV_TAIL_MACOS).unwrap();
+        let mk27 = MatchVariant::from_bits(MV_PLAY_70).unwrap();
+        assert!(mac.tail_macos && mac.play_70 && !mk27.tail_macos);
+        assert_eq!(mac.bits(), MV_PLAY_70 | MV_TAIL_MACOS);
+        // fin macOS après un match : 1f, 22, 0b, 70, 21 (notif TAG 0x03 vue)
+        let mut sent = 0u8;
+        for (op, bit) in [(0x1f, TAIL_1F), (0x22, TAIL_22), (0x0b, TAIL_0B), (0x70, TAIL_70), (0x21, TAIL_21)] {
+            let (st, b) = check_pass_tail(&mac, sent, true, op, &[]).unwrap();
+            assert_eq!((st.op, b), (op, bit));
+            assert!(check_pass_tail(&mac, sent | b, true, op, &[]).is_err()); // jamais deux fois dans la même passe
+            assert!(check_pass_tail(&mac, sent, true, op, &[0]).is_err()); // requêtes vides seulement
+            sent |= b;
+        }
+        // fin macOS après un refus : pas de 0x0b, le 0x21 avant ou après le 0x70
+        let s2 = TAIL_1F | TAIL_22;
+        assert!(check_pass_tail(&mac, s2, true, 0x21, &[]).is_ok());
+        assert!(check_pass_tail(&mac, s2 | TAIL_21, false, 0x70, &[]).is_ok());
+        // ordre : 0x1f d'abord, 0x22 juste après, rien d'autre avant
+        assert!(check_pass_tail(&mac, 0, false, 0x22, &[]).is_err());
+        assert!(check_pass_tail(&mac, 0, false, 0x70, &[]).is_err());
+        assert!(check_pass_tail(&mac, 0, false, 0x0b, &[]).is_err());
+        assert!(check_pass_tail(&mac, TAIL_1F, false, 0x70, &[]).is_err());
+        assert!(check_pass_tail(&mac, s2, false, 0x1f, &[]).is_err());
+        // 0x21 jamais sans la notification TAG 0x03
+        assert!(check_pass_tail(&mac, s2, false, 0x21, &[]).is_err());
+        // fin mk27 : 0x0b et 0x70 seulement, dans un ordre ou l'autre
+        assert!(check_pass_tail(&mk27, 0, false, 0x0b, &[]).is_ok());
+        assert!(check_pass_tail(&mk27, TAIL_0B, false, 0x70, &[]).is_ok());
+        assert!(check_pass_tail(&mk27, 0, false, 0x70, &[]).is_ok());
+        for op in [0x1f, 0x22, 0x21] {
+            assert!(check_pass_tail(&mk27, 0, true, op, &[]).is_err());
+        }
+        // 0x70 seulement si la variante le déclare ; aucun opcode de passe ni autre opcode dans la fin de passe
+        let no70 = MatchVariant::from_bits(MV_TAIL_MACOS).unwrap();
+        assert!(check_pass_tail(&no70, s2, false, 0x70, &[]).is_err());
+        for op in [0x23, 0x06, 0x65, 0x07, 0x28, 0x09, 0x03, 0x27, 0x25, 0x0a, 0x6d, 0x71, 0x2b, 0x7d] {
+            assert!(check_pass_tail(&mac, s2, true, op, &[]).is_err(), "{op:#x}");
+        }
+        assert!(is_tail_step(&TAIL_MATCH_POLICY) && is_tail_step(&TAIL_BGOPS_ENABLE) && is_tail_step(&TAIL_BGOPS_RESULT));
+        assert!(!is_tail_step(&SAVE_BIOLOCKOUT) && !is_tail_step(&MATCH_SEQUENCE[0]));
+
+        // passe suivante : plafond, fin de passe complète, lockState 0x02xx sans bits de verrouillage bio
+        let full = TAIL_1F | TAIL_22 | TAIL_70;
+        for ls in [0x0228u16, 0x0208, 0x0209, 0x0239] {
+            assert!(check_next_pass(&mac, 3, 1, full, Some(ls)).is_ok(), "{ls:#06x}");
+        }
+        for ls in [0x0045u16, 0x0055, 0x0015, 0x0011, 0x0245, 0x0204, 0x0000] {
+            assert!(check_next_pass(&mac, 3, 1, full, Some(ls)).is_err(), "{ls:#06x}");
+        }
+        assert!(check_next_pass(&mac, 3, 1, full, None).is_err());
+        assert!(check_next_pass(&mac, 3, 3, full, Some(0x0228)).is_err()); // plafond déclaré atteint
+        assert!(check_next_pass(&mac, 1, 1, full, Some(0x0228)).is_err()); // match_passes=1 : jamais de 2e passe
+        assert!(check_next_pass(&mac, MATCH_PASSES_MAX + 1, 1, full, Some(0x0228)).is_err());
+        assert!(check_next_pass(&mac, 0, 0, full, Some(0x0228)).is_err());
+        assert!(check_next_pass(&mac, 3, 1, TAIL_1F | TAIL_70, Some(0x0228)).is_err()); // 0x22 manquant
+        assert!(check_next_pass(&mac, 3, 1, TAIL_1F | TAIL_22, Some(0x0228)).is_err()); // 0x70 manquant
+        assert!(check_next_pass(&mk27, 3, 1, TAIL_0B | TAIL_70, Some(0x0228)).is_ok());
+        assert!(check_next_pass(&mk27, 3, 1, TAIL_0B, Some(0x0228)).is_err());
+        assert!(pass_lock_ok(Some(0x0228)).is_ok() && pass_lock_ok(Some(0x0045)).is_err());
     }
 }

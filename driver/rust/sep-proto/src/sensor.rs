@@ -21,6 +21,13 @@ pub const CMD_STATUS: [u8; 7] = [0x80, 0x10, 0x00, 0x07, 0x00, 0x00, 0x00];
 /// 0x40). `source: trace` (C20) + DÉDUIT emittable by the AP like CMD_WAKE; requires the sensor patch loaded first.
 pub const CMD_START_SCAN: [u8; 7] = [0x80, 0x40, 0x00, 0x07, 0x00, 0x00, 0x00];
 pub const CMD_STOP_SCAN: [u8; 7] = [0x80, 0x30, 0x00, 0x07, 0x00, 0x00, 0x00];
+/// mk28 (`docs/multipass_plan.md` §4, VU C20 ×4) : trame de fin de capture que macOS envoie 12-15 ms après `> 0x09` (ou
+/// juste après `0x0b`) ; le capteur passe par l'état 0x10 tant que le doigt reste posé, puis revient au repos (0x00).
+/// `0x30` (CMD_STOP_SCAN, VU ×4) rend le repos tout de suite. Aucune des deux n'a été émise en natif avant mk28.
+pub const CMD_END_CAPTURE: [u8; 7] = [0x80, 0x41, 0x00, 0x07, 0x00, 0x00, 0x00];
+/// État « repos » (octet d'état 0x00) et « attend le lever du doigt » (0x10) de la réponse d'état.
+pub const ST_IDLE: u8 = 0x00;
+pub const ST_WAIT_LIFT: u8 = 0x10;
 /// Sensor identity read under macOS, m1n1 and Linux.
 pub const IDENTITY_J314C: [u8; 27] = [
     0x80, 0xd4, 0x00, 0x1b, 0x00, 0x00, 0x00, 0x00, 0x70, 0x02, 0x19, 0xc0, 0x5c, 0x0f, 0xd2, 0xaa, 0x34, 0x9a, 0x81,
