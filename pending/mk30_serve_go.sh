@@ -8,7 +8,8 @@
 #   Changements par rapport à mk29 :
 #     1. Image refusée au 0x07 (+0x02 ≠ 0 ou +0x06/+0x07 ≠ 01 01) : PLUS de 0x09 (mk29 l'envoyait → code 0x191) ;
 #        reprise macOS `0x22` (VU 15× en 13.5), résultat `retry`. Le noyau refuse 0x28/0x09 après une telle image.
-#     2. match_passes=20 (plafond relevé de 8 à 20 ; 3 + 2 × 20 = 43 SAVE ≤ 48) ; une reprise compte comme passe.
+#     2. match_passes=10000 (mk31 ; mk30 : 20) ; budget de SAVE VIVANT du noyau = 8 + 4 par passe ouverte (VU : 3 au
+#        login + 2 par passe), plus de plafond fixe de 48 ; une reprise compte comme passe.
 #     3. Compteur de refus PERSISTANT (<store>/failures) : écrit AVANT l'envoi du 0x09 (point de non-retour : en vol = refus), remis à
 #        zéro par un match seulement ; 3 refus → `locked` même après reboot ; `sepd reset-failures` = UNE tentative ;
 #        à 4, plus rien (jamais de 5e refus).
@@ -38,14 +39,14 @@ set -euo pipefail
 
 REPO=/home/albert/Desktop/sep-touchid
 J5=/home/albert/kbuild/mk30
-WANT_KO_SHA=3201b3e8a5944e58c3a89687acd76f63e8a3a12309592e51b9824d49a0a8bd22
-WANT_SEPD_SHA=924522224c068338a08fadee36beaf9506dbbc7ee54670987a45551288e9c564
+WANT_KO_SHA=73fe65bda9f410f89b3d8da55a01d81afd776ac944e937fbbf7b25b09a6089c0
+WANT_SEPD_SHA=c90577e97a766c67fa15dea51aeb11977667b4697fa96a364aa94764d820ed0b
 WANT_SEPCTL_SHA=64c2bd00694dc64c4817e2d0c590ca8136883e37ac0a3270b3384dcfae7bae41
 WANT_SKS_SHA=a0f68ed56613a2ea5e61d8ebea5e6cfc1b8fba9b94691d772ff28f0677bafc96   # = mk29
 EPOCH=/var/lib/sepd-epoch           # store persistant (root 0700) ; HORS du dépôt
 FROM_STORE=${FROM_STORE:-}
 UID_VAL=501
-PASSES=20                           # = sbio_gate::MATCH_PASSES_MAX (sepd serve le suppose)
+PASSES=10000                        # = sbio_gate::MATCH_PASSES_MAX (sepd serve le suppose)
 MV=112                              # chaîne keybag (16) + 0x70 (32) + fin de passe macOS (64) = mk29
 WANT_OS_UUID=375ac68e71094f35a7ec8706c6a59c03
 STORE_CAT=$REPO/state/catacomb-bhv
@@ -92,7 +93,7 @@ validate_bins() {
     [ "$(sha_of "$J5/mesa-spi2.dtbo")" = "$WANT_MESADTBO" ] || fail "mesa-spi2.dtbo : sha"
     local vm; vm=$(modinfo -F vermagic "$J5/sep_native.ko" | cut -d' ' -f1)
     [ "$vm" = "$(uname -r)" ] || fail "vermagic $vm != noyau $(uname -r)"
-    modinfo -F parm "$J5/sep_native.ko" | grep -q "^match_passes:.*2\.\.20 (mk30" || fail "sep_native.ko : match_passes sans le plafond 20 (pas un .ko mk30)"
+    modinfo -F parm "$J5/sep_native.ko" | grep -q "^match_passes:.*2\.\.10000 (mk31" || fail "sep_native.ko : match_passes sans le plafond 10000 / budget vivant (pas un .ko mk31)"
     grep -aq "REPRISE (image refusée)" "$J5/sep_native.ko" || fail "sep_native.ko sans la reprise 0x22 (pas un .ko mk30)"
     grep -aq "B12 CAVIARDÉ" "$J5/sep_native.ko" || fail "sep_native.ko sans caviardage des réponses EP 0x12"
     grep -aq "CAVIARDÉE" "$J5/sks_setenv" || fail "sks_setenv sans caviardage des réponses EP 0x12"

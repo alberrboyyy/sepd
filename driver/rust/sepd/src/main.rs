@@ -295,6 +295,7 @@ fn serve_cmd(args: &[String]) -> ! {
     ));
     // ---- xART: thread on /dev/sep_native, from now on ----
     let mut d = Daemon::new(st, uuid);
+    d.max_saves = None; // mk31 : le budget vivant du noyau (8 + 4 par passe ouverte) fait foi
     let mut f = OpenOptions::new().read(true).write(true).open(DEFAULT_DEV).unwrap_or_else(|e| log.die(2, &format!("{DEFAULT_DEV}: {e}")));
     let xart_dead = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let xd = xart_dead.clone();

@@ -165,11 +165,14 @@ pub struct Daemon {
     pub nsave: u32,
     /// Serve a locker FETCH as B[16..] of its SAVE (UUID stripped; default, verified J7b n=2) instead of verbatim.
     pub strip_locker_uuid: bool,
+    /// Plafond de SAVE côté démon (défaut MAX_SAVES = 48, runs d'expérience). mk31 : `sepd serve` le lève (None) — le
+    /// budget vivant du noyau (8 + 4 par passe ouverte) fait foi.
+    pub max_saves: Option<u32>,
 }
 
 impl Daemon {
     pub fn new(store: Store, os_uuid: [u8; UUID_LEN]) -> Self {
-        Daemon { store, os_uuid, nsave: 0, strip_locker_uuid: true }
+        Daemon { store, os_uuid, nsave: 0, strip_locker_uuid: true, max_saves: Some(MAX_SAVES) }
     }
 
     /// Reply to the SEP request `req` (`b` = copy of buffer B made by the kernel). For a SAVE the blob is durable
@@ -218,8 +221,8 @@ impl Daemon {
                 Reply { w: w(RESP_ANNOUNCE, 0, ack), a: vec![], what: format!("announce '{name}' ack") }
             }
             OP_SAVE_XART | OP_SAVE_LOCKER => {
-                if self.nsave >= MAX_SAVES {
-                    return Err(format!("SAVE budget reached ({MAX_SAVES}) without stabilisation"));
+                if let Some(max) = self.max_saves.filter(|&m| self.nsave >= m) {
+                    return Err(format!("SAVE budget reached ({max}) without stabilisation"));
                 }
                 if b.len() != declen(req) {
                     return Err(format!("SAVE: B = {} o, length {} announced", b.len(), declen(req)));
@@ -257,7 +260,10 @@ impl Daemon {
                     )
                 };
                 self.nsave += 1;
-                Reply { w: w(RESP_DONE, 0, ack), a: vec![], what: format!("{what} [SAVE #{}/{MAX_SAVES}]", self.nsave) }
+                Reply { w: w(RESP_DONE, 0, ack), a: vec![], what: match self.max_saves {
+                    Some(m) => format!("{what} [SAVE #{}/{m}]", self.nsave),
+                    None => format!("{what} [SAVE #{}]", self.nsave),
+                } }
             }
             t => return Err(format!("unknown 0x13 request TYPE {t:#04x}")),
         };

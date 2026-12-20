@@ -304,7 +304,7 @@ kernel::module_platform_driver! {
         },
         match_passes: u32 {
             default: 1,
-            description: "mk28: number of match passes admitted in the session. 1 (default) = exactly the mk27 behaviour (one pass). 2..20 (mk30; mk28/mk29: 2..8) = only with allow_sks=25 and xart_save_policy=2: after the 0x09 verdict of a pass and its post-verdict words (match_variant bit6: 0x1f 0x22 [0x0b] 0x70 [0x21 after a TAG 0x03 notification]; else 0x0b 0x70), a new 0x23 opens the next pass through the same gate. A further pass is refused (nothing sent, no halt) once N is reached, if the post-verdict words are missing, or if the lockState of uid 501 left 0x02xx or shows biometric lockout bits. SAVE budget = 8 + 4 per pass, at most 48. mk30: after a 0x07 whose image is refused (+0x02 != 0 or +0x06/+0x07 != 01 01) the 0x28/0x09 are refused and ONE empty 0x22 is admitted (macOS retry), then the next 0x23 opens a new pass (counted, same cap and lockState checks)",
+            description: "mk28: number of match passes admitted in the session. 1 (default) = exactly the mk27 behaviour (one pass). 2..10000 (mk31; mk30: 2..20; mk28/mk29: 2..8) = only with allow_sks=25 and xart_save_policy=2: after the 0x09 verdict of a pass and its post-verdict words (match_variant bit6: 0x1f 0x22 [0x0b] 0x70 [0x21 after a TAG 0x03 notification]; else 0x0b 0x70), a new 0x23 opens the next pass through the same gate. A further pass is refused (nothing sent, no halt) once N is reached, if the post-verdict words are missing, or if the lockState of uid 501 left 0x02xx or shows biometric lockout bits. SAVE budget (mk31) = 8 + 4 per pass OPENED so far, no fixed cap (mk28-mk30: at most 48). mk30: after a 0x07 whose image is refused (+0x02 != 0 or +0x06/+0x07 != 01 01) the 0x28/0x09 are refused and ONE empty 0x22 is admitted (macOS retry), then the next 0x23 opens a new pass (counted, same cap and lockState checks)",
         },
         match_variant: u32 {
             default: 0,
@@ -330,7 +330,7 @@ mod drv {
     use crate::xart::{is_save, selector, EP_XART, OP_EP_ANNOUNCE, OP_FWBOOT, OP_SAVE_XART};
     use crate::xart_gate::{
         check_reply, declen, request_b_len, save_action, save_policy_ok, save_window_ok, sks25_save_ack_ok, AWrite, RecHdr, SaveAction,
-        save_budget, MAX_DEFERRED_SAVES, OOL_SIZE, REC_HDR, REC_MAX, SAVE_POLICY_ACK_LINUX,
+        save_budget, save_budget_live, MAX_DEFERRED_SAVES, OOL_SIZE, REC_HDR, REC_MAX, SAVE_POLICY_ACK_LINUX,
     };
     use kernel::time::{Instant, Monotonic};
     use kernel::{
@@ -7233,7 +7233,7 @@ mod drv {
                 core.relay.img = None;
                 core.relay.pass_save0 = (core.save_seen, core.nsave);
                 core.relay.tag03 = false;
-                dev_warn!(self.dev, "PASSE {}/{} : 0x23 admis ; lockState uid 501 {:04x?} ; {} SAVE reçu(s), {} acquitté(s) jusqu'ici (budget {})\n", core.relay.pass_no, param_match_passes(), core.relay.lock501, core.save_seen, core.nsave, save_budget(param_match_passes()));
+                dev_warn!(self.dev, "PASSE {}/{} : 0x23 admis ; lockState uid 501 {:04x?} ; {} SAVE reçu(s), {} acquitté(s) jusqu'ici (budget {})\n", core.relay.pass_no, param_match_passes(), core.relay.lock501, core.save_seen, core.nsave, save_budget_live(core.relay.pass_no));
             }
             let w = Word::new(EP_SBIO, GT_TAG_CMD, op, 0, 0);
             if core.relay.counter.check(&Msg::new(0, Dir::ToSep, w)).is_err() {
@@ -7572,7 +7572,8 @@ mod drv {
             }
             if is_save(req.ty) {
                 core.nsave += 1;
-                let budget = save_budget(param_match_passes());
+                // mk31 : en service (match_passes > 1) le budget suit les passes ouvertes (8 + 4 par passe) ; sinon 48 fixe.
+                let budget = if param_match_passes() > 1 { save_budget_live(core.relay.pass_no) } else { save_budget(1) };
                 dev_warn!(self.dev, "SAVE acquitté #{}/{} (compteur scellé avancé)\n", core.nsave, budget);
                 let (blen, s8) = match core.save_sum {
                     Some((sq, n, s8)) if sq == h.seq => (n, s8),
@@ -7584,7 +7585,7 @@ mod drv {
                     core.nsave, h.seq, req.encode(), req.tag, req.ty, selector(req.data), declen(&req), blen, &s8, h.w.encode()
                 );
                 if core.nsave >= budget {
-                    self.halt(&mut core, "budget de SAVE atteint (MAX_SAVES, ou 8 + 4 par passe si match_passes > 1) sans stabilisation", None);
+                    self.halt(&mut core, "budget de SAVE atteint (48, ou 8 + 4 par passe ouverte si match_passes > 1) sans stabilisation", None);
                 }
             }
             Ok(())
@@ -8696,8 +8697,8 @@ mod drv {
             }
             if param_match_passes() > 1 || param_match_variant() & sbio_gate::MV_TAIL_MACOS != 0 {
                 let tail_txt = if param_match_variant() & sbio_gate::MV_TAIL_MACOS != 0 { "macOS (0x1f 0x22 [0x0b] 0x70 [0x21 après TAG 0x03])" } else { "mk27 (0x0b 0x70)" };
-                dev_warn!(pdev, "mk28 MULTI-PASSES : match_passes={} ; fin de passe {} ; budget de SAVE {} ; une passe de plus exige lockState uid 501 en 0x02xx sans bit de verrouillage biométrique\n",
-                          param_match_passes(), tail_txt, save_budget(param_match_passes()));
+                dev_warn!(pdev, "mk28 MULTI-PASSES : match_passes={} ; fin de passe {} ; budget de SAVE vivant 8 + 4 par passe ouverte ; une passe de plus exige lockState uid 501 en 0x02xx sans bit de verrouillage biométrique\n",
+                          param_match_passes(), tail_txt);
             }
             if param_match_variant() & sbio_gate::MV_PLAY_70 != 0 && !ack_epoch() {
                 dev_err!(pdev, "match_variant bit5 (0x70 après le verdict) n'est admis qu'avec xart_save_policy=2 : refus\n");

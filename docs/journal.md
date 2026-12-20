@@ -5217,3 +5217,16 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
   close (fail-closed, SEP intact), toutes les demandes suivantes `unavailable` jusqu'au reboot.
   Fix : `rest_after_pose` envoie 0x30 (arrêt du balayage, VU macOS) s'il voit 0x11 (au plus 3). Test
   `rest_stops_a_sensor_that_rearmed_after_the_end_of_capture`. sepd 92452222.
+
+## 2026-12-20 04:24 — mk30 run n°5 (logs/20261220-042245_mk30-serve) — agent principal
+- VU : init 4,45 s, store rang 38→47 ; 3 demandes, 3 match uid 0x1f5, capteur au repos < 90 ms à chaque fois. Le cas
+  « réarmement 0x11 » ne s'est pas reproduit (doigt levé après l'image jetée) : correctif 0x30 toujours JAMAIS VU sur matériel.
+
+## 2026-12-20 ~05:00 — mk30 run n°6 (hyprlock) + mk31 (budget vivant) — agent principal
+- VU (run n°6) : hyprlock via le shim fprintd (demandes timeout_ms=30000) → matchs ; 20 passes atteintes dans le boot,
+  la 21e → `unavailable (plafond de 20 passes)`. Correctif 0x30 « capteur réarmé » VU ×4 sur matériel (repos en ~20 ms).
+  Reprises (0x07 +0x02=2) : comptent comme passe, 0 SAVE.
+- mk31 (code) : le plafond fixe de 48 SAVE était NOTRE garde-fou (harnais), pas une limite SEP. Remplacé, en service
+  (match_passes > 1), par un budget VIVANT noyau = 8 + 4 × passes ouvertes (`xart_gate::save_budget_live`) ;
+  MATCH_PASSES_MAX 20 → 10 000 ; sepd serve sans plafond propre (le noyau fait foi). .ko 73fe65bd, sepd c90577e9.
+  JAMAIS VU : > 37 SAVE acquittés dans un même boot.
