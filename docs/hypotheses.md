@@ -2052,3 +2052,24 @@ m1n1 distinctes, bascule = domaine Albert.)
    mur du master confirmé** (objet macOS invérifiable natif) → acter, pivoter.
 
 **Décision en attente (Albert) :** feu vert pour la config boot HV + la capture, une fois macOS 13.5 confirmé bootable.
+
+## H-ACK (2026-12-20, sceptique) — Le `0x09` rend un verdict dès que les SAVE xART sont acquittés (mk27)
+
+Détail, sources et session HV reportée : `docs/besoins_avant_ack.md`. Statut : `hypothèse`.
+
+1. **Autres explications du silence de mk26** : (E1) le `0x09` émet son propre SAVE USER-xART, bloqué derrière le SAVE
+   n° 1 non acquitté ; (E2) fil xART du SEP bloqué ; (E3) jeton ACM exigé, masqué par le blocage. « Match > 6 s » est peu
+   crédible (220-245 ms sous macOS).
+2. **Traces qui soutiennent** : sous macOS 13.5, tout `0x09` à verdict contient un SAVE USER entre requête et réponse
+   (`~/hv-capture-l6/sep.log` L2632-2638 ; C20 L1721-1728 et 5 autres ; C8 6/6 ; C3 19/20). Le SAVE du déverrouillage
+   existe aussi sous macOS, même taille 857 o, en triple master / locker / master (L6 L1070-1082). Côté natif : n=1
+   (mk26).
+3. **Expérience** : mk27 = mk26 + ACK, fenêtre d'ACK ouverte seulement après lockState `0x0228`. EXPÉRIENCE HUMAINE
+   (doigt, reboot avant). Écriture SEP à état réel : go d'Albert.
+4. **Attendu si vraie** : 3 SAVE après le `0x18`, puis ~140 ms après `> 0x09` un SAVE USER, puis `< fc 0x09` 0xca2
+   (uid 501 ou `0xffffffff`). **Si fausse** : SAVE tous acquittés et `TAG 0xff` (code à noter) ou silence sans SAVE →
+   E3, mur ACM. E1 et E2 ne sont pas séparés par ce run.
+
+Sous-hypothèses ouvertes pour le boot suivant : le HRLB d'avant match est-il encore accepté par `0x71` (INCONNU) ; la
+catacombe B_hv reste valable tant qu'aucun `0x37` n'est envoyé (DÉDUIT : `.cat` identique du 17/12 au 19/12 malgré
+l'avance des masters). Expérience : le run natif suivant mk27, lecture de l'ACK `0x6d` et de la notif `0x11`.
