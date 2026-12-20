@@ -304,7 +304,7 @@ kernel::module_platform_driver! {
         },
         match_passes: u32 {
             default: 1,
-            description: "mk28: number of match passes admitted in the session. 1 (default) = exactly the mk27 behaviour (one pass). 2..8 = only with allow_sks=25 and xart_save_policy=2: after the 0x09 verdict of a pass and its post-verdict words (match_variant bit6: 0x1f 0x22 [0x0b] 0x70 [0x21 after a TAG 0x03 notification]; else 0x0b 0x70), a new 0x23 opens the next pass through the same gate. A further pass is refused (nothing sent, no halt) once N is reached, if the post-verdict words are missing, or if the lockState of uid 501 left 0x02xx or shows biometric lockout bits. SAVE budget = 8 + 4 per pass",
+            description: "mk28: number of match passes admitted in the session. 1 (default) = exactly the mk27 behaviour (one pass). 2..20 (mk30; mk28/mk29: 2..8) = only with allow_sks=25 and xart_save_policy=2: after the 0x09 verdict of a pass and its post-verdict words (match_variant bit6: 0x1f 0x22 [0x0b] 0x70 [0x21 after a TAG 0x03 notification]; else 0x0b 0x70), a new 0x23 opens the next pass through the same gate. A further pass is refused (nothing sent, no halt) once N is reached, if the post-verdict words are missing, or if the lockState of uid 501 left 0x02xx or shows biometric lockout bits. SAVE budget = 8 + 4 per pass, at most 48. mk30: after a 0x07 whose image is refused (+0x02 != 0 or +0x06/+0x07 != 01 01) the 0x28/0x09 are refused and ONE empty 0x22 is admitted (macOS retry), then the next 0x23 opens a new pass (counted, same cap and lockState checks)",
         },
         match_variant: u32 {
             default: 0,
@@ -1138,6 +1138,11 @@ mod drv {
         tag03: bool,
         /// mk28 : plus aucune passe ne sera admise (raison déjà journalisée).
         passes_closed: bool,
+        /// mk30 : classement de la réponse au `0x07` de la passe courante (`sbio_gate::classify_img_result`) ; None
+        /// avant le `0x07`. Gouverne le `0x28`/`0x09` (image exploitable seulement) et le `0x22` de reprise.
+        img: Option<sbio_gate::ImgResult>,
+        /// mk30 : un `0x22` de reprise vient d'être acquitté ; le prochain `0x23` ouvre une passe sous `check_retry_pass`.
+        retried: bool,
         /// mk28 : compteurs de SAVE (reçus, acquittés) au début de la passe courante, pour le bilan par passe.
         pass_save0: (u32, u32),
         /// allow_sks=24/25 (et journal T0/T1/T2/T3) : mot lockState 16 bits COMPLET (`PARAM << 8 | TYPE`) de la dernière
@@ -1702,6 +1707,8 @@ mod drv {
                     tail: 0,
                     tag03: false,
                     passes_closed: false,
+                    img: None,
+                    retried: false,
                     pass_save0: (0, 0),
                     lock501: None,
                     lock501_n: 0,
@@ -7138,6 +7145,24 @@ mod drv {
                 && core.verdict_logged != 0
                 && op == sbio_gate::OP_SAVE_BIOLOCKOUT;
             let match_mode = !bl_window && !sb_window && !tail_cmd && param_allow_sbio_match() != 0 && core.relay.cat_done >= sbio_gate::CATACOMB_IMPORTS;
+            // mk30 : `0x22` de reprise après une image refusée au `0x07` (VU macOS 13.5 ×15 : `0x07` → `0x22` → `0x23`).
+            // Admis seulement par `check_retry_bgops` (juste après le `0x07`, image `Retry`, vide) ; sinon Halted.
+            let retry22 = match_mode && multi && mk25_level() && op == sbio_gate::OP_BGOPS_ENABLE;
+            // mk30 : le `0x23` qui suit une reprise ouvre une passe : plafond match_passes et lockState comme la passe
+            // suivante d'après verdict ; refus = rien envoyé, pas de Halted, plus aucune passe.
+            if match_mode && multi && op == sbio_gate::OP_ASYNC_CAPTURE && core.relay.retried {
+                let refused = if core.relay.passes_closed {
+                    Some("passes déjà fermées (raison journalisée plus haut)")
+                } else {
+                    sbio_gate::check_retry_pass(param_match_passes(), core.relay.pass_no, core.relay.lock501).err()
+                };
+                if let Some(why) = refused {
+                    core.relay.passes_closed = true;
+                    dev_err!(self.dev, "PASSE {}/{} (après reprise) REFUSÉE, rien envoyé (pas de Halted) : {} ; lockState uid 501 {:04x?} ; plus aucune passe de match dans cette session\n", core.relay.pass_no + 1, param_match_passes(), why, core.relay.lock501);
+                    return Err(EPERM);
+                }
+                core.relay.retried = false;
+            }
             // allow_sks=25 (match_variant bit4) : la passe de match ne démarre qu'une fois la chaîne keybag close, et
             // SEULEMENT si ses 5 trames ont été ACCEPTÉES. Sinon la commande est REFUSÉE sans rien envoyer (fail-closed ;
             // pas de Halted : les verdicts de la chaîne restent lisibles sur /dev/sep_sks).
@@ -7172,9 +7197,13 @@ mod drv {
                 sbio_gate::check_save_biolockout(core.relay.sb_done, op, payload)
             } else if bl_window {
                 sbio_gate::check_biolockout(core.relay.bl_done, op, payload)
+            } else if retry22 {
+                sbio_gate::check_retry_bgops(core.relay.match_next, core.relay.img, op, payload)
             } else if match_mode && mk25_level() {
                 // allow_sks=25 : 0x06 EXACTEMENT de la forme déclarée par match_variant (token-less), 0x28 sauté si bit3.
+                // mk30 : 0x28 / 0x09 seulement après un 0x07 exploitable (`check_match_img`).
                 sbio_gate::check_match_v(core.relay.match_next, op, payload, LOCK_UID_501, &match_variant())
+                    .and_then(|s| sbio_gate::check_match_img(op, core.relay.img).map(|()| s))
             } else if match_mode {
                 sbio_gate::check_match(core.relay.match_next, op, payload)
             } else if catacomb {
@@ -7201,6 +7230,7 @@ mod drv {
             // mk28 : un 0x23 admis par la porte de match ouvre une passe (rang journalisé, compteurs de SAVE relevés).
             if multi && match_mode && op == sbio_gate::OP_ASYNC_CAPTURE {
                 core.relay.pass_no += 1;
+                core.relay.img = None;
                 core.relay.pass_save0 = (core.save_seen, core.nsave);
                 core.relay.tag03 = false;
                 dev_warn!(self.dev, "PASSE {}/{} : 0x23 admis ; lockState uid 501 {:04x?} ; {} SAVE reçu(s), {} acquitté(s) jusqu'ici (budget {})\n", core.relay.pass_no, param_match_passes(), core.relay.lock501, core.save_seen, core.nsave, save_budget(param_match_passes()));
@@ -7348,6 +7378,23 @@ mod drv {
             // (On n'utilise PAS cat_done ici : juste après le 2e import cat_done vaut 2 mais ce 0x6d n'est PAS un match.)
             if match_mode {
                 core.relay.match_next += 1;
+            }
+            // mk30 : réponse au 0x07 classée (seuls +0x02 et +0x06/+0x07 sont lus) ; 0x22 de reprise → la porte de match
+            // repart du rang 0 pour le 0x23 suivant (compté comme une passe, sous `check_retry_pass`).
+            if match_mode && core::ptr::eq(step, &sbio_gate::MATCH_SEQUENCE[3]) {
+                let (img, n, m2, f67) = {
+                    let r = &core.relay.buf[..t.got.min(core.relay.buf.len())];
+                    let f67 = r.get(6..8).map(|f| [f[0], f[1]]);
+                    (sbio_gate::classify_img_result(r), r.len(), r.get(2).copied(), f67)
+                };
+                core.relay.img = Some(img);
+                dev_warn!(self.dev, "PASSE {}/{} : 0x07 {} o, +0x02 {:?}, +0x06/+0x07 {:02x?} → image {:?}\n", core.relay.pass_no, param_match_passes(), n, m2, f67, img);
+            }
+            if retry22 {
+                core.relay.match_next = 0;
+                core.relay.img = None;
+                core.relay.retried = true;
+                dev_warn!(self.dev, "PASSE {}/{} : REPRISE (image refusée) — 0x22 acquitté, aucun 0x28/0x09 ; le prochain 0x23 ouvre la passe {}\n", core.relay.pass_no, param_match_passes(), core.relay.pass_no + 1);
             }
             // allow_sks=24 : 0x71 acquitté (`< fc 0x71` vide) → jalon T2 (la notif lockState, si elle vient, arrive
             // entre la requête et l'ACK sous macOS ; on laisse encore BIT2_SETTLE_MS pour une notif tardive).

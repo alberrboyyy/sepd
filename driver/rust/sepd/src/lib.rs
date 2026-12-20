@@ -28,6 +28,7 @@
 //! - a `journal` file: the persistent epoch store (`epoch.rs`, `docs/store_persistant.md`): intent journaled, new
 //!   content in `<file>.next` before the ACK, switch (`Daemon::commit`) once the reply is in the kernel.
 pub mod epoch;
+pub mod serve;
 
 use sep_proto::word::Word;
 use sep_proto::xart::*;
