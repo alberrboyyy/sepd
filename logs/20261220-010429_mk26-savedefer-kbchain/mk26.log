@@ -1,0 +1,39 @@
+sbio < TAG 0x01 TYPE 0x15 PARAM 0x00 DATA 0x000001f5 (notification lockState, après le 0x73) : 0x000001f500150108
+sbio < TAG 0x01 TYPE 0x55 PARAM 0x00 DATA 0x000001f5 (notification lockState, après le 0x73) : 0x000001f500550108
+BIT2 T0 (après les 2 imports catacombe 0x6d, AVANT toute op EP 0x12) : lockState uid 501 = TYPE 0x55 PARAM 0x00 (mot 0x0055) → bit2 = 1, bit 0x0200 = 0 (2 notif(s) uid 501 depuis le début)
+sks unwrap_media_key > EP 0x12 TAG 0x32 TYPE 0x03 PARAM 0x00 DATA 0x00940000 ; A12 = 0x94 o (handle_y 0x0000000000000001, media-key enveloppée 0x28 o, en-tête reconstruit + condensé v2) ; aucun autre mot vers 0x12
+sks unwrap_media_key < réponse appariée : TAG 0xb2 TYPE 0x03 PARAM 0 DATA 0x00b40000 (longueur 0xb4, drapeaux d'appel 0x0000) : 0x00b400000003b212 ; B12 CAVIARDÉ : 180 o lus, 116 non nuls, sha256[0..8] [57, 50, e1, 9b, 9b, 4a, 3e, e4]
+VERDICT sks unwrap_media_key : DÉSENVELOPPÉ (PARAM 0 ; le SEP accepte la media-key disque en session native ; TAG 0xb2) : 0x00b400000003b212
+BIT2 T1 (après getcap/set_env/unwrap_media_key 0x32, AVANT d'admettre le 0x71) : lockState uid 501 = TYPE 0x55 PARAM 0x00 (mot 0x0055) → bit2 = 1, bit 0x0200 = 0 (2 notif(s) uid 501 depuis le début)
+bit2 : 0x71 LoadBioLockoutRecord ADMIS (une fois, bit2_steps bit1=1) ; puis passe de match
+chaîne EP 0x12 différée terminée (getcap/set_env/[0x32]) ; mk25 : la passe de match attend encore la chaîne keybag (après le 0x71)
+sbio relais > loadBioLockoutRecord (0x71) : charge 105 o en 1 fragment(s), tête [48, 52, 4c, 42, 01, 00, 00, 00]
+sbio < TAG 0x01 TYPE 0x11 PARAM 0x00 DATA 0x000001f5 (notification lockState, après le 0x73) : 0x000001f500110108
+sbio < TAG 0xfc TYPE 0x71 PARAM 0x00 DATA 0x00000000 (GT, après le 0x73) : 0x000000000071fc08
+sbio relais < loadBioLockoutRecord TAG 0xfc fragment 1 : total 0x0 offset 0x0 long 0x0 (complet)
+chaîne keybag (mk25) : lancement APRÈS le 0x71 ; 5 trames 0x03 0x0d 0x05 0x04 0x18, TYPE 4..8, arrêt à la 1re PARAM ≠ 0
+sks chaîne keybag #0 load_keybag > EP 0x12 TAG 0x03 TYPE 0x04 PARAM 0x00 DATA 0x06300000 ; A12 = 0x630 o (u64 @0x58 0x5b95cd8809650017, en-tête reconstruit + condensé v2, corps rejoué NON journalisé) ; aucun autre mot vers 0x12
+sks chaîne keybag #0 load_keybag < réponse appariée : TAG 0x83 TYPE 0x04 PARAM 0 DATA 0x005c0000 (longueur 0x5c) : 0x005c000000048312 ; B12 CAVIARDÉ : 92 o lus, 46 non nuls, sha256[0..8] [de, e3, 71, 4c, 9e, be, ef, e9]
+VERDICT sks chaîne keybag #0 load_keybag (0x03) : ACCEPTÉ (PARAM 0), handle chargé = 0x00000001 (macOS : 1) : 0x005c000000048312
+sks chaîne keybag #1 make_system_keybag > EP 0x12 TAG 0x0d TYPE 0x05 PARAM 0x00 DATA 0x006c0000 ; A12 = 0x6c o (u64 @0x58 0x5b95cd8809650017, handle du 0x03 branché @0x60, en-tête reconstruit + condensé v2, corps rejoué NON journalisé) ; aucun autre mot vers 0x12
+sks chaîne keybag #1 make_system_keybag < réponse appariée : TAG 0x8d TYPE 0x05 PARAM 0 DATA 0x00580000 (longueur 0x58) : 0x0058000000058d12 ; B12 CAVIARDÉ : 88 o lus, 45 non nuls, sha256[0..8] [d2, c2, 1c, 0b, 75, 4a, 29, bc]
+VERDICT sks chaîne keybag #1 make_system_keybag (0x0d) : ACCEPTÉ (PARAM 0 ; TAG 0x8d) : 0x0058000000058d12
+sbio < TAG 0x01 TYPE 0x11 PARAM 0x00 DATA 0x000001f5 (notification lockState, après le 0x73) : 0x000001f500110108
+sks chaîne keybag #2 unload_keybag > EP 0x12 TAG 0x05 TYPE 0x06 PARAM 0x00 DATA 0x00640000 ; A12 = 0x64 o (u64 @0x58 0x5b95cd8809650017, handle du 0x03 branché @0x60, en-tête reconstruit + condensé v2, corps rejoué NON journalisé) ; aucun autre mot vers 0x12
+sks chaîne keybag #2 unload_keybag < réponse appariée : TAG 0x85 TYPE 0x06 PARAM 0 DATA 0x00580000 (longueur 0x58) : 0x0058000000068512 ; B12 CAVIARDÉ : 88 o lus, 45 non nuls, sha256[0..8] [22, fc, 06, d9, e6, 6b, 33, 3a]
+VERDICT sks chaîne keybag #2 unload_keybag (0x05) : ACCEPTÉ (PARAM 0 ; TAG 0x85) : 0x0058000000068512
+sks chaîne keybag #3 change_lock_state > EP 0x12 TAG 0x04 TYPE 0x07 PARAM 0x00 DATA 0x006c0000 ; A12 = 0x6c o (u64 @0x58 0x5b95cd8809650017, en-tête reconstruit + condensé v2, corps rejoué NON journalisé) ; aucun autre mot vers 0x12
+sks chaîne keybag #3 change_lock_state < réponse appariée : TAG 0x84 TYPE 0x07 PARAM 0 DATA 0x00640000 (longueur 0x64) : 0x0064000000078412 ; B12 CAVIARDÉ : 100 o lus, 46 non nuls, sha256[0..8] [cb, a0, 53, 24, 58, 93, f1, 71]
+VERDICT sks chaîne keybag #3 change_lock_state (0x04) : ACCEPTÉ (PARAM 0 ; TAG 0x84) : 0x0064000000078412
+sks chaîne keybag #4 device_state_transition > EP 0x12 TAG 0x18 TYPE 0x08 PARAM 0x00 DATA 0x007c0000 ; A12 = 0x7c o (u64 @0x58 0x5b95cd8809650017, en-tête reconstruit + condensé v2, corps rejoué NON journalisé) ; aucun autre mot vers 0x12
+sks chaîne keybag #4 device_state_transition < NOTIF déverrouillage TAG 0x00 TYPE 0x01 PARAM 0x00 DATA 0xfffffe0b (handle keybag) : 0xfffffe0b00010012
+sks chaîne keybag #4 device_state_transition < réponse appariée : TAG 0x98 TYPE 0x08 PARAM 0 DATA 0x00680000 (longueur 0x68) : 0x0068000000089812 ; B12 CAVIARDÉ : 104 o lus, 53 non nuls, sha256[0..8] [83, 8c, 83, 6d, 6f, e6, 72, 5f]
+VERDICT sks chaîne keybag #4 device_state_transition (0x18) : ACCEPTÉ (PARAM 0 ; TAG 0x98) : 0x0068000000089812
+sbio < TAG 0x01 TYPE 0x28 PARAM 0x02 DATA 0x000001f5 (notification lockState, après le 0x73) : 0x000001f502280108
+SAVE xART DIFFÉRÉ #1/8 : mot 0xc6ab010359011713 = TAG 0x17 TYPE 0x01 (SAVE master) PARAM 0x59 DATA 0xc6ab0103 ; sélecteur 0x01 (DATA & 0xffff = 0x0103) ; longueur déclarée 857 o ; B13 NON copié, NON remis au démon : 857 o lus, 851 non nuls, sha256[0..8] [89, 78, f1, c1, 05, 95, 7a, df] ; NI ACK NI réponse, pas de Halted (xart_save_policy=1) ; 0 requête(s) 0x13 en file
+BIT2 T2 (après 0x71 LoadBioLockoutRecord (ACK reçu), AVANT la passe de match) : lockState uid 501 = TYPE 0x28 PARAM 0x02 (mot 0x0228) → bit2 = 0, bit 0x0200 = 1 (5 notif(s) uid 501 depuis le début)
+sbio relais : loadBioLockoutRecord (0x71) terminé, réponse 0 o en 1 fragment(s), tête []
+LOCKSTATE T3 (après la chaîne keybag, 5/5 trames ACCEPTÉES, notif déverrouillage EP 0x12 VUE) : dernière notif EP 0x08 TAG 0x01 uid 0x1f5 = TYPE 0x28 PARAM 0x02 (mot 0x0228) → bit 0x0200 = 1 (attendu PARAM 0x02), bit2 = 0 ; 5 notif(s) uid 501 depuis le début
+CHAÎNE KEYBAG : TERMINÉE (5 trames ACCEPTÉES) ; la porte de match est maintenant ouverte
+HALTED : sbio : pas de réponse GT en 6 s ALORS QU'UN SAVE xART DIFFÉRÉ est en attente (le SEP attend probablement son ACK) ; plus aucun envoi jusqu'au power-cycle
+au Halted : 1 SAVE xART différé(s) en attente, 0 acquitté(s) (aucun mot émis vers 0x13 pour eux)

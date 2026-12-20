@@ -32,3 +32,14 @@ driver/linux/modules.order
 
 # réponses SEP brutes pouvant contenir des clés en clair (ligne rouge : jamais commit)
 logs/**/sks_*_outcome.bin
+
+# copies de travail des gabarits scellés importés par un run (déjà dans /state/, jamais versionnés)
+logs/**/catacomb-import/
+# requête unwrap_media_key : porte la media-key enveloppée (le sha8 du corps est dans les logs texte)
+logs/**/sks_unwrap_media_key_request.bin
+# ⚠️ contient la media-key EN CLAIR (run 2026-12-19 23:43, avant le correctif) : à caviarder/supprimer par Albert
+# (fichier root). Retirer cette ligne une fois le fichier nettoyé.
+logs/20261219-234351_mk23-bit2-probe/sks_setenv.log
+# marqueur vide + brouillons d'analyse
+.nobackup
+analysis/tmp/

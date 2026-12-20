@@ -1,0 +1,31 @@
+[    5.830023] systemd[1]: Starting Load/Save OS Random Seed...
+[   38.476764] sep_native soc:sep-native: /dev/sep_native prêt (lancer sepd) ; ACK des SAVE : refusé (un SAVE → Halted)
+[   47.429031] sep_native soc:sep-native: VERDICT sbio : VIVANT (B8 +0x00=0x01 +0x14=0x73 ; 2 mot(s) 0x08 après le 0x73 ; TAG 0xfc TYPE 0x73 ou TAG 0x04 : oui)
+[   47.681563] sep_native soc:sep-native: sbio < TAG 0xfc TYPE 0x15 PARAM 0x00 DATA 0x00000000 (GT, après le 0x73) : 0x000000000015fc08
+[   47.918523] sep_native soc:sep-native: sbio relais > moduleSerial2 (0x32) : charge 64 o en 1 fragment(s), tête [3a, 80, 00, 00, 00, 00, 00, 73]
+[   47.918627] sep_native soc:sep-native: sbio < TAG 0xfc TYPE 0x32 PARAM 0x00 DATA 0x00000000 (GT, après le 0x73) : 0x000000000032fc08
+[   47.918688] sep_native soc:sep-native: sbio relais : moduleSerial2 (0x32) terminé, réponse 18 o en 1 fragment(s), tête [46, 35, 38, 32, 31, 31, 34, 30]
+[   47.957201] sep_native soc:sep-native: sbio relais > moduleSerial2 (0x32) : charge 64 o en 1 fragment(s), tête [3a, 80, 00, 00, 00, 00, 00, 73]
+[   47.957293] sep_native soc:sep-native: sbio < TAG 0xfc TYPE 0x32 PARAM 0x00 DATA 0x00000000 (GT, après le 0x73) : 0x000000000032fc08
+[   47.957328] sep_native soc:sep-native: sbio relais : moduleSerial2 (0x32) terminé, réponse 18 o en 1 fragment(s), tête [46, 35, 38, 32, 31, 31, 34, 30]
+[   47.962133] sep_native soc:sep-native: B8 au < fe (envoi fragmenté) : 16310 octet(s) non nul(s) sur 0x4000 ; en-tête version 0x1 total 0x12 offset 0x0 opcode 0x32 fragment 0x12
+[   47.966492] sep_native soc:sep-native: B8 au < fe (envoi fragmenté) : 16310 octet(s) non nul(s) sur 0x4000 ; en-tête version 0x1 total 0x12 offset 0x0 opcode 0x32 fragment 0x12
+[   47.967151] sep_native soc:sep-native: B8 au < fe (envoi fragmenté) : 16310 octet(s) non nul(s) sur 0x4000 ; en-tête version 0x1 total 0x12 offset 0x0 opcode 0x32 fragment 0x12
+[   48.127912] sep_native soc:sep-native: sbio < TAG 0xfc TYPE 0x15 PARAM 0x00 DATA 0x00000000 (GT, après le 0x73) : 0x000000000015fc08
+[   48.440925] sep_native soc:sep-native: sbio relais > moduleSerial2 (0x32) : charge 64 o en 1 fragment(s), tête [3a, 80, 00, 00, 00, 00, 00, 91]
+[   48.441017] sep_native soc:sep-native: sbio < TAG 0xfc TYPE 0x32 PARAM 0x00 DATA 0x00000000 (GT, après le 0x73) : 0x000000000032fc08
+[   48.441041] sep_native soc:sep-native: sbio relais : moduleSerial2 (0x32) terminé, réponse 18 o en 1 fragment(s), tête [46, 35, 38, 32, 31, 31, 34, 30]
+[   48.698360] sep_native soc:sep-native: media-key : 2 passes capteur init terminées (next=34, T0 : lockState uid 501 attendu dans le journal) ; lancement DIFFÉRÉ de la chaîne EP 0x12 (getcap/set_env/unwrap_media_key)
+[   48.721719] sep_native soc:sep-native: VERDICT sks getcap : RÉPONDU (PARAM 0, état 0x0, theirs 2 → négociée v2 ; L 0x50, version d'en-tête 1, condensé OK, blob 0 o ; longueur 0x64, drapeaux d'appel 0x0000, TAG 0xcd) : 0x006400000001cd12
+[   48.728442] sep_native soc:sep-native: VERDICT sks setenv : ACCEPTÉ (PARAM 0, état 0x0 ; L 0x50, version d'en-tête 2, condensé OK ; longueur 0x58, drapeaux d'appel 0x0000, TAG 0xaa) : 0x005800000002aa12
+[   48.728444] sep_native soc:sep-native: sks unwrap_media_key : /dev/sep_sks attend la requête (0x94 o ; media-key disque rejouée, en-tête reconstruit)
+[   48.728462] sep_native soc:sep-native: sks unwrap_media_key : requête acceptée (148 o ; handle_y 0x0000000000000000, media-key enveloppée 0x28 o ; horodatage 48911842 µs)
+[   48.728494] sep_native soc:sep-native: > sks unwrap_media_key (TAG fil 0x32) : 0x0094000000033212
+[   48.728497] sep_native soc:sep-native: sks unwrap_media_key > EP 0x12 TAG 0x32 TYPE 0x03 PARAM 0x00 DATA 0x00940000 ; A12 = 0x94 o (handle_y 0x0000000000000000, media-key enveloppée 0x28 o, en-tête reconstruit + condensé v2) ; aucun autre mot vers 0x12
+[   48.728560] sep_native soc:sep-native: keystore < EP 0x12 'sks' TAG 0xb2 TYPE 0x03 PARAM 0xf5 DATA 0x00000000 (sks : réponse RPC (TAG|0x80) ; attendue seulement après le get_capabilities d'allow_sks=2 ; EP ouvert ; champs sks op 0x32 txn 0x03 len 0x0 flag 0x0) : 0x00000000f503b212
+[   48.728577] sep_native soc:sep-native: sks unwrap_media_key < réponse appariée : TAG 0xb2 TYPE 0x03 PARAM -11 DATA 0x00000000 (longueur 0x0, drapeaux d'appel 0x0000) : 0x00000000f503b212
+[   48.731603] sep_native soc:sep-native: B12 après un mot (unwrap_media_key) : 44 octet(s) non nul(s) sur 0x8000 ; en-tête version 0x50 total 0x7d4a0493 offset 0xf8650221 opcode 0x2 fragment 0xabc06ba5
+[   48.734633] sep_native soc:sep-native: B12 en fin d'écoute (unwrap_media_key) : 44 octet(s) non nul(s) sur 0x8000 ; en-tête version 0x50 total 0x7d4a0493 offset 0xf8650221 opcode 0x2 fragment 0xabc06ba5
+[   48.734644] sep_native soc:sep-native: VERDICT sks unwrap_media_key : REFUS (PARAM -11 ≠ 0 ; TAG 0xb2) : 0x00000000f503b212
+[   48.734645] sep_native soc:sep-native: unwrap_media_key : T1 — comparer la notif lockState uid 501 EP 0x08 (< TAG 0x01 ... DATA 0x000001f5) à T0 : bit2 0x15/0x55 → 0x11 = LEVÉ
+[   48.734646] sep_native soc:sep-native: VERDICT keystore : skdl OUVERT sks OUVERT scrd OUVERT ; mots reçus pendant/avant l'écoute : skdl 0 sks 3 scrd 0 ; puis 0x73

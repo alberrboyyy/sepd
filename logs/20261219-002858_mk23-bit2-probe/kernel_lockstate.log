@@ -1,0 +1,19 @@
+[    6.369245] systemd[1]: Starting Load/Save OS Random Seed...
+[   66.201528] sep_native soc:sep-native: /dev/sep_native prêt (lancer sepd) ; ACK des SAVE : refusé (un SAVE → Halted)
+[   75.203653] sep_native soc:sep-native: VERDICT sbio : VIVANT (B8 +0x00=0x01 +0x14=0x73 ; 2 mot(s) 0x08 après le 0x73 ; TAG 0xfc TYPE 0x73 ou TAG 0x04 : oui)
+[   75.401175] sep_native soc:sep-native: sbio < TAG 0xfc TYPE 0x15 PARAM 0x00 DATA 0x00000000 (GT, après le 0x73) : 0x000000000015fc08
+[   75.635466] sep_native soc:sep-native: sbio relais > moduleSerial2 (0x32) : charge 64 o en 1 fragment(s), tête [3a, 80, 00, 00, 00, 00, 00, 12]
+[   75.635559] sep_native soc:sep-native: sbio < TAG 0xfc TYPE 0x32 PARAM 0x00 DATA 0x00000000 (GT, après le 0x73) : 0x000000000032fc08
+[   75.635613] sep_native soc:sep-native: sbio relais : moduleSerial2 (0x32) terminé, réponse 18 o en 1 fragment(s), tête [46, 35, 38, 32, 31, 31, 34, 30]
+[   75.676392] sep_native soc:sep-native: sbio relais > moduleSerial2 (0x32) : charge 64 o en 1 fragment(s), tête [3a, 80, 00, 00, 00, 00, 00, 12]
+[   75.676475] sep_native soc:sep-native: sbio < TAG 0xfc TYPE 0x32 PARAM 0x00 DATA 0x00000000 (GT, après le 0x73) : 0x000000000032fc08
+[   75.676502] sep_native soc:sep-native: sbio relais : moduleSerial2 (0x32) terminé, réponse 18 o en 1 fragment(s), tête [46, 35, 38, 32, 31, 31, 34, 30]
+[   75.679326] sep_native soc:sep-native: B8 au < fe (envoi fragmenté) : 16300 octet(s) non nul(s) sur 0x4000 ; en-tête version 0x1 total 0x12 offset 0x0 opcode 0x32 fragment 0x12
+[   75.679975] sep_native soc:sep-native: B8 au < fe (envoi fragmenté) : 16300 octet(s) non nul(s) sur 0x4000 ; en-tête version 0x1 total 0x12 offset 0x0 opcode 0x32 fragment 0x12
+[   75.680553] sep_native soc:sep-native: B8 au < fe (envoi fragmenté) : 16300 octet(s) non nul(s) sur 0x4000 ; en-tête version 0x1 total 0x12 offset 0x0 opcode 0x32 fragment 0x12
+[   75.842824] sep_native soc:sep-native: sbio < TAG 0xfc TYPE 0x15 PARAM 0x00 DATA 0x00000000 (GT, après le 0x73) : 0x000000000015fc08
+[   76.163518] sep_native soc:sep-native: sbio relais > moduleSerial2 (0x32) : charge 64 o en 1 fragment(s), tête [3a, 80, 00, 00, 00, 00, 00, 6b]
+[   76.163605] sep_native soc:sep-native: sbio < TAG 0xfc TYPE 0x32 PARAM 0x00 DATA 0x00000000 (GT, après le 0x73) : 0x000000000032fc08
+[   76.163629] sep_native soc:sep-native: sbio relais : moduleSerial2 (0x32) terminé, réponse 18 o en 1 fragment(s), tête [46, 35, 38, 32, 31, 31, 34, 30]
+[   76.426949] sep_native soc:sep-native: media-key : 2 passes capteur init terminées (next=34, T0 : lockState uid 501 attendu dans le journal) ; lancement DIFFÉRÉ de la chaîne EP 0x12 (getcap/set_env/unwrap_media_key)
+[   76.459404] sep_native soc:sep-native: VERDICT sks getcap : RÉPONDU (PARAM 0, état 0x0, theirs 2 → négociée v2 ; L 0x50, version d'en-tête 1, condensé OK, blob 0 o ; longueur 0x64, drapeaux d'appel 0x0000, TAG 0xcd) : 0x006400000001cd12

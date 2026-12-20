@@ -1,0 +1,44 @@
+sks_setenv: cpx-encryption-mode = 0 (/proc/device-tree/defaults/cpx-encryption-mode absent → 0 (comme le kext))
+sks_setenv: /dev/sep_sks ouvert
+sks_setenv: get_capabilities accepté par le noyau après 508 essai(s) EAGAIN
+sks_setenv: écrit /home/albert/Desktop/sep-touchid/logs/20261219-004248_mk23-bit2-probe/sks_getcap_request.bin
+sks_setenv: set_env accepté par le noyau après 0 essai(s) EAGAIN
+sks_setenv: set_env (0x470 o) — mot > EP 0x12 TAG 0x2a TYPE 0x02 PARAM 0 DATA 0x04700000
+sks_setenv:   en-tête v2 ; 0x04 condensé v2 = c5a896128ed0a7fb4885bad7c0f210a9
+sks_setenv:   état 0 ; u64 1 ; blob 0x40c o : version 1, cpx-encryption-mode 0, mode 4, 0x400 o réservés nuls
+sks_setenv:   horodatage 48910712 µs ; uniqueid 0x0 ; uid 501 ; cdhash 05fe405753166f125559e7c9ac558654f107c7e9 (SHA-1 de l'uniqueid)
+sks_setenv:   +0x000 : 50 00 00 00 c5 a8 96 12 8e d0 a7 fb 48 85 ba d7
+sks_setenv:   +0x010 : c0 f2 10 a9 02 00 00 00 78 51 ea 02 00 00 00 00
+sks_setenv:   +0x020 : 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+sks_setenv:   +0x030 : 00 00 00 00 f5 01 00 00 05 fe 40 57 53 16 6f 12
+sks_setenv:   +0x040 : 55 59 e7 c9 ac 55 86 54 f1 07 c7 e9 00 00 00 00
+sks_setenv:   +0x050 : 00 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00
+sks_setenv:   +0x060 : 0c 04 00 00 01 00 00 00 00 00 00 00 04 00 00 00
+sks_setenv:   +0x070 .. +0x470 : 0x400 o à zéro (réservé)
+sks_setenv: écrit /home/albert/Desktop/sep-touchid/logs/20261219-004248_mk23-bit2-probe/sks_setenv_request.bin
+sks_setenv: media-key : uid 501, handle_y 0x0000000000000000 ; unwrap_media_key(REPLAY 0x94 o, /home/albert/apfs-keybag-20261218-153900/unwrap_media_key_0x32_body.bin) — media-key enveloppée rejouée verbatim, en-tête reconstruit
+sks_setenv: unwrap_media_key accepté par le noyau après 0 essai(s) EAGAIN
+sks_setenv: écrit /home/albert/Desktop/sep-touchid/logs/20261219-004248_mk23-bit2-probe/sks_unwrap_media_key_request.bin
+sks_setenv: écrit /home/albert/Desktop/sep-touchid/logs/20261219-004248_mk23-bit2-probe/sks_unwrap_media_key_outcome.bin
+VERDICT getcap : RÉPONDU (état 0, theirs 2 → négociée v2, condensé OK) mot 0x006400000001cd12
+VERDICT setenv : ACCEPTÉ (PARAM 0, état 0 ; L 0x50, version d'en-tête 2, condensé OK) mot 0x005800000002aa12
+instantané de B12 (0x80 o) :
+  +0x000 : 50 00 00 00 93 04 4a 7d 21 02 65 f8 00 ed 22 70
+  +0x010 : 2d b1 9e 2d 02 00 00 00 a5 6b c0 ab 00 00 00 00
+  +0x020 : 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  +0x030 : 00 00 00 00 f5 01 00 00 05 fe 40 57 53 16 6f 12
+  +0x040 : 55 59 e7 c9 ac 55 86 54 f1 07 c7 e9 00 00 00 00
+  +0x050 : 00 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00
+  +0x060 : 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  +0x070 : 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+VERDICT sks unwrap_media_key : REFUS (PARAM -11 = statut signé ≠ 0) mot 0x00000000f503b212
+instantané de B12 (0x80 o) :
+  +0x000 : 50 00 00 00 93 04 4a 7d 21 02 65 f8 00 ed 22 70
+  +0x010 : 2d b1 9e 2d 02 00 00 00 a5 6b c0 ab 00 00 00 00
+  +0x020 : 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  +0x030 : 00 00 00 00 f5 01 00 00 05 fe 40 57 53 16 6f 12
+  +0x040 : 55 59 e7 c9 ac 55 86 54 f1 07 c7 e9 00 00 00 00
+  +0x050 : 00 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00
+  +0x060 : 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  +0x070 : 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+sks_setenv: media-key VERDICT : unwrap_media_key a RÉPONDU (PARAM ≠ 0) — lecture obtenue ; comparer lockState uid 501 EP 0x08 T0/T1 dans dmesg
