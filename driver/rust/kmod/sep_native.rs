@@ -376,8 +376,13 @@ mod drv {
     /// Délai maximal par réponse de la ROM. m1n1 attend sans limite ; 5 s = délai du harnais pour les acks
     /// CNTL (`pending/sep_native_persist.sh`). Valeur `hypothèse` (aucune mesure de latence de la ROM).
     const BOOT_REPLY_TIMEOUT_MS: u32 = 5000;
-    /// Après 0x6A, temps d'écoute avant d'afficher la table de découverte (C1 : annonces ~0,6 s après).
+    /// Après 0x6A : délai MAXIMAL d'écoute de la découverte avant d'ouvrir 0x13. mk29 : on sort dès la fin de la
+    /// découverte de boot (`xarm` annoncé + CNTL spontané TYPE 0x10, cf. `boot_discovery_done`) ; 3 s = l'ancienne
+    /// pause fixe, gardée comme borne (sans l'événement, comportement mk28 inchangé).
     const DISCOVERY_SETTLE_MS: u32 = 3000;
+    /// CNTL spontané (TAG 0) qui CLÔT la découverte de boot : dernier mot reçu avant l'ouverture de 0x13 dans les 83
+    /// boots natifs journalisés (`logs/*/kernel.log`, 3 ordres d'annonce différents, 0x10 toujours en dernier).
+    const CNTL_BOOT_END: u8 = 0x10;
 
     // Disposition de la shmem : m1n1 `SEPShMem` (même résultat octet pour octet que `sep.rs::build_shmem`,
     // au magic près). Table de 16 octets par entrée (nom, taille, offset), puis `llun`.
@@ -455,10 +460,15 @@ mod drv {
     );
     /// xART considéré calme : aucune requête 0x13 en attente et aucun mot 0x13 (reçu ou envoyé) depuis ce délai.
     const SBIO_QUIET_MS: i64 = 2000;
+    /// mk29 : même calme, mais une fois `sks` (EP 0x12) annoncé AVEC ses tailles — dernière annonce de la rafale xART de
+    /// boot (VU : après elle, au plus 2 FETCH, le dernier ≤ 0,39 s plus tard ; ~70 boots natifs, L6 : 88 ms). Sans
+    /// cette annonce, SBIO_QUIET_MS (mk28) s'applique.
+    const SBIO_QUIET_AFTER_SKS_MS: i64 = 1000;
     /// Délai maximal (depuis la fin de l'ouverture de 0x13) pour voir `sbio` annoncé puis le xART calme ; au-delà,
     /// rien n'est envoyé à 0x08 (pas de Halted : le service xART continue).
     const SBIO_WAIT_MAX_MS: i64 = 120_000;
-    /// Écoute de l'EP 0x08 après le 0x73.
+    /// Écoute MAXIMALE de l'EP 0x08 après le 0x73. mk29 : on sort dès la réponse GT `< fc 0x73` (68/68 boots natifs :
+    /// `< TAG 0x04` puis `< fc 0x73`, plus aucun mot 0x08 dans le reste des 6 s).
     const SBIO_LISTEN_MS: i64 = 6000;
     /// Pas d'attente des boucles sbio (réveils du work en plus).
     const SBIO_POLL_MS: u32 = 250;
@@ -472,9 +482,11 @@ mod drv {
     /// Bit du mot lockState 16 bits (`PARAM << 8 | TYPE`) posé sous macOS avant CHAQUE 0x09 (87/87,
     /// `docs/match_code1_diff.md` §2) : PARAM 0x02. Jamais vu en natif avant mk25 ; rôle exact = hypothèse.
     const LOCK_KEYBAG_OPEN: u16 = 0x0200;
-    /// allow_sks=24 : attente passive après chaque étape candidate avant le jalon T0/T1/T2 (macOS : notif +0.1..12 ms
-    /// après le `> fc 0x71`, 24/24 ; marge large).
+    /// allow_sks=24 : attente passive MAXIMALE avant le jalon T0/T1/T2/T3 (macOS : notif +0.1..12 ms après le
+    /// `> fc 0x71`, 24/24 ; marge large). mk29 : chaque jalon sort dès sa notification lockState (cf. `bit2_settle`).
     const BIT2_SETTLE_MS: i64 = 500;
+    /// T0 : notifications lockState uid 501 attendues après les 2 imports 0x6d (VU 8/8 : 0x15 puis 0x55, avant l'ACK).
+    const T0_LOCK_NOTES: u32 = 2;
     /// Annonce 0x1d de sbio sur 0x13 : DATA = 'sbi' (24 bits bas), PARAM = 'o' (c12 : `TYPE 0x1d PARAM 0x6f DATA
     /// 0x00736269`). Ouverture précoce (sbio_open=1) dès que son ack (TYPE 0x16) est envoyé, comme macOS (~35 ms).
     const SBIO_ANNOUNCE_DATA: u32 = 0x0073_6269;
@@ -1134,6 +1146,8 @@ mod drv {
         lock501: Option<u16>,
         /// Nombre de notifications lockState uid 501 reçues (pour dater T0/T1/T2 dans le journal).
         lock501_n: u32,
+        /// mk29 : `lock501_n` au moment où le 0x71 est admis (T2 = la 1re notification lockState qui le suit).
+        bl_lock_n: u32,
         txn: Option<Txn>,
         counter: CounterChecker,
         /// Réponse réassemblée (préallouée à MAX_REPLY au probe) ; `reply` = mot final, en attente de lecture.
@@ -1214,6 +1228,10 @@ mod drv {
         sbio_alive_msg: bool,
         /// L'ack (TYPE 0x16) de l'annonce 0x1d 'sbio' a été envoyé au SEP (déclencheur de l'ouverture précoce).
         sbio_ack_sent: bool,
+        /// mk29 : réponse GT `< fc 0x73` reçue après la poignée (fin de l'écoute sbio).
+        sbio_hello_reply: bool,
+        /// mk29 : CNTL spontané TYPE 0x10 reçu (fin de la découverte de boot).
+        boot_end: bool,
         relay: Relay,
         // --- J7a (allow_sks=1), indices de `KS_EPS` (skdl, sks, scrd) ---
         /// L'ack (TYPE 0x16) de l'annonce 0x1d de cet EP a été envoyé.
@@ -1511,6 +1529,8 @@ mod drv {
                 sbio_rx_after: 0,
                 sbio_alive_msg: false,
                 sbio_ack_sent: false,
+                sbio_hello_reply: false,
+                boot_end: false,
                 ks_acked: [false; 3],
                 ks_opening: None,
                 ks_gate: OpenGate::closed(),
@@ -1685,6 +1705,7 @@ mod drv {
                     pass_save0: (0, 0),
                     lock501: None,
                     lock501_n: 0,
+                    bl_lock_n: 0,
                     txn: None,
                     counter: CounterChecker::new(),
                     buf: relay_buf,
@@ -1704,9 +1725,24 @@ mod drv {
             }
         }
 
-        /// xART calme : aucune requête 0x13 en attente, aucun ack CNTL attendu, aucun mot 0x13 depuis 2 s.
+        /// xART calme : aucune requête 0x13 en attente, aucun ack CNTL attendu, aucun mot 0x13 depuis 2 s — ou depuis
+        /// 1 s une fois `sks` annoncé avec ses tailles (fin de la rafale de boot, mk29).
         fn xart_quiet(&self) -> bool {
-            self.n_pend == 0 && self.cntl_wait.is_none() && self.xart_last.is_none_or(|t| t.elapsed().as_millis() >= SBIO_QUIET_MS)
+            let ms = if self.sks_announced() { SBIO_QUIET_AFTER_SKS_MS } else { SBIO_QUIET_MS };
+            self.n_pend == 0 && self.cntl_wait.is_none() && self.xart_last.is_none_or(|t| t.elapsed().as_millis() >= ms)
+        }
+
+        /// `sks` annoncé en 0xFD au numéro attendu (0x12), tailles comprises.
+        fn sks_announced(&self) -> bool {
+            self.ep_by_name(&KS_EPS[KS_SKS].name) == Some(EP_SKS)
+                && self.ep_index(EP_SKS).and_then(|k| self.eps[k].as_ref()).is_some_and(|x| x.sizes_raw.is_some())
+        }
+
+        /// Fin de la découverte de boot : `xarm` annoncé en 0x13 avec ses tailles ET CNTL spontané TYPE 0x10 reçu.
+        fn boot_discovery_done(&self) -> bool {
+            self.boot_end
+                && self.ep_by_name(b"xarm") == Some(EP_XART)
+                && self.ep_index(EP_XART).and_then(|k| self.eps[k].as_ref()).is_some_and(|x| x.sizes_raw.is_some())
         }
 
         fn pend_index(&self, seq: u32) -> Option<usize> {
@@ -1912,6 +1948,9 @@ mod drv {
                 (discovery::EP_DISCOVERY, _) if core.xart_open => self.ignore(core, "0xFD TYPE inconnu", raw),
                 (discovery::EP_CNTL, ty) if w.tag == 0 && CNTL_SPONTANEOUS.contains(&ty) => {
                     dev_info!(self.dev, "CNTL spontané connu TYPE {:#04x} (rien envoyé)\n", ty);
+                    if ty == CNTL_BOOT_END {
+                        core.boot_end = true;
+                    }
                 }
                 (discovery::EP_CNTL, CNTL_ACK) if core.cntl_wait == Some(w.tag) => {
                     core.cntl_wait = None;
@@ -2352,6 +2391,9 @@ mod drv {
                 core.sbio_rx_after = core.sbio_rx_after.saturating_add(1);
                 if (w.tag == GT_TAG_CMD && w.ty == SBIO_OP_HELLO) || w.tag == SBIO_TAG_ALIVE {
                     core.sbio_alive_msg = true;
+                }
+                if core.sbio == SbioPhase::HelloSent && w.tag == GT_TAG_CMD && w.ty == SBIO_OP_HELLO {
+                    core.sbio_hello_reply = true;
                 }
             }
             // Les notifications lockState (TAG 0x01) sont TOUJOURS journalisées (même au-delà de la limite) : ce sont
@@ -3221,7 +3263,12 @@ mod drv {
             };
             if early {
                 self.sbio_wait(&mut core, quiet_start, true)?;
-                dev_info!(self.dev, "sbio : xART calme ({} ms sans trafic 0x13, aucune requête en attente) ; envoi du 0x73\n", SBIO_QUIET_MS);
+                dev_info!(
+                    self.dev,
+                    "sbio : xART calme ({} ms sans trafic 0x13{}, aucune requête en attente) ; envoi du 0x73\n",
+                    if core.sks_announced() { SBIO_QUIET_AFTER_SKS_MS } else { SBIO_QUIET_MS },
+                    if core.sks_announced() { " après l'annonce de sks" } else { "" }
+                );
             }
             // 3. Poignée 0x73 : A8 = gt_packet capturé, relu avant l'envoi.
             // SAFETY: `a8` est une allocation cohérente de `a8.len()` (= SBIO_OOL_SIZE) octets, vivante (tenue par
@@ -3244,7 +3291,7 @@ mod drv {
             let t0 = Instant::<Monotonic>::now();
             let mut seen = core.sbio_rx_after;
             let mut dumps = 0;
-            while t0.elapsed().as_millis() < SBIO_LISTEN_MS && core.state != State::Halted {
+            while t0.elapsed().as_millis() < SBIO_LISTEN_MS && core.state != State::Halted && !core.sbio_hello_reply {
                 if let CondVarTimeoutResult::Signal { .. } = self.cv.wait_interruptible_timeout(&mut core, msecs_to_jiffies(SBIO_POLL_MS)) {
                     dev_warn!(self.dev, "signal pendant l'écoute de sbio : écoute écourtée\n");
                     break;
@@ -3255,6 +3302,12 @@ mod drv {
                     self.dump_b8(b8, "B8 après un mot sbio");
                 }
             }
+            dev_info!(
+                self.dev,
+                "sbio : écoute close après {} ms ({})\n",
+                t0.elapsed().as_millis(),
+                if core.sbio_hello_reply { "< fc 0x73 reçu" } else { "borne atteinte, pas de < fc 0x73" }
+            );
             let (b0, b14) = self.dump_b8(b8, "B8 en fin d'écoute");
             let alive = (b0 == 1 && b14 == SBIO_OP_HELLO) || core.sbio_alive_msg;
             dev_info!(
@@ -3556,7 +3609,8 @@ mod drv {
             }
             if bit2_match_level() {
                 // Laisser arriver les notifs lockState émises pendant/juste après le 2e 0x6d (macOS : avant son ACK).
-                self.bit2_settle(&mut core, BIT2_SETTLE_MS);
+                // mk29 : sortie dès la 2e notification uid 501 (VU 8/8 : déjà là à l'ACK du 2e 0x6d).
+                self.bit2_settle(&mut core, BIT2_SETTLE_MS, "T0", |c| c.relay.lock501_n >= T0_LOCK_NOTES);
                 self.log_bit2(&core, "T0", "après les 2 imports catacombe 0x6d, AVANT toute op EP 0x12");
                 dev_info!(self.dev, "bit2 (allow_sks=24/25, bit2_steps={:#x}) : lancement DIFFÉRÉ de la chaîne EP 0x12 (getcap/set_env{})\n",
                           param_bit2_steps(), if mediakey_step_enabled() { "/unwrap_media_key 0x32" } else { ", 0x32 SAUTÉ" });
@@ -3602,7 +3656,11 @@ mod drv {
                 // Correctif 2026-12-20 : T1 est échantillonné ICI, AVANT que le 0x71 puisse partir — `relay_cmd` retient
                 // toute commande du relais tant que `bit2_t1_done` est faux (au run 00:03 le 0x71 était parti dès la
                 // réponse du 0x32, et T1 avait été lu après lui).
-                self.bit2_settle(&mut core, BIT2_SETTLE_MS);
+                // mk29 : la pause ne servait qu'à voir l'effet du 0x32 sur bit2 (aucune notification attendue de
+                // getcap/set_env : T1 = T0 sur les 6 runs). Sans 0x32 : T1 lu tout de suite ; avec : 500 ms comme avant.
+                if mediakey_step_enabled() {
+                    self.bit2_settle(&mut core, BIT2_SETTLE_MS, "T1", |_| false);
+                }
                 self.log_bit2(&core, "T1", if mediakey_step_enabled() { "après getcap/set_env/unwrap_media_key 0x32, AVANT d'admettre le 0x71" } else { "après getcap/set_env (0x32 SAUTÉ, bit2_steps bit0=0), AVANT d'admettre le 0x71" });
                 dev_info!(self.dev, "bit2 : 0x71 LoadBioLockoutRecord {} ; puis passe de match\n", if biolockout_step_enabled() { "ADMIS (une fois, bit2_steps bit1=1)" } else { "NON admis (bit2_steps bit1=0)" });
                 core.bit2_t1_done = true;
@@ -3666,8 +3724,9 @@ mod drv {
                 }
             }
             // 3. Jalon T3, puis décision de la porte de match.
+            // mk29 : sortie dès la notification lockState uid 501 PARAM 0x02 (VU 6/6 : juste après la réponse du 0x18).
             if core.state == State::Running {
-                self.bit2_settle(core, BIT2_SETTLE_MS);
+                self.bit2_settle(core, BIT2_SETTLE_MS, "T3", |c| c.relay.unlocked501);
             }
             match core.relay.lock501 {
                 Some(ls) => dev_info!(
@@ -3834,14 +3893,16 @@ mod drv {
         }
 
         /// Attente passive bornée (`ms`), `core` relâché pendant l'attente : laisse le work journaliser les notifications
-        /// lockState arrivées juste après une étape. N'envoie rien. Sort tôt si l'état n'est plus Running ou sur signal.
-        fn bit2_settle(&self, core: &mut MutexGuard<'_, Core>, ms: i64) {
+        /// lockState arrivées juste après une étape. N'envoie rien. mk29 : sort dès que `done` est vrai (la notification
+        /// attendue est là) ; sinon comme avant, à la borne, si l'état n'est plus Running ou sur signal.
+        fn bit2_settle(&self, core: &mut MutexGuard<'_, Core>, ms: i64, t: &str, done: impl Fn(&Core) -> bool) {
             let t0 = Instant::<Monotonic>::now();
-            while t0.elapsed().as_millis() < ms && core.state == State::Running {
+            while !done(core) && t0.elapsed().as_millis() < ms && core.state == State::Running {
                 if let CondVarTimeoutResult::Signal { .. } = self.cv.wait_interruptible_timeout(core, msecs_to_jiffies(SBIO_POLL_MS)) {
-                    return;
+                    break;
                 }
             }
+            dev_info!(self.dev, "attente {} : {} après {} ms (borne {} ms)\n", t, if done(core) { "événement reçu" } else { "borne atteinte" }, t0.elapsed().as_millis(), ms);
         }
 
         /// allow_sks=24 : jalon de lecture de bit2 (T0/T1/T2) — dernière notif lockState uid 501 reçue à cet instant.
@@ -7129,6 +7190,10 @@ mod drv {
                     return Err(EINVAL);
                 }
             };
+            if bl_window {
+                // mk29 : référence du jalon T2 (la notification lockState qui suit CE 0x71).
+                core.relay.bl_lock_n = core.relay.lock501_n;
+            }
             let frags_in = sbio_gate::cmd_frags(step, payload.len());
             if self.write_a8(&mut core, step, payload, 0).is_err() {
                 return Err(EIO);
@@ -7288,7 +7353,9 @@ mod drv {
             // entre la requête et l'ACK sous macOS ; on laisse encore BIT2_SETTLE_MS pour une notif tardive).
             if core::ptr::eq(step, &sbio_gate::LOAD_BIOLOCKOUT) {
                 core.relay.bl_done = true;
-                self.bit2_settle(&mut core, BIT2_SETTLE_MS);
+                // mk29 : sortie dès la 1re notification lockState uid 501 qui suit le 0x71 (VU 7/7 : elle arrive avant
+                // son ACK). La passe de match, elle, attend toujours la fin de la chaîne keybag (porte de match).
+                self.bit2_settle(&mut core, BIT2_SETTLE_MS, "T2", |c| c.relay.lock501_n > c.relay.bl_lock_n);
                 if core.state != State::Running {
                     return Err(EIO);
                 }
@@ -7527,13 +7594,24 @@ mod drv {
             }
         }
 
-        /// Attend `ms` millisecondes en laissant le work remplir la table (réveils ignorés).
+        /// Laisse le work remplir la table de découverte jusqu'à sa fin (`boot_discovery_done`), au plus `ms`
+        /// millisecondes (mk29 ; avant : `ms` entières). Le work réveille `cv` après chaque lot de mots.
         fn settle(&self, ms: u32) {
             let mut core = self.core.lock();
+            let t0 = Instant::<Monotonic>::now();
             let mut left = msecs_to_jiffies(ms);
-            while let CondVarTimeoutResult::Woken { jiffies } = self.cv.wait_interruptible_timeout(&mut core, left) {
-                left = jiffies;
+            while !core.boot_discovery_done() && core.state == State::Running {
+                match self.cv.wait_interruptible_timeout(&mut core, left) {
+                    CondVarTimeoutResult::Woken { jiffies } => left = jiffies,
+                    _ => break,
+                }
             }
+            dev_info!(
+                self.dev,
+                "découverte de boot : {} après {} ms (borne {} ms)\n",
+                if core.boot_discovery_done() { "close (xarm + CNTL 0x10)" } else { "NON close (borne atteinte)" },
+                t0.elapsed().as_millis(), ms
+            );
         }
     }
 
