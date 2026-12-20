@@ -25,6 +25,24 @@ verdict de match 0x09 ..... ❌ TAG 0xff, erreur GT code 1 — IDENTIQUE avec bi
 - ⚠️ **Fraîcheur** : tout boot macOS périme époque + catacombe. Ne pas booter macOS sans refaire le trio.
 - m1n1 est boot object du volume macOS 13.5 (kmutil, Albert) ; ALARM se boote par les startup options.
 
+## MAJ 2026-12-20 ~02:00 — mk27 PRÊT (SAVE acquittés) ; à faire avant de le lancer
+- **mk26 (01:04)** : SAVE différé → le SEP sert encore sbio ; à lockState 0x0228 le `0x09` ne rend plus code 1, il reste
+  sans réponse (suspendu derrière le SAVE). Sous macOS aucun verdict n'existe sans SAVE acquitté (sceptique,
+  `docs/besoins_avant_ack.md`) ⇒ décision d'Albert : **on acquitte**.
+- **mk27 prêt, jamais joué** : `pending/mk27_save_ack_match_go.sh`, `.ko` 4f3ea8fa dans `~/kbuild/mk27`, plan
+  `docs/xart_ack_match_plan.md`. Store de travail = copie `state/store-linux-<date>` (jamais `store-bhv`) ; ACK seulement
+  après 0x0228 ; verdict `0x09` (60 s) ; `0x70` après verdict → `biolockout_after.bin`. Run suivant : `FROM_STORE=…`.
+  Après ce run, macOS et l'hyperviseur seront probablement inutilisables jusqu'à un DFU.
+- **Avant mk27 (ordre)** : (1) Fedora doit booter depuis GRUB (entrée « Fedora Asahi (7.2.12) » corrigée le 20/12 ; l'entrée
+  morte « Fedora (p8) » est retirée) ; (2) image LUKS à froid depuis Fedora vers le PC — btrfs DÉJÀ réduit à 50G,
+  `count=51500`, récepteur `~/mac-dfu/recv_alarm2.sh <IP> 51500`, sha identiques des deux côtés (`docs/dfu.md` §1) ;
+  (3) retour ALARM, `sudo btrfs filesystem resize max /` ; (4) mk27 + doigt ; (5) copier le store de travail sur le PC.
+- **⚠️ Le btrfs d'ALARM est actuellement réduit à 50G** (7,7 G libres) : penser au `resize max` après l'image.
+- Ne pas booter macOS avant mk27 (périme époque + catacombe). DFU : `docs/dfu.md`, liste `docs/dfu_log.md` ; IPSW 13.5
+  sha vérifié le 20/12 ; carte blanche à Claude pour lancer le DFU dès que les sha sont bons.
+- Reste à Albert : `sudo rm` des 2 fichiers du run 23:43 contenant la media-key en clair
+  (`logs/20261219-234351_mk23-bit2-probe/sks_setenv.log` et `sks_unwrap_media_key_outcome.bin`).
+
 ## MAJ 2026-12-20 00:44 — run C fait : état macOS atteint, SAVE sur le chemin
 - **VU** : chaîne keybag de login rejouée 5/5 PARAM 0 (`load_keybag` handle 1 : le -11 de J29 était @0x58), notif déverrouillage
   `0xfffffe0b`, **lockState uid 501 = 0x0228** (bit 0x0200 obtenu, sans preuve de mot de passe). bit2 : levé par le 0x71 seul (3 runs).
