@@ -298,8 +298,10 @@ mod tests {
         assert_eq!(save_budget(2), 16);
         assert_eq!(save_budget(3), 20);
         assert_eq!(save_budget(8), 40);
+        assert_eq!(save_budget(10), MAX_SAVES); // 48 : plafonné dès 10 passes
         assert_eq!(save_budget(1000), MAX_SAVES);
-        for n in 2..=8u32 {
+        // mk30 : le plafond de passes garde la marge pour TOUTES les valeurs admises (20 : 3 + 40 + 4 = 47 <= 48)
+        for n in 2..=crate::sbio_gate::MATCH_PASSES_MAX {
             assert!(save_budget(n) >= 3 + 2 * n + 4 && save_budget(n) <= MAX_SAVES); // 3 au login + 2 par passe, marge
         }
     }

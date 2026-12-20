@@ -879,8 +879,10 @@ impl MatchVariant {
 // Source : captures macOS 13.5 (68 verdicts, `analysis/interpass_scan.py`). Après CHAQUE verdict l'AP envoie
 // `0x1f`, `0x22`, [`0x0b` si match], `0x70`, et `0x21` quand la notification `< TAG 0x03` est arrivée ; puis le `0x23`
 // de la tentative suivante. Rien ici n'est `vérifié` en natif. Toutes les requêtes de fin de passe sont VIDES.
-/// Plafond de `match_passes` (passes de match admises dans une session).
-pub const MATCH_PASSES_MAX: u32 = 8;
+/// Plafond de `match_passes` (passes de match admises dans une session). mk30 (`sepd serve`) : 20 (mk28/mk29 : 8). Avec
+/// 3 SAVE au déverrouillage + 2 par passe, 20 passes = 43 SAVE au plus, sous `xart_gate::MAX_SAVES` (48) avec la marge
+/// de 4 que vérifie `xart_gate::save_budget` (3 + 2 × 20 + 4 = 47).
+pub const MATCH_PASSES_MAX: u32 = 20;
 pub const OP_MATCH_POLICY: u8 = 0x1F;
 pub const OP_BGOPS_ENABLE: u8 = 0x22;
 pub const OP_BGOPS_RESULT: u8 = 0x21;
@@ -969,6 +971,62 @@ pub fn check_next_pass(v: &MatchVariant, max_passes: u32, started: u32, sent: u8
     }
     if v.play_70 && sent & TAIL_70 == 0 {
         return Err("fin de passe incomplète : 0x70 non envoyé");
+    }
+    pass_lock_ok(lock)
+}
+
+// --- mk30 : image refusée au `0x07` → reprise `0x22` puis nouvelle capture `0x23` -------------------------------------
+// VU macOS 13.5 (15 fois : C3 ×2, C6, C8 ×3, C11 ×6, C16 ×2, C20) : après un `0x07` dont la réponse a `+0x06/+0x07` ≠
+// `01 01` (et `+0x02` = 2), l'AP n'envoie NI `0x28` NI `0x09` : `0x22`, puis `0x23 0x06 0x65 0x07` d'une nouvelle image.
+// Toutes les réponses avec `+0x06/+0x07 = 01 01` sont suivies du `0x09` (ou du `0x28`). VU natif mk29 (02:55, passe 3) :
+// `+0x02 = 2`, `+0x06 = 00 00`, `0x09` forcé → `TAG 0xff` code 0x191, aucun SAVE. Règle retenue (plus stricte que macOS,
+// qui envoie aussi le `0x09` après `+0x02 = 2`/`3` avec `01 01`) : exploitable SEULEMENT si `+0x02 = 0` ET `01 01`.
+/// Classement de la réponse au `0x07` (`imgProcResFull`). Seuls `+0x02` et `+0x06/+0x07` sont lus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImgResult {
+    /// `+0x02 = 0` et `+0x06/+0x07 = 01 01` : le `0x09` peut partir.
+    Usable,
+    /// Réponse non vide, autre forme : image refusée → reprise `0x22` (jamais de `0x28` / `0x09`).
+    Retry,
+    /// Réponse vide (`TAG 0xff`) : erreur ; seul le `0x0b` de clôture reste admis.
+    Error,
+}
+pub const IMG_RESULT_MODE_OFF: usize = 0x02;
+pub const IMG_RESULT_FLAGS_OFF: usize = 0x06;
+pub fn classify_img_result(r: &[u8]) -> ImgResult {
+    if r.is_empty() {
+        return ImgResult::Error;
+    }
+    let mode0 = r.get(IMG_RESULT_MODE_OFF) == Some(&0);
+    let flags = r.get(IMG_RESULT_FLAGS_OFF..IMG_RESULT_FLAGS_OFF + 2) == Some(&[1u8, 1][..]);
+    if mode0 && flags { ImgResult::Usable } else { ImgResult::Retry }
+}
+/// Rang de la porte de match juste après le `0x07` (`0x23 0x06 0x65 0x07` acceptés).
+pub const RANK_AFTER_IMG_RESULT: usize = 4;
+/// Porte du `0x28` / `0x09` : seulement après un `0x07` exploitable. Tout autre opcode : rien à dire ici.
+pub fn check_match_img(op: u8, img: Option<ImgResult>) -> Result<()> {
+    if (op == OP_CACHE_CAPTURE || op == OP_HANDLE_MATCH) && img != Some(ImgResult::Usable) {
+        return Err(Error::Unexpected("match pass: 0x28/0x09 only after a usable 0x07 (+0x02 = 0, +0x06/+0x07 = 01 01)"));
+    }
+    Ok(())
+}
+/// Porte du `0x22` de reprise : vide, juste après le `0x07` (`next` = `RANK_AFTER_IMG_RESULT`), image `Retry`.
+pub fn check_retry_bgops(next: usize, img: Option<ImgResult>, op: u8, payload: &[u8]) -> Result<&'static Step> {
+    if op != OP_BGOPS_ENABLE || !payload.is_empty() {
+        return Err(Error::Unexpected("retry: only an empty 0x22"));
+    }
+    if next != RANK_AFTER_IMG_RESULT || img != Some(ImgResult::Retry) {
+        return Err(Error::Unexpected("retry: 0x22 only right after a 0x07 whose image was refused"));
+    }
+    Ok(&TAIL_BGOPS_ENABLE)
+}
+/// Porte du `0x23` qui suit une reprise : plafond `match_passes` (la reprise compte comme une passe) et lockState.
+pub fn check_retry_pass(max_passes: u32, started: u32, lock: Option<u16>) -> core::result::Result<(), &'static str> {
+    if max_passes == 0 || max_passes > MATCH_PASSES_MAX {
+        return Err("match_passes hors bornes");
+    }
+    if started >= max_passes {
+        return Err("nombre de passes déclaré (match_passes) atteint");
     }
     pass_lock_ok(lock)
 }
@@ -1737,5 +1795,53 @@ mod tests {
         assert!(check_next_pass(&mk27, 3, 1, TAIL_0B | TAIL_70, Some(0x0228)).is_ok());
         assert!(check_next_pass(&mk27, 3, 1, TAIL_0B, Some(0x0228)).is_err());
         assert!(pass_lock_ok(Some(0x0228)).is_ok() && pass_lock_ok(Some(0x0045)).is_err());
+    }
+
+    #[test]
+    fn mk30_image_refused_at_0x07_retry_with_0x22_never_0x09() {
+        // formes VU (C8/C11 13.5, mk29 natif) : +0x02, +0x06, +0x07
+        let r = |m: u8, a: u8, b: u8| {
+            let mut v = vec![0u8; IMG_RESULT_LEN];
+            v[2] = m;
+            v[6] = a;
+            v[7] = b;
+            v
+        };
+        assert_eq!(classify_img_result(&r(0, 1, 1)), ImgResult::Usable);
+        assert_eq!(classify_img_result(&r(2, 0, 0)), ImgResult::Retry); // mk29 passe 3 (0x191), C8/C11 → 0x22
+        assert_eq!(classify_img_result(&r(2, 1, 1)), ImgResult::Retry); // plus strict que macOS (0x09 sous macOS)
+        assert_eq!(classify_img_result(&r(3, 1, 1)), ImgResult::Retry);
+        assert_eq!(classify_img_result(&r(0, 1, 0)), ImgResult::Retry);
+        assert_eq!(classify_img_result(&[0u8; 7]), ImgResult::Retry);
+        assert_eq!(classify_img_result(&[]), ImgResult::Error);
+        // 0x28 / 0x09 seulement après une image exploitable
+        for op in [OP_CACHE_CAPTURE, OP_HANDLE_MATCH] {
+            assert!(check_match_img(op, Some(ImgResult::Usable)).is_ok());
+            for img in [None, Some(ImgResult::Retry), Some(ImgResult::Error)] {
+                assert!(check_match_img(op, img).is_err(), "{op:#x} {img:?}");
+            }
+        }
+        for op in [0x23, 0x06, 0x65, 0x07, 0x0b] {
+            assert!(check_match_img(op, None).is_ok());
+        }
+        // 0x22 de reprise : vide, juste après le 0x07, image refusée
+        assert!(core::ptr::eq(check_retry_bgops(RANK_AFTER_IMG_RESULT, Some(ImgResult::Retry), 0x22, &[]).unwrap(), &TAIL_BGOPS_ENABLE));
+        assert!(check_retry_bgops(RANK_AFTER_IMG_RESULT, Some(ImgResult::Retry), 0x22, &[0]).is_err());
+        assert!(check_retry_bgops(RANK_AFTER_IMG_RESULT, Some(ImgResult::Usable), 0x22, &[]).is_err());
+        assert!(check_retry_bgops(RANK_AFTER_IMG_RESULT, Some(ImgResult::Error), 0x22, &[]).is_err());
+        assert!(check_retry_bgops(RANK_AFTER_IMG_RESULT, None, 0x22, &[]).is_err());
+        for next in [0, 1, 2, 3, 5, 6] {
+            assert!(check_retry_bgops(next, Some(ImgResult::Retry), 0x22, &[]).is_err());
+        }
+        for op in [0x1f, 0x21, 0x0b, 0x23, 0x09] {
+            assert!(check_retry_bgops(RANK_AFTER_IMG_RESULT, Some(ImgResult::Retry), op, &[]).is_err());
+        }
+        // 0x23 après une reprise : plafond et lockState
+        assert!(check_retry_pass(MATCH_PASSES_MAX, 1, Some(0x0228)).is_ok());
+        assert!(check_retry_pass(MATCH_PASSES_MAX, MATCH_PASSES_MAX, Some(0x0228)).is_err());
+        assert!(check_retry_pass(MATCH_PASSES_MAX + 1, 1, Some(0x0228)).is_err());
+        assert!(check_retry_pass(0, 0, Some(0x0228)).is_err());
+        assert!(check_retry_pass(MATCH_PASSES_MAX, 1, Some(0x0045)).is_err());
+        assert!(check_retry_pass(MATCH_PASSES_MAX, 1, None).is_err());
     }
 }

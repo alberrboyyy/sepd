@@ -1,0 +1,31 @@
+# Shim fprintd (net.reactivated.Fprint) pour hyprlock : relaie VerifyStart vers sepd (/run/sepd/sock).
+# Installe par install_sudo_hyprlock.sh dans /etc/systemd/system/.
+[Unit]
+Description=sep-touchid : shim fprintd pour hyprlock (vers sepd)
+After=dbus.service
+
+[Service]
+Type=dbus
+BusName=net.reactivated.Fprint
+ExecStart=/usr/bin/python3 -I /usr/local/lib/sepd/fprintd_shim.py
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target
