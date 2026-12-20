@@ -173,6 +173,65 @@ fn native_absent_and_persist() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// mk27: a vault-format store taken from macOS (masters + `locker_<uuid>.bin`), then the login burst seen in
+/// `~/hv-capture-l6` L1054-1089 (0x07, FETCH x2, SAVE master SEP, SAVE locker, SAVE master SEP, 0x07 DATA 0x100) and the
+/// SAVE master USER of a 0x09. Shapes only (synthetic bytes). The saved locker must supersede the vault one, in memory
+/// AND after a reload; the 0x07 ack re-emits DATA & 0xFFFFFF00.
+#[test]
+fn macos_epoch_login_burst_then_match_save() {
+    let dir = tmpdir("mk27");
+    let lu = [0xe0u8; 16];
+    let old_locker = vec![0xaa; 111];
+    let other = [0x24u8; 16];
+    std::fs::write(dir.join("master_1.bin"), vec![1u8; 1138]).unwrap();
+    std::fs::write(dir.join("master_2.bin"), vec![2u8; 856]).unwrap();
+    std::fs::write(dir.join(format!("locker_{}.bin", hexs(&lu))), &old_locker).unwrap();
+    std::fs::write(dir.join(format!("locker_{}.bin", hexs(&other))), vec![0xbb; 40]).unwrap();
+    let uuid = parse_uuid("375ac68e71094f35a7ec8706c6a59c03").unwrap();
+    let mut d = Daemon::new(Store::load(&dir).unwrap(), uuid);
+    // 0x07 DATA 0 -> DONE 0 0 ; FETCH locker (vault format) served as is, 111 o
+    assert_eq!(d.answer(&rq(0x14, OP_ABSENT, 0x10, 0), &[]).unwrap().w, rq(0x14, 0, 0, 0));
+    for tag in [0x15, 0x16] {
+        let r = d.answer(&rq(tag, OP_FETCH_GL, 0x10, 0x100), &lu).unwrap();
+        assert_eq!((r.w, &r.a), (rq(tag, 0, 0x6f, 0x100), &old_locker));
+    }
+    // SAVE master SEP (sel 1, 857 o) -> master_2.bin, ack DATA & 0xFFFFFF00, sha256 and file name in the log line
+    let m2: Vec<u8> = (0..857u32).map(|i| (i * 7) as u8).collect();
+    let r = d.answer(&rq(0x17, OP_SAVE_XART, 0x59, 0xc6ab_0103), &m2).unwrap();
+    assert_eq!(r.w, rq(0x17, 0, 0, 0xc6ab_0100));
+    assert!(r.what.contains("file master_2.bin sha256 ") && r.what.contains("[SAVE #1/"), "{}", r.what);
+    assert_eq!(std::fs::read(dir.join("master_2.bin")).unwrap(), m2);
+    // SAVE locker (sel 1, 16 + 111 o) for the UUID that exists in vault format: persisted, old file superseded
+    let mut lb = lu.to_vec();
+    lb.extend_from_slice(&[0xcc; 111]);
+    let r = d.answer(&rq(0x18, OP_SAVE_LOCKER, 0x7f, 0xce53_0100), &lb).unwrap();
+    assert_eq!(r.w, rq(0x18, 0, 0, 0xce53_0100));
+    assert!(r.what.contains("superseded") && r.what.contains(&format!("file locker_save_{}.bin sha256 ", hexs(&lu))), "{}", r.what);
+    assert!(!dir.join(format!("locker_{}.bin", hexs(&lu))).exists());
+    assert_eq!(std::fs::read(dir.join(format!("locker_{}.bin.avant-save", hexs(&lu)))).unwrap(), old_locker);
+    // second SAVE master SEP, then 0x07 DATA 0x100 -> DONE 0 DATA 0x100 (macOS l4/l6)
+    let m2b = vec![0x5a; 857];
+    assert_eq!(d.answer(&rq(0x19, OP_SAVE_XART, 0x59, 0x1aee_0103), &m2b).unwrap().w, rq(0x19, 0, 0, 0x1aee_0100));
+    assert_eq!(d.answer(&rq(0x1a, OP_ABSENT, 0x10, 0x100), &[]).unwrap().w, rq(0x1a, 0, 0, 0x100));
+    // SAVE master USER (sel 0, 1138 o) during the 0x09 -> master_1.bin
+    let m1 = vec![0x33; 1138];
+    let r = d.answer(&rq(0x1b, OP_SAVE_XART, 0x72, 0xe1e8_0004), &m1).unwrap();
+    assert_eq!(r.w, rq(0x1b, 0, 0, 0xe1e8_0000));
+    assert!(r.what.contains("file master_1.bin sha256 "), "{}", r.what);
+    // same session AND after a reload: the saved locker is served (without its UUID), never the vault one
+    for st in [None, Some(Store::load(&dir).unwrap())] {
+        if let Some(st) = st {
+            assert_eq!((st.masters.get(&1), st.masters.get(&2)), (Some(&m1), Some(&m2b)));
+            assert!(st.saved.contains(&lu) && !st.saved.contains(&other) && st.lockers.len() == 2);
+            d = Daemon::new(st, uuid);
+        }
+        let r = d.answer(&rq(0x20, OP_FETCH_GL, 0x10, 0x100), &lu).unwrap();
+        assert_eq!((r.w, &r.a[..]), (rq(0x20, 0, 0x6f, 0x100), &lb[16..]));
+        assert_eq!(d.answer(&rq(0x21, OP_FETCH_GL, 0x10, 0x100), &other).unwrap().a, vec![0xbb; 40]);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn uuid_parsing() {
     assert!(parse_uuid("").is_err());

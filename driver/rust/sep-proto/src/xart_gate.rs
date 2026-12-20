@@ -29,6 +29,9 @@ pub const FWBOOT_ACK_DATA: u32 = 0x100;
 /// way, never handed to the daemon (so never persisted), only counted and logged; the driver keeps running.
 pub const SAVE_POLICY_HALT: u32 = 0;
 pub const SAVE_POLICY_DEFER: u32 = 1;
+/// 2 = "acknowledge, Linux epoch" (mk27): the SAVEs are queued for the daemon, persisted in ITS store, then acknowledged.
+/// It is the only value that admits `allow_sks=25` together with `allow_xart_save_ack=1`.
+pub const SAVE_POLICY_ACK_LINUX: u32 = 2;
 /// Deferred SAVEs tolerated in one session; the next one halts the driver.
 pub const MAX_DEFERRED_SAVES: u32 = 8;
 /// The only `allow_sks` level admitted with `SAVE_POLICY_DEFER`.
@@ -61,13 +64,29 @@ pub const fn save_action(allow_save_ack: bool, policy: u32, deferred: u32) -> Sa
     SaveAction::Defer
 }
 
-/// Probe-time check of `xart_save_policy`: 0 always; 1 only with `allow_sks=25` and `allow_xart_save_ack=0`.
+/// Probe-time check of `xart_save_policy`: 0 always; 1 only with `allow_sks=25` and `allow_xart_save_ack=0`; 2 only
+/// with `allow_sks=25` and `allow_xart_save_ack=1`.
 pub const fn save_policy_ok(policy: u32, allow_sks: u32, allow_save_ack: bool) -> bool {
     match policy {
         SAVE_POLICY_HALT => true,
         SAVE_POLICY_DEFER => allow_sks == SAVE_DEFER_SKS_LEVEL && !allow_save_ack,
+        SAVE_POLICY_ACK_LINUX => allow_sks == SAVE_DEFER_SKS_LEVEL && allow_save_ack,
         _ => false,
     }
+}
+
+/// Probe-time check of `allow_xart_save_ack` at `allow_sks=25`: acknowledging a SAVE at that level needs the explicit
+/// `xart_save_policy=2`. Other levels are not concerned (true).
+pub const fn sks25_save_ack_ok(policy: u32, allow_sks: u32, allow_save_ack: bool) -> bool {
+    allow_sks != SAVE_DEFER_SKS_LEVEL || !allow_save_ack || policy == SAVE_POLICY_ACK_LINUX
+}
+
+/// ACK window of `xart_save_policy=2`: a SAVE may be handed to the daemon (hence acknowledged) only once the SEP has
+/// announced lockState uid 501 with PARAM 0x02 (0x02xx, the state after the keybag login chain). A SAVE before that
+/// means a stale epoch or an incomplete chain: acknowledging it would burn the macOS epoch for nothing -> halt, no ack.
+/// Other policies are not concerned (true).
+pub const fn save_window_ok(policy: u32, unlocked_seen: bool) -> bool {
+    policy != SAVE_POLICY_ACK_LINUX || unlocked_seen
 }
 
 /// SAVE length / FETCH-locker B length: `PARAM | DATA[0] << 8`.
@@ -124,7 +143,8 @@ pub fn check_reply(req: &Word, rep: &Word, a: &[u8], allow_save_ack: bool) -> Re
             let (p, d) = encode_fetch_len(a.len(), sel)?;
             if word_is(RESP_DONE, p, d) { Ok(AWrite::Replace) } else { bad("locker FETCH: word != length of A") }
         }
-        OP_ABSENT if word_is(RESP_DONE, 0, 0) && a.is_empty() => Ok(AWrite::Keep),
+        // macOS (39/39): DONE, PARAM 0, DATA & 0xFFFFFF00 (37 requests with DATA 0, 2 with DATA 0x100 -> 0x100).
+        OP_ABSENT if word_is(RESP_DONE, 0, req.data & ACK_MASK) && a.is_empty() => Ok(AWrite::Keep),
         OP_EP_ANNOUNCE if word_is(RESP_ANNOUNCE, 0, req.data & ACK_MASK) && a.is_empty() => Ok(AWrite::Keep),
         OP_SAVE_XART | OP_SAVE_LOCKER if !allow_save_ack => bad("SAVE ack not allowed (allow_xart_save_ack=0)"),
         OP_SAVE_XART | OP_SAVE_LOCKER if word_is(RESP_DONE, 0, req.data & ACK_MASK) && a.is_empty() => Ok(AWrite::Keep),
@@ -204,6 +224,11 @@ mod tests {
         // locker ABSENT = length 0
         assert_eq!(check_reply(&rq(OP_FETCH_GL, 0x10, 0x100), &rp(0, 0, 0x100), &[], false), Ok(AWrite::Replace));
         assert_eq!(check_reply(&rq(OP_EP_ANNOUNCE, 0x6f, 0x736269), &rp(0x16, 0, 0x736200), &[], false), Ok(AWrite::Keep));
+        // 0x07 (locker absent/deleted): the ack re-emits DATA & 0xFFFFFF00 (l4/l6: request DATA 0x100 -> reply 0x100)
+        assert_eq!(check_reply(&rq(OP_ABSENT, 0x10, 0), &rp(0, 0, 0), &[], false), Ok(AWrite::Keep));
+        assert_eq!(check_reply(&rq(OP_ABSENT, 0x10, 0x100), &rp(0, 0, 0x100), &[], false), Ok(AWrite::Keep));
+        assert!(check_reply(&rq(OP_ABSENT, 0x10, 0x100), &rp(0, 0, 0), &[], false).is_err());
+        assert!(check_reply(&rq(OP_ABSENT, 0x10, 0), &rp(0, 0, 0x100), &[], false).is_err());
         // SAVE: refused without the parameter, exact ack with it
         let save = rq(OP_SAVE_XART, 0x7f, 0x8929_0100);
         assert!(check_reply(&save, &rp(0, 0, 0x8929_0100), &[], false).is_err());
@@ -228,7 +253,18 @@ mod tests {
         assert!(save_policy_ok(0, 0, false) && save_policy_ok(0, 25, true) && save_policy_ok(0, 24, false));
         assert!(save_policy_ok(1, 25, false));
         assert!(!save_policy_ok(1, 25, true) && !save_policy_ok(1, 24, false) && !save_policy_ok(1, 0, false));
-        assert!(!save_policy_ok(2, 25, false));
+        // policy 2 = acknowledge (Linux epoch): only allow_sks=25 WITH the ack parameter
+        assert!(save_policy_ok(2, 25, true));
+        assert!(!save_policy_ok(2, 25, false) && !save_policy_ok(2, 24, true) && !save_policy_ok(2, 0, true));
+        assert!(!save_policy_ok(3, 25, true) && !save_policy_ok(3, 25, false));
+        assert_eq!(save_action(true, SAVE_POLICY_ACK_LINUX, 0), SaveAction::Queue);
+        assert_eq!(save_action(false, SAVE_POLICY_ACK_LINUX, 0), SaveAction::Halt);
+        // ACK window: policy 2 acknowledges nothing before lockState 0x02xx was seen; policies 0/1 untouched
+        assert!(!save_window_ok(2, false) && save_window_ok(2, true));
+        assert!(save_window_ok(0, false) && save_window_ok(1, false));
+        // allow_sks=25 + save_ack=1 needs policy 2; other levels untouched
+        assert!(sks25_save_ack_ok(2, 25, true) && !sks25_save_ack_ok(0, 25, true) && !sks25_save_ack_ok(1, 25, true));
+        assert!(sks25_save_ack_ok(0, 25, false) && sks25_save_ack_ok(0, 0, true) && sks25_save_ack_ok(0, 24, true));
         // a deferred SAVE can never be acknowledged: the reply gate still refuses the ack word
         let save = rq(OP_SAVE_XART, 0x59, 0x4b19_0103);
         assert_eq!(declen(&save), 0x359);

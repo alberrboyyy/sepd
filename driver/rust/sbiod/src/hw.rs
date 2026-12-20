@@ -224,6 +224,8 @@ pub struct SepDev<'a> {
     pub f: File,
     pub log: &'a mut dyn FnMut(&str),
     pub rx: Option<Receiver<Result<Vec<u8>, String>>>,
+    /// mk27: where the HRLB record of the post-verdict 0x70 is written (must not exist yet).
+    pub biolockout_out: Option<PathBuf>,
 }
 
 fn raw(h: &EvtHdr, p: &[u8]) -> RawWord {
@@ -300,6 +302,14 @@ impl Sep for SepDev<'_> {
             KIND_SPONT => SepEvent::Spont(raw(&h, p)),
             k => SepEvent::Halted(format!("événement inattendu kind {k} pendant l'écoute")),
         }))
+    }
+
+    fn keep_biolockout(&mut self, rec: &[u8]) -> Result<String, String> {
+        let p = self.biolockout_out.as_ref().ok_or("aucun fichier de sortie (--biolockout-out absent)")?;
+        // create_new: never overwrites; the record is durable before the line is logged.
+        let mut f = OpenOptions::new().write(true).create_new(true).open(p).map_err(|e| format!("{} : {e}", p.display()))?;
+        f.write_all(rec).and_then(|()| f.sync_all()).map_err(|e| format!("{} : {e}", p.display()))?;
+        Ok(p.display().to_string())
     }
 
     fn cmd(&mut self, op: u8, payload: &[u8]) -> Result<Vec<u8>, String> {

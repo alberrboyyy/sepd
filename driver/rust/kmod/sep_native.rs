@@ -142,6 +142,23 @@
 //! 0x08, 0x12 et les AUTRES requêtes 0x13 (FETCH, 0x07, 0x1d : lecture seule du store). Plafond
 //! `xart_gate::MAX_DEFERRED_SAVES` (8) : le suivant → `Halted`. Admis seulement avec `allow_sks=25` et
 //! `allow_xart_save_ack=0` (refus au probe sinon). Ce que fait le SEP d'un SAVE jamais acquitté est INCONNU (jamais joué).
+//! 2 (mk27, `pending/mk27_save_ack_match_go.sh`, `docs/xart_ack_match_plan.md`) = « acquitter, époque Linux » : SEULE valeur
+//! qui admet `allow_sks=25` AVEC `allow_xart_save_ack=1` (refus au probe hors de cette combinaison). Les SAVE suivent le
+//! chemin éprouvé J3..J8 (file du démon, `sepd` persiste dans SON store puis acquitte) ; chaque SAVE est journalisé à la
+//! réception (« SAVE xART REÇU #n » : mot, TAG, TYPE, sélecteur, longueur, sha256/8 de B13) et à l'ACK (« SAVE acquitté
+//! #n »), jamais son contenu. Dans ce mode seulement : le `0x09` attend `RELAY_VERDICT_TIMEOUT_MS` (60 s) par mot au lieu
+//! de 6 s, et une réponse `0x09` déjà complète reste lisible par `sbiod` même si le noyau passe `Halted` juste après (mot
+//! inattendu). Dans tous les modes, la réponse au `0x09` est résumée dans dmesg dès son dernier fragment (« VERDICT 0x09 » :
+//! TAG, longueur, uid à +0x00 si 0xca2 o, reste = longueur + sha256/8). Époque macOS + ACK natif : JAMAIS joué.
+//! Fenêtre d'ACK (policy 2) : un SAVE n'est remis au démon qu'APRÈS une notification lockState uid 501 de PARAM 0x02
+//! (0x02xx, fin de la chaîne keybag) ; un SAVE plus tôt = époque périmée → `Halted` sans ACK (`xart_gate::save_window_ok`).
+//! Ré-entrance : pendant qu'une commande du relais attend sa réponse (`relay_cmd` dort sur `cv`, verrou `core` relâché),
+//! le work met en file les requêtes 0x13, `sepd` les lit (`read_iter`), persiste, et `submit_reply` envoie l'ACK
+//! (`send_running` admet 0x13 dès `xart_open`, sans regarder l'état de sbio) : c'est le cas du SAVE USER-xART que le SEP
+//! émet entre `> 0x09` et `< 0x09` (macOS L6 : +143 ms, verdict 75 ms après l'ACK).
+//! `match_variant` bit5 (policy 2 seulement) : UN `0x70 SaveBioLockoutRecord` (requête vide, cadrage VU
+//! `~/hv-capture-bit2/ool08/000640_08_A.bin`) admis après le « VERDICT 0x09 » ; réponse attendue 0x69 o `HRLB`, 60 s par
+//! mot ; `TAG 0xff` toléré (journalisé), silence → `Halted` ; rien de tout cela ne touche au verdict déjà journalisé.
 //!
 //! allow_sks=24 (bit2 puis match, `pending/mk24_bit2_match_go.sh`, `docs/hv_bit2_capture_analyse.md` §6.2) : la combinaison
 //! de 21/22 (relais capteur + 2 imports `0x6d` + passe de match, SANS 0x03), mais la chaîne EP 0x12 DIFFÉRÉE est celle de
@@ -233,7 +250,7 @@ kernel::module_platform_driver! {
         },
         xart_save_policy: u32 {
             default: 0,
-            description: "what to do with an xART SAVE when allow_xart_save_ack=0: 0 (default) = halt on the SAVE (historic behaviour, unchanged); 1 = DEFERRED: the SAVE is neither acknowledged nor answered (no word is ever sent to 0x13 for it), it is not handed to the daemon (never persisted; only its word, selector, declared length and the length + sha256/8 of buffer B are logged), the driver does NOT halt and keeps serving 0x08, 0x12 and the other 0x13 requests (FETCH = read-only); at most 8 deferred SAVEs, the 9th halts. 1 is admitted ONLY with allow_sks=25 and allow_xart_save_ack=0 (refused at probe otherwise). NEVER tested on hardware: first run = go Albert.",
+            description: "what to do with an xART SAVE when allow_xart_save_ack=0: 0 (default) = halt on the SAVE (historic behaviour, unchanged); 1 = DEFERRED: the SAVE is neither acknowledged nor answered (no word is ever sent to 0x13 for it), it is not handed to the daemon (never persisted; only its word, selector, declared length and the length + sha256/8 of buffer B are logged), the driver does NOT halt and keeps serving 0x08, 0x12 and the other 0x13 requests (FETCH = read-only); at most 8 deferred SAVEs, the 9th halts. 1 is admitted ONLY with allow_sks=25 and allow_xart_save_ack=0 (refused at probe otherwise). 2 = ACKNOWLEDGE, Linux epoch (mk27): the only value that admits allow_sks=25 together with allow_xart_save_ack=1; each SAVE is handed to the daemon (persisted in its store, then acknowledged) and logged (word, TAG, selector, length, sha256/8, rank; never its content); the 0x09 of the match pass then waits 60 s per word. 2 is refused at probe without allow_sks=25 and allow_xart_save_ack=1. Advances the sealed counter. First run = go Albert.",
         },
         allow_sbio: u32 {
             default: 0,
@@ -277,7 +294,7 @@ kernel::module_platform_driver! {
         },
         match_variant: u32 {
             default: 0,
-            description: "allow_sks=25 only (mk25 match variants, one at a time; 0 = exactly the allow_sks=24 behaviour): bit0 = the 0x06 carries +0x04 postponeMatchProcessing = 1; bit1 = the 0x06 carries uid 0xffffffff at +0x67; bit2 = the 0x06 carries matchFlags 0x01 (ForUnlock; refused together with bit0); bit3 = the match pass has NO 0x28; bit4 = after the 0x71 and before the match pass, replay the five-frame macOS login keybag chain on EP 0x12 (0x03 0x0d 0x05 0x04 0x18, bodies written by userspace, handle of the 0x03 reply plugged by the kernel, stop at the first PARAM != 0 and then refuse the match pass). The 0x06 gate admits ONLY the declared form, always token-less (0x97 bytes, no ACM bit, ACM length 0). Requires allow_xart_save_ack=0. NEVER tested on hardware: first run = go Albert.",
+            description: "allow_sks=25 only (mk25 match variants, one at a time; 0 = exactly the allow_sks=24 behaviour): bit0 = the 0x06 carries +0x04 postponeMatchProcessing = 1; bit1 = the 0x06 carries uid 0xffffffff at +0x67; bit2 = the 0x06 carries matchFlags 0x01 (ForUnlock; refused together with bit0); bit3 = the match pass has NO 0x28; bit4 = after the 0x71 and before the match pass, replay the five-frame macOS login keybag chain on EP 0x12 (0x03 0x0d 0x05 0x04 0x18, bodies written by userspace, handle of the 0x03 reply plugged by the kernel, stop at the first PARAM != 0 and then refuse the match pass). The 0x06 gate admits ONLY the declared form, always token-less (0x97 bytes, no ACM bit, ACM length 0). Requires allow_xart_save_ack=0 unless xart_save_policy=2. bit5 (mk27, needs xart_save_policy=2) = ONE 0x70 SaveBioLockoutRecord (empty request) is admitted after the 0x09 reply has been summarised in the log; its failure never changes the verdict.",
         },
     },
 }
@@ -298,8 +315,8 @@ mod drv {
     use crate::word::{Dir, Msg, Word};
     use crate::xart::{is_save, selector, EP_XART, OP_EP_ANNOUNCE, OP_FWBOOT, OP_SAVE_XART};
     use crate::xart_gate::{
-        check_reply, declen, request_b_len, save_action, save_policy_ok, AWrite, RecHdr, SaveAction, MAX_DEFERRED_SAVES, MAX_SAVES,
-        OOL_SIZE, REC_HDR, REC_MAX,
+        check_reply, declen, request_b_len, save_action, save_policy_ok, save_window_ok, sks25_save_ack_ok, AWrite, RecHdr, SaveAction,
+        MAX_DEFERRED_SAVES, MAX_SAVES, OOL_SIZE, REC_HDR, REC_MAX, SAVE_POLICY_ACK_LINUX,
     };
     use kernel::time::{Instant, Monotonic};
     use kernel::{
@@ -484,6 +501,16 @@ mod drv {
     fn param_save_policy() -> u32 {
         *crate::module_parameters::xart_save_policy.value_ref()
     }
+    /// xart_save_policy=2 (« acquitter, époque Linux », mk27) : SAVE acquittés à allow_sks=25, 0x09 patient.
+    fn ack_epoch() -> bool {
+        param_save_policy() == SAVE_POLICY_ACK_LINUX
+    }
+    /// Relais, xart_save_policy=2 seulement : délai maximal par mot attendu en réponse au 0x09 (macOS : 0,10 à 0,40 s
+    /// sur 87 passes, un SAVE USER-xART acquitté entre la requête et le verdict).
+    const RELAY_VERDICT_TIMEOUT_MS: u32 = 60_000;
+    const SBIO_SILENCE_VERDICT: &str =
+        "sbio : AUCUNE réponse au 0x09 en 60 s (xart_save_policy=2, SAVE acquittés) : le SEP ne rend pas de verdict";
+    const SBIO_SILENCE_70: &str = "sbio : AUCUNE réponse au 0x70 d'après verdict en 60 s (le verdict 0x09 reste acquis)";
     /// Raison du Halted sur silence du relais sbio : dit si un SAVE xART différé était en attente (lecture du run mk26).
     const SBIO_SILENCE: &str = "sbio : pas de réponse GT en 6 s";
     const SBIO_SILENCE_SAVE_PENDING: &str =
@@ -1059,6 +1086,10 @@ mod drv {
         /// allow_sks=24 : le 0x71 LoadBioLockoutRecord (au plus UN, entre la chaîne EP 0x12 différée et la passe de
         /// match, si `bit2_steps` bit1) a été acquitté.
         bl_done: bool,
+        /// mk27 : le SEP a annoncé lockState uid 501 avec PARAM 0x02 (0x02xx) au moins une fois (fenêtre d'ACK des SAVE).
+        unlocked501: bool,
+        /// mk27 : le 0x70 SaveBioLockoutRecord d'après verdict a été envoyé (un seul).
+        sb_done: bool,
         /// allow_sks=24/25 (et journal T0/T1/T2/T3) : mot lockState 16 bits COMPLET (`PARAM << 8 | TYPE`) de la dernière
         /// notification `< EP 0x08 TAG 0x01` dont DATA = uid 501 (0x1f5) ; None tant qu'aucune n'est arrivée.
         /// bit2 = TYPE & 0x04 ; bit « keybag ouvert » attendu sous macOS avant tout 0x09 = 0x0200 (PARAM 0x02).
@@ -1128,6 +1159,12 @@ mod drv {
         /// xart_save_policy=1 : SAVE reçus et DIFFÉRÉS (jamais acquittés, jamais remis au démon). Plafond
         /// `MAX_DEFERRED_SAVES` ; le suivant → Halted.
         save_deferred: u32,
+        /// SAVE reçus et remis au démon (rang du journal « SAVE xART REÇU #n »).
+        save_seen: u32,
+        /// (seq, longueur, sha256/8 de B13) du dernier SAVE remis au démon, repris dans la ligne de son ACK.
+        save_sum: Option<(u32, usize, [u8; 8])>,
+        /// Mots GT de la réponse au 0x09 déjà résumés dans dmesg (« VERDICT 0x09 »).
+        verdict_logged: u32,
         /// Dernier mot 0x13 reçu ou envoyé (fenêtre de calme avant sbio).
         xart_last: Option<Instant<Monotonic>>,
         // --- sbio (allow_sbio=1) ---
@@ -1427,6 +1464,9 @@ mod drv {
                 b_owner: None,
                 nsave: 0,
                 save_deferred: 0,
+                save_seen: 0,
+                save_sum: None,
+                verdict_logged: 0,
                 xart_last: None,
                 sbio: SbioPhase::Off,
                 sbio_rx: 0,
@@ -1597,6 +1637,8 @@ mod drv {
                     cat_done: 0,
                     match_next: 0,
                     bl_done: false,
+                    unlocked501: false,
+                    sb_done: false,
                     lock501: None,
                     lock501_n: 0,
                     txn: None,
@@ -2299,6 +2341,12 @@ mod drv {
                 if w.tag == 0x01 && w.data == LOCK_UID_501 {
                     r.lock501 = Some(u16::from(w.param) << 8 | u16::from(w.ty));
                     r.lock501_n = r.lock501_n.saturating_add(1);
+                    if w.param & 0x02 != 0 && !r.unlocked501 {
+                        r.unlocked501 = true;
+                        if ack_epoch() {
+                            dev_warn!(self.dev, "FENÊTRE D'ACK OUVERTE : lockState uid 501 = {:#06x} (PARAM 0x02 vu) ; les SAVE xART seront désormais remis au démon et acquittés (xart_save_policy=2)\n", u16::from(w.param) << 8 | u16::from(w.ty));
+                        }
+                    }
                 }
                 if r.n_notes < NOTE_LEN {
                     r.notes[r.n_notes] = w;
@@ -2323,7 +2371,7 @@ mod drv {
             // porte normale ci-dessous (Halt si inattendue).
             if core.relay.txn.as_ref().is_some_and(|t| {
                 t.sent && !t.done && !t.want_more && !t.want_next && w.tag == gt::TAG_FF && w.ty == t.step.op
-                    && sbio_gate::is_match_step(t.step)
+                    && (sbio_gate::is_match_step(t.step) || core::ptr::eq(t.step, &sbio_gate::SAVE_BIOLOCKOUT))
             }) {
                 if let Err(f) = core.relay.counter.check(&Msg::new(0, Dir::ToAp, w)) {
                     dev_warn!(self.dev, "sbio match : réponse 0xff viole le compteur GT ({:?}) : journalisé, pas de Halted\n", f);
@@ -2342,6 +2390,12 @@ mod drv {
                 t.got = 0;
                 t.last = w;
                 dev_warn!(self.dev, "sbio relais < {} ({:#04x}) TAG 0xff : erreur GT code {:#010x} (OOL +0x10) — capturé, poursuite de la passe\n", name, w.ty, code);
+                if w.ty == sbio_gate::OP_HANDLE_MATCH {
+                    self.log_match_verdict(core, w, 0, Some(code));
+                }
+                if w.ty == sbio_gate::OP_SAVE_BIOLOCKOUT {
+                    dev_warn!(self.dev, "0x70 SaveBioLockoutRecord REFUSÉ par le SEP (TAG 0xff, code {:#010x}) : aucun enregistrement HRLB rendu ; le verdict 0x09 déjà journalisé reste valable\n", code);
+                }
                 return;
             }
             // Envoi fragmenté en cours (0x5b) : seul `< fe` est admis tant que tous les fragments ne sont pas partis
@@ -2432,6 +2486,9 @@ mod drv {
                 "sbio relais < {} TAG {:#04x} fragment {} : total {:#x} offset {:#x} long {:#x} ({})\n",
                 t.step.name, w.tag, t.nfrag, f.total, f.offset, f.len, if t.done { "complet" } else { "suite demandée" }
             );
+            if t.done && t.step.op == sbio_gate::OP_HANDLE_MATCH && sbio_gate::is_match_step(t.step) {
+                self.log_match_verdict(core, w, end, None);
+            }
         }
 
         /// Copie volatile des `dst.len()` premiers octets de B8 (`dst.len() <= B8`, contrôlé par l'appelant).
@@ -2588,6 +2645,12 @@ mod drv {
             }
             if is_save(w.ty) {
                 match save_action(param_allow_save_ack(), param_save_policy(), core.save_deferred) {
+                    // xart_save_policy=2 : aucun ACK avant que le SEP ait annoncé lockState uid 501 = 0x02xx. Un SAVE plus
+                    // tôt (dès fetch_master, avant la catacombe ou la chaîne keybag) = époque périmée : l'acquitter
+                    // brûlerait l'époque macOS pour rien → Halted SANS ACK, comme en save_ack=0.
+                    SaveAction::Queue if !save_window_ok(param_save_policy(), core.relay.unlocked501) => {
+                        return self.halt(core, "SAVE xART reçu AVANT lockState uid 501 = 0x02xx (xart_save_policy=2) : époque périmée ou chaîne incomplète, pas d'ACK, arrêt (fail-closed)", Some(raw));
+                    }
                     SaveAction::Queue => {}
                     SaveAction::Halt => {
                         return self.halt(core, "SAVE xART reçu et allow_xart_save_ack=0 : pas d'ACK, arrêt (fail-closed)", Some(raw));
@@ -2636,8 +2699,74 @@ mod drv {
                 "xarm < seq {} TAG {:#04x} TYPE {:#04x} PARAM {:#04x} DATA {:#010x} (B {} o)\n",
                 seq, w.tag, w.ty, w.param, w.data, blen
             );
+            if is_save(w.ty) {
+                self.log_save_received(core, seq, w, raw, blen);
+            }
             if core.save_deferred != 0 {
                 dev_info!(self.dev, "xarm : requête seq {} reçue APRÈS {} SAVE différé(s) non acquitté(s) ; servie normalement par le démon (lecture seule)\n", seq, core.save_deferred);
+            }
+        }
+
+        /// SAVE admis (allow_xart_save_ack=1) et mis en file pour le démon : journal du mot, du sélecteur, de la longueur
+        /// et du sha256/8 de la copie de B13 (`bsnap`, celle que le démon persistera), jamais des octets. Rang gardé pour
+        /// la ligne de l'ACK.
+        #[inline(never)]
+        fn log_save_received(&self, core: &mut Core, seq: u32, w: Word, raw: u64, blen: usize) {
+            let mut h = crate::hash::Sha256::new();
+            h.update(&core.bsnap[..blen.min(core.bsnap.len())]);
+            let d = h.finalize();
+            let mut s8 = [0u8; 8];
+            s8.copy_from_slice(&d[..8]);
+            core.save_seen = core.save_seen.saturating_add(1);
+            core.save_sum = Some((seq, blen, s8));
+            let sel = selector(w.data);
+            let kind = if !matches!(w.ty, OP_SAVE_XART) {
+                "SAVE locker"
+            } else if sel & 1 != 0 {
+                "SAVE master SEP-xART"
+            } else {
+                "SAVE master USER-xART"
+            };
+            dev_warn!(
+                self.dev,
+                "SAVE xART REÇU #{} : seq {} mot {:#018x} = TAG {:#04x} TYPE {:#04x} ({}) PARAM {:#04x} DATA {:#010x} ; sélecteur {:#04x} (DATA & 0xffff = {:#06x}) ; longueur déclarée {} o ; B13 {} o, sha256[0..8] {:02x?} ; remis au démon (persistance PUIS ACK ; xart_save_policy={})\n",
+                core.save_seen, seq, raw, w.tag, w.ty, kind, w.param, w.data, sel, w.data & 0xffff, declen(&w), blen, &s8, param_save_policy()
+            );
+        }
+
+        /// Résumé non secret de la réponse au 0x09, écrit dans dmesg par le work dès qu'elle est complète (donc AVANT
+        /// tout mot suivant du SEP, y compris un mot inattendu qui ferait Halted) : TAG, longueur, uid à +0x00 seulement
+        /// si la réponse a la taille de match_info_t, le reste en longueur + sha256/8. `code` = code d'erreur GT (OOL
+        /// +0x10) pour un TAG 0xff.
+        #[inline(never)]
+        fn log_match_verdict(&self, core: &mut Core, w: Word, n: usize, code: Option<u32>) {
+            core.verdict_logged = core.verdict_logged.saturating_add(1);
+            let lock = core.relay.lock501;
+            if let Some(c) = code {
+                dev_warn!(
+                    self.dev,
+                    "VERDICT 0x09 : TAG {:#04x} (erreur GT) longueur 0 o ; code {:#010x} à OOL +0x10 ; lockState uid 501 {:04x?} ; {} SAVE reçu(s), {} acquitté(s)\n",
+                    w.tag, c, lock, core.save_seen, core.nsave
+                );
+                return;
+            }
+            let sm = sbio_gate::summarize_match_reply(&core.relay.buf[..n.min(core.relay.buf.len())]);
+            let uid_txt = match sm.uid {
+                Some(LOCK_UID_501) => "MATCH uid 501",
+                Some(sbio_gate::MATCH_NO_MATCH_UID) => "doigt NON reconnu",
+                _ => "uid inattendu",
+            };
+            match sm.uid {
+                Some(uid) => dev_warn!(
+                    self.dev,
+                    "VERDICT 0x09 : TAG {:#04x} longueur {} o (match_info_t {:#x}) ; uid +0x00 = {:#010x} ({}) ; reste {} o sha256[0..8] {:02x?} ; lockState uid 501 {:04x?} ; {} SAVE reçu(s), {} acquitté(s)\n",
+                    w.tag, sm.len, sm.len, uid, uid_txt, sm.rest_len, &sm.rest_sha8, lock, core.save_seen, core.nsave
+                ),
+                None => dev_warn!(
+                    self.dev,
+                    "VERDICT 0x09 : TAG {:#04x} longueur {} o (PAS un match_info_t 0xca2) ; contenu {} o sha256[0..8] {:02x?} ; lockState uid 501 {:04x?} ; {} SAVE reçu(s), {} acquitté(s)\n",
+                    w.tag, sm.len, sm.rest_len, &sm.rest_sha8, lock, core.save_seen, core.nsave
+                ),
             }
         }
 
@@ -6815,7 +6944,15 @@ mod drv {
                 self.halt(&mut core, "0x71 non autorisé par bit2_steps", None);
                 return Err(EPERM);
             }
-            let match_mode = !bl_window && param_allow_sbio_match() != 0 && core.relay.cat_done >= sbio_gate::CATACOMB_IMPORTS;
+            // mk27 (xart_save_policy=2 + match_variant bit5) : UN 0x70 SaveBioLockoutRecord, seulement APRÈS qu'une
+            // réponse au 0x09 a été résumée dans dmesg (« VERDICT 0x09 »). Hors de cette fenêtre, un 0x70 tombe dans la
+            // porte de match, qui le refuse (Halted).
+            let sb_window = ack_epoch()
+                && match_variant().play_70
+                && param_allow_sbio_match() != 0
+                && core.verdict_logged != 0
+                && op == sbio_gate::OP_SAVE_BIOLOCKOUT;
+            let match_mode = !bl_window && !sb_window && param_allow_sbio_match() != 0 && core.relay.cat_done >= sbio_gate::CATACOMB_IMPORTS;
             // allow_sks=25 (match_variant bit4) : la passe de match ne démarre qu'une fois la chaîne keybag close, et
             // SEULEMENT si ses 5 trames ont été ACCEPTÉES. Sinon la commande est REFUSÉE sans rien envoyer (fail-closed ;
             // pas de Halted : les verdicts de la chaîne restent lisibles sur /dev/sep_sks).
@@ -6840,7 +6977,9 @@ mod drv {
                 }
             }
             let catacomb = !bl_window && !match_mode && param_allow_catacomb() != 0 && core.relay.next >= sbio_gate::LIMIT_PASS2;
-            let gated = if bl_window {
+            let gated = if sb_window {
+                sbio_gate::check_save_biolockout(core.relay.sb_done, op, payload)
+            } else if bl_window {
                 sbio_gate::check_biolockout(core.relay.bl_done, op, payload)
             } else if match_mode && mk25_level() {
                 // allow_sks=25 : 0x06 EXACTEMENT de la forme déclarée par match_variant (token-less), 0x28 sauté si bit3.
@@ -6889,9 +7028,23 @@ mod drv {
                 t.sent = true;
                 t.sent_in = 1;
             }
-            let mut left = msecs_to_jiffies(RELAY_REPLY_TIMEOUT_MS);
+            // xart_save_policy=2 : le 0x09 attend un SAVE USER-xART acquitté par le démon avant de rendre son verdict.
+            let verdict_wait = ack_epoch() && match_mode && op == sbio_gate::OP_HANDLE_MATCH;
+            // Le 0x70 d'après verdict : envoyé une seule fois, et lui aussi rendu sous macOS après l'ACK d'un SAVE USER.
+            if sb_window {
+                core.relay.sb_done = true;
+                dev_warn!(self.dev, "sbio relais : 0x70 SaveBioLockoutRecord APRÈS le verdict (déjà journalisé) ; un échec ici ne change pas le verdict\n");
+            }
+            let reply_ms = if verdict_wait || sb_window { RELAY_VERDICT_TIMEOUT_MS } else { RELAY_REPLY_TIMEOUT_MS };
+            if verdict_wait {
+                dev_info!(self.dev, "sbio relais : 0x09 envoyé, attente du verdict jusqu'à {} ms par mot (xart_save_policy=2 ; {} SAVE acquitté(s) jusqu'ici)\n", reply_ms, core.nsave);
+            }
+            let mut left = msecs_to_jiffies(reply_ms);
             loop {
-                if core.state == State::Halted {
+                // xart_save_policy=2 : une réponse déjà COMPLÈTE est rendue à sbiod même si un mot arrivé juste après
+                // a fait passer le noyau en Halted (le verdict n'est pas perdu ; plus rien n'est envoyé ensuite).
+                let complete = core.relay.txn.as_ref().is_some_and(|t| t.done);
+                if core.state == State::Halted && !(ack_epoch() && complete) {
                     return Err(EIO);
                 }
                 let Some(t) = core.relay.txn.as_ref() else { return Err(EIO) };
@@ -6917,7 +7070,7 @@ mod drv {
                         t.want_next = false;
                         t.sent_in = k + 1;
                     }
-                    left = msecs_to_jiffies(RELAY_REPLY_TIMEOUT_MS);
+                    left = msecs_to_jiffies(reply_ms);
                     continue;
                 }
                 if t.want_more {
@@ -6931,7 +7084,7 @@ mod drv {
                     if let Some(t) = core.relay.txn.as_mut() {
                         t.want_more = false;
                     }
-                    left = msecs_to_jiffies(RELAY_REPLY_TIMEOUT_MS);
+                    left = msecs_to_jiffies(reply_ms);
                     continue;
                 }
                 match self.cv.wait_interruptible_timeout(&mut core, left) {
@@ -6943,6 +7096,20 @@ mod drv {
                         core.relay.next += 1;
                         core.relay.listen = true;
                         dev_warn!(self.dev, "sbio E-ENROLL-START : AUCUNE réponse au 0x03 en 6 s (silence) ; ÉCOUTE seule désormais\n");
+                        return Err(ETIMEDOUT);
+                    }
+                    CondVarTimeoutResult::Timeout if verdict_wait => {
+                        dev_err!(
+                            self.dev,
+                            "sbio : SILENCE au 0x09 après {} ms : {} SAVE reçu(s), {} acquitté(s), {} requête(s) 0x13 encore chez le démon (0 attendu : sinon sepd est arrêté ou en retard), lockState uid 501 {:04x?}\n",
+                            reply_ms, core.save_seen, core.nsave, core.n_pend, core.relay.lock501
+                        );
+                        self.halt(&mut core, SBIO_SILENCE_VERDICT, None);
+                        return Err(ETIMEDOUT);
+                    }
+                    CondVarTimeoutResult::Timeout if sb_window => {
+                        dev_err!(self.dev, "sbio : SILENCE au 0x70 après {} ms ({} SAVE reçu(s), {} acquitté(s), {} requête(s) 0x13 chez le démon) ; le verdict 0x09 déjà journalisé reste valable\n", reply_ms, core.save_seen, core.nsave, core.n_pend);
+                        self.halt(&mut core, SBIO_SILENCE_70, None);
                         return Err(ETIMEDOUT);
                     }
                     CondVarTimeoutResult::Timeout => {
@@ -6957,6 +7124,9 @@ mod drv {
                 }
             }
             let Some(t) = core.relay.txn.take() else { return Err(EIO) };
+            if core.state != State::Running {
+                dev_warn!(self.dev, "sbio relais : réponse {:#04x} complète rendue au démon ALORS QUE le noyau est Halted (xart_save_policy=2) ; plus aucun envoi\n", op);
+            }
             core.relay.next += 1;
             // J31 : un import catacombe acquitté avance le compteur d'imports (borne la porte à deux 0x6d).
             if core::ptr::eq(step, &sbio_gate::LOAD_CATACOMB) {
@@ -7140,6 +7310,15 @@ mod drv {
             if is_save(req.ty) {
                 core.nsave += 1;
                 dev_warn!(self.dev, "SAVE acquitté #{}/{} (compteur scellé avancé)\n", core.nsave, MAX_SAVES);
+                let (blen, s8) = match core.save_sum {
+                    Some((sq, n, s8)) if sq == h.seq => (n, s8),
+                    _ => (0, [0u8; 8]),
+                };
+                dev_warn!(
+                    self.dev,
+                    "SAVE acquitté #{} détail : seq {} requête {:#018x} = TAG {:#04x} TYPE {:#04x} sélecteur {:#04x} longueur {} o ; B13 {} o sha256[0..8] {:02x?} ; ACK envoyé {:#018x} (persisté par le démon AVANT l'ACK)\n",
+                    core.nsave, h.seq, req.encode(), req.tag, req.ty, selector(req.data), declen(&req), blen, &s8, h.w.encode()
+                );
                 if core.nsave >= MAX_SAVES {
                     self.halt(&mut core, "budget de SAVE atteint (MAX_SAVES) sans stabilisation", None);
                 }
@@ -7568,7 +7747,9 @@ mod drv {
             }
             let mut core = me.core.lock();
             loop {
-                if core.state == State::Halted {
+                // xart_save_policy=2 : une réponse complète en attente de lecture (le verdict 0x09) reste lisible après
+                // un Halted ; tout le reste rend EIO comme avant.
+                if core.state == State::Halted && !(ack_epoch() && core.relay.reply.is_some()) {
                     return Err(EIO);
                 }
                 if core.relay.n_notes > 0 {
@@ -8063,6 +8244,7 @@ mod drv {
                         match data.open_xart().and_then(|()| register_xart_dev(&data)) {
                             Ok(()) => {
                                 let save_txt = match save_action(param_allow_save_ack(), param_save_policy(), 0) {
+                                    SaveAction::Queue if ack_epoch() => "AUTORISÉ (xart_save_policy=2 : époque Linux, chaque SAVE journalisé, 0x09 patient 60 s)",
                                     SaveAction::Queue => "AUTORISÉ",
                                     SaveAction::Defer => "refusé (xart_save_policy=1 : un SAVE est DIFFÉRÉ, ni ACK ni Halted, plafond 8)",
                                     SaveAction::Halt | SaveAction::HaltCap => "refusé (un SAVE → Halted)",
@@ -8221,16 +8403,20 @@ mod drv {
                 || param_match_variant() & !sbio_gate::MV_ALL != 0
                 || sbio_gate::MatchVariant::from_bits(param_match_variant()).is_none()
             {
-                dev_err!(pdev, "match_variant : bits 0..4 seulement, bit0 et bit2 exclusifs, et admis seulement avec allow_sks=25 : refus\n");
+                dev_err!(pdev, "match_variant : bits 0..5 seulement, bit0 et bit2 exclusifs, et admis seulement avec allow_sks=25 : refus\n");
+                return Err(EINVAL);
+            }
+            if param_match_variant() & sbio_gate::MV_PLAY_70 != 0 && !ack_epoch() {
+                dev_err!(pdev, "match_variant bit5 (0x70 après le verdict) n'est admis qu'avec xart_save_policy=2 : refus\n");
                 return Err(EINVAL);
             }
             // xart_save_policy : 0 partout ; 1 (SAVE différé, jamais d'ACK) seulement en allow_sks=25 avec save_ack=0.
             if !save_policy_ok(param_save_policy(), param_allow_sks(), param_allow_save_ack()) || (param_save_policy() != 0 && !param_allow_xart()) {
-                dev_err!(pdev, "xart_save_policy vaut 0 ou 1 ; 1 (SAVE différé) n'est admis qu'avec allow_xart=1 allow_sks=25 allow_xart_save_ack=0 : refus\n");
+                dev_err!(pdev, "xart_save_policy vaut 0, 1 ou 2 ; 1 (SAVE différé) n'est admis qu'avec allow_xart=1 allow_sks=25 allow_xart_save_ack=0 ; 2 (SAVE acquittés, époque Linux) qu'avec allow_xart=1 allow_sks=25 allow_xart_save_ack=1 : refus\n");
                 return Err(EINVAL);
             }
-            if param_allow_sks() == 25 && param_allow_save_ack() {
-                dev_err!(pdev, "allow_sks=25 exige allow_xart_save_ack=0 (un SAVE xART doit Halter) : refus\n");
+            if !sks25_save_ack_ok(param_save_policy(), param_allow_sks(), param_allow_save_ack()) {
+                dev_err!(pdev, "allow_sks=25 avec allow_xart_save_ack=1 exige xart_save_policy=2 (acquitter, époque Linux) ; sinon allow_xart_save_ack=0 : refus\n");
                 return Err(EINVAL);
             }
             if param_allow_sks() > 25
