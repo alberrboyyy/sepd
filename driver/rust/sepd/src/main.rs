@@ -4,12 +4,19 @@
 //! Usage: sepd [--store DIR] [--os-uuid-file FILE] [--dev PATH] [--locker-strip-uuid | --locker-verbatim]
 //!   defaults: /var/lib/sepd, /etc/sepd/os_uuid, /dev/sep_native.
 //! Every exchange is logged to stderr and appended to DIR/sepd.log. Any error = exit WITHOUT replying.
+//! Epoch store (DIR holds a `journal`, `docs/store_persistant.md`): stderr only (journald), no sepd.log in the store,
+//! and each SAVE is switched (`Daemon::commit`) right after its reply has been accepted by the kernel.
+//!
+//! Store tool (no device, no SEP):
+//!   sepd store init FROM TO   creates the epoch store TO from a sealed state/store-linux-* FROM (read only)
+//!   sepd store status DIR     journal, generation, manifest, HRLB, recovery notes (read only)
+//!   sepd store verify DIR     files == journal ? exit 0 : exit 1 (read only)
 use sep_proto::xart::op_name;
 use sep_proto::xart_gate::{RecHdr, REC_MAX};
-use sepd::{parse_uuid, Daemon, Store, DEFAULT_DEV, DEFAULT_STORE, DEFAULT_UUID_FILE};
+use sepd::{epoch, parse_uuid, Daemon, Store, DEFAULT_DEV, DEFAULT_STORE, DEFAULT_UUID_FILE};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::exit;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -30,7 +37,59 @@ impl Log {
     }
 }
 
+fn store_cmd(args: &[String]) -> ! {
+    let usage = || -> ! {
+        eprintln!("usage: sepd store init FROM TO | sepd store status DIR | sepd store verify DIR");
+        exit(64)
+    };
+    let opt = |s: &Option<String>| s.clone().unwrap_or_else(|| "-".into());
+    let show = |dir: &Path| -> epoch::Report {
+        let r = epoch::inspect(dir).unwrap_or_else(|e| {
+            eprintln!("STOP: {e}");
+            exit(1)
+        });
+        println!("store {} : rank {} generation {} files {} manifest {}", dir.display(), r.rank, r.generation, r.files, r.manifest);
+        println!("hrlb {} hrlb.prev {}", opt(&r.hrlb), opt(&r.hrlb_prev));
+        if let Some(o) = &r.open {
+            println!("SAVE NOT FINISHED: {}", o.line());
+        }
+        for l in &r.recovery {
+            println!("recovery: {l}");
+        }
+        r
+    };
+    match args {
+        [c, from, to] if c == "init" => {
+            if let Err(e) = epoch::init(Path::new(from), Path::new(to)) {
+                eprintln!("STOP: {e}");
+                exit(1);
+            }
+            show(Path::new(to));
+            println!("OK: store created");
+            exit(0)
+        }
+        [c, dir] if c == "status" || c == "verify" => {
+            let r = show(Path::new(dir));
+            match r.ok {
+                Ok(()) => {
+                    println!("OK: files == journal");
+                    exit(0)
+                }
+                Err(e) => {
+                    println!("NOT OK: {e}");
+                    exit(if c == "verify" { 1 } else { 0 })
+                }
+            }
+        }
+        _ => usage(),
+    }
+}
+
 fn main() {
+    let all: Vec<String> = std::env::args().skip(1).collect();
+    if all.first().map(String::as_str) == Some("store") {
+        store_cmd(&all[1..]);
+    }
     let (mut store, mut uuid_file, mut dev) = (PathBuf::from(DEFAULT_STORE), PathBuf::from(DEFAULT_UUID_FILE), PathBuf::from(DEFAULT_DEV));
     let mut strip = true; // default since J7b (verified n=2); --locker-strip-uuid kept for the J7b script
     let mut args = std::env::args().skip(1);
@@ -57,7 +116,9 @@ fn main() {
         Err(e) => log.die(1, &format!("OS UUID unavailable ({}): {e}", uuid_file.display())),
     };
     let st = Store::load(&store).unwrap_or_else(|e| log.die(1, &format!("store {}: {e}", store.display())));
-    log.0 = OpenOptions::new().create(true).append(true).open(store.join("sepd.log")).ok();
+    if st.epoch.is_none() {
+        log.0 = OpenOptions::new().create(true).append(true).open(store.join("sepd.log")).ok();
+    }
     log.line(&format!(
         "sepd: store {} (masters {:?}, lockers {}), dev {}, lockers served {}",
         store.display(),
@@ -66,6 +127,13 @@ fn main() {
         dev.display(),
         if strip { "WITHOUT UUID" } else { "VERBATIM (--locker-verbatim)" }
     ));
+    if let Some(ep) = &st.epoch {
+        log.line(&format!(
+            "sepd: EPOCH store (journal): rank {}{}",
+            ep.rank,
+            ep.unresolved.as_ref().map(|o| format!(", SAVE {} unresolved: OLD content served, new kept in {}.next", o.rank, o.file)).unwrap_or_default()
+        ));
+    }
     let mut d = Daemon::new(st, uuid);
     d.strip_locker_uuid = strip;
     let mut f = OpenOptions::new().read(true).write(true).open(&dev).unwrap_or_else(|e| log.die(2, &format!("{}: {e}", dev.display())));
@@ -92,5 +160,10 @@ fn main() {
             "> seq {} TYPE {:#04x} PARAM {:#04x} DATA {:#010x} A {} o : {}",
             h.seq, r.w.ty, r.w.param, r.w.data, r.a.len(), r.what
         ));
+        match d.commit() {
+            Ok(Some(l)) => log.line(&format!("  seq {}: {l}", h.seq)),
+            Ok(None) => {}
+            Err(e) => log.die(6, &format!("seq {}: {e} (ACK sent; the next start resolves this SAVE)", h.seq)),
+        }
     }
 }

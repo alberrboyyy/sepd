@@ -21,6 +21,14 @@
 //!   the next start of the daemon (mk27).
 //! - anything else     -> error: the daemon stops WITHOUT replying (fail-closed).
 //! Every persisted SAVE is logged with its file name and the sha256 of the bytes written (never the bytes).
+//!
+//! Two kinds of store, chosen by the directory itself:
+//! - no `journal` file: the "copy per run" store of the mk27/mk28 scripts (`state/store-linux-*`), handled exactly as
+//!   before (`write_atomic` of the SAVE before the ACK, `.avant-save` for a superseded vault locker);
+//! - a `journal` file: the persistent epoch store (`epoch.rs`, `docs/store_persistant.md`): intent journaled, new
+//!   content in `<file>.next` before the ACK, switch (`Daemon::commit`) once the reply is in the kernel.
+pub mod epoch;
+
 use sep_proto::word::Word;
 use sep_proto::xart::*;
 use sep_proto::xart_gate::{self, check_reply, declen, MASTER_PREFIX, MAX_SAVES, RESP_ANNOUNCE, RESP_DONE, UUID_LEN};
@@ -51,11 +59,11 @@ pub fn parse_uuid(s: &str) -> Result<[u8; UUID_LEN], String> {
     Ok(u)
 }
 
-fn hex(b: &[u8]) -> String {
+pub(crate) fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-fn sha256_hex(b: &[u8]) -> String {
+pub(crate) fn sha256_hex(b: &[u8]) -> String {
     let mut h = sep_proto::hash::Sha256::new();
     h.update(b);
     hex(&h.finalize())
@@ -83,12 +91,16 @@ pub struct Store {
     pub lockers: BTreeMap<[u8; UUID_LEN], Vec<u8>>,
     /// UUIDs whose bytes are the B of a SAVE (UUID-prefixed): served as B[16..] unless `--locker-verbatim`.
     pub saved: std::collections::BTreeSet<[u8; UUID_LEN]>,
+    /// Some = persistent epoch store (the directory holds a `journal`); None = historic copy-per-run store.
+    pub epoch: Option<epoch::Epoch>,
 }
 
 impl Store {
     pub fn load(dir: &Path) -> io::Result<Store> {
         fs::create_dir_all(dir)?;
-        let mut st = Store { dir: dir.to_path_buf(), ..Default::default() };
+        // Epoch store: journal checked, a cut SAVE resolved, files checked BEFORE they are read (fail-closed).
+        let epoch = if epoch::is_epoch(dir) { Some(epoch::Epoch::open(dir).map_err(io::Error::other)?) } else { None };
+        let mut st = Store { dir: dir.to_path_buf(), epoch, ..Default::default() };
         for e in fs::read_dir(dir)? {
             let e = e?;
             let name = e.file_name().to_string_lossy().into_owned();
@@ -211,7 +223,18 @@ impl Daemon {
                 if b.len() != declen(req) {
                     return Err(format!("SAVE: B = {} o, length {} announced", b.len(), declen(req)));
                 }
-                let what = if req.ty == OP_SAVE_XART {
+                let what = if let Some(ep) = self.store.epoch.as_mut() {
+                    // epoch store: steps 1-2 here (intent, `.next`); the switch is `commit`, after the reply
+                    let (file, sup) = if req.ty == OP_SAVE_XART {
+                        (format!("master_{}.bin", master_type(sel)), None)
+                    } else {
+                        let u = hex(b.get(..UUID_LEN).ok_or("SAVE locker: B shorter than a UUID")?);
+                        let vault = format!("locker_{u}.bin");
+                        (format!("locker_save_{u}.bin"), self.store.dir.join(&vault).exists().then_some(vault))
+                    };
+                    let r = ep.stage(req.ty, sel, &file, sup, b)?;
+                    format!("SAVE PERSISTED ({} o) file {file}.next rank {} sha256 {}", b.len(), r.rank, r.after)
+                } else if req.ty == OP_SAVE_XART {
                     let t = master_type(sel);
                     self.store.put_master(t, b).map_err(|e| format!("SAVE master: {e}"))?;
                     format!("SAVE master t{t} PERSISTED ({} o) file master_{t}.bin sha256 {}", b.len(), sha256_hex(b))
@@ -240,5 +263,20 @@ impl Daemon {
         // Same gate as the kernel: a reply the kernel would refuse is a daemon bug, caught here first.
         check_reply(req, &r.w, &r.a, true).map_err(|e| format!("reply refused by the gate: {e}"))?;
         Ok(r)
+    }
+
+    /// To call once the reply of `answer` is in the kernel (the ACK leaves). Epoch store: switches the staged SAVE
+    /// (old -> `prev/`, `.next` -> current, journal `acked`) and updates what is served; returns a log line.
+    /// Copy-per-run store: nothing to do (the SAVE was already written in place by `answer`), returns None.
+    pub fn commit(&mut self) -> Result<Option<String>, String> {
+        let Some(ep) = self.store.epoch.as_mut() else { return Ok(None) };
+        let Some((r, b)) = ep.commit()? else { return Ok(None) };
+        if r.ty == OP_SAVE_XART {
+            self.store.masters.insert(master_type(r.sel), b);
+        } else if let Ok(k) = <[u8; UUID_LEN]>::try_from(&b[..UUID_LEN]) {
+            self.store.lockers.insert(k, b);
+            self.store.saved.insert(k);
+        }
+        Ok(Some(format!("SAVE rank {} switched: {} current{}", r.rank, r.file, if r.sup.is_some() { ", vault locker -> prev/" } else { "" })))
     }
 }
