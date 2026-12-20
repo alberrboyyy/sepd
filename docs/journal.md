@@ -5131,3 +5131,12 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - L'hypothèse « gabarit mis à jour après le 1er match » n'est plus nécessaire pour expliquer 01:54 ; elle reste non testée (il faut un 2e match POSITIF depuis un store Linux).
 - La capture en 84 ms sans état 0x13 reste une observation à part (doigt déjà posé à l'armement ?), sans conséquence sur le verdict.
 - Compteur d'échecs biométriques : 1 refus depuis le dernier match (voir `docs/hypotheses.md` / captures macOS : après 5 refus, lockState 0x0045 et plus aucun 0x09).
+
+## 2026-12-20 02:03 — 2e MATCH POSITIF, depuis un store Linux (3e boot consécutif) : reproductibilité acquise (c, ALARM)
+- Run `sudo env FROM_STORE=state/store-linux-20261220-015441 pending/mk27_save_ack_match_go.sh` (reboot avant, doigt ENRÔLÉ). Store de travail `state/store-linux-20261220-020333`. Log `logs/20261220-020333_mk27-saveack-kbchain/`.
+- **VU** : époque Linux (masters 29a2eca0/8d51ba9b) servie ; catacombe `catacomb-bhv` 0x6d ×2 ACK ; 0x71 avec le HRLB du run 01:54 (6cbf26de, qui portait 1 refus) → 0x11 ; chaîne keybag 5/5 → 0x0228 ; 3 SAVE acquittés ; passe ; SAVE USER pendant le 0x09 ; **`< TAG 0xfc 0x09`, match_info_t 0xca2, uid 0x1f5** ~200 ms après l'envoi ; 0x70 → HRLB 4f89df17. 5/5/5, NON Halted.
+- **⇒ VÉRIFIÉ** : séquence sur 3 boots consécutifs, époques chaînées macOS→Linux→Linux→Linux : doigt enrôlé → 0x1f5 (01:41), doigt non enrôlé → 0xffffffff (01:54), doigt enrôlé → 0x1f5 (02:03). Le match natif est reproductible et discriminant. La catacombe d'origine reste valable après un match (l'hypothèse « gabarit mis à jour » n'est pas requise). Un refus antérieur n'empêche pas le match suivant.
+- **VU — capteur** : image prête 81 ms après l'armement, sans état 0x13, comme au run 01:54, et le match est positif → cette forme de capture (doigt déjà posé / pose très rapide) n'est PAS la cause d'un refus.
+- **VU** : les 16 premiers octets du match_info_t (uid + début d'identifiant) sont identiques aux runs 01:41 et 02:03 ; le reste diffère (sha d70ccddc vs db28881b).
+- **Non établi** : remise à zéro du compteur d'échecs par un match (HRLB opaque) ; durée de validité de la chaîne keybag capturée ; comportement après 48 h / autres délais Apple.
+- Store valable = `state/store-linux-20261220-020333` (scellé, 14 fichiers, sha aa1d3f9c…). À copier sur le PC (clé SSH non chargée au moment de l'écriture).
