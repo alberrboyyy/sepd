@@ -2321,10 +2321,12 @@ mod multipass_tests {
         n07: usize,
         /// mk30 : cet opcode échoue (erreur fatale, comme un Halt) au lieu d'être envoyé.
         fatal_op: Option<u8>,
+        /// mk30 : notifications lockState uid 501 arrivées pendant l'attente (rendues par `listen`, dans l'ordre).
+        idle_notes: Vec<u16>,
     }
     impl PassSep {
         fn new(verdicts: Vec<Option<u32>>) -> Self {
-            PassSep { sent: Vec::new(), verdicts, n09: 0, n23: 0, refuse_23_at: None, no_tag03: false, kept: 0, lock: Some(0x0228), img07: Vec::new(), n07: 0, fatal_op: None }
+            PassSep { sent: Vec::new(), verdicts, n09: 0, n23: 0, refuse_23_at: None, no_tag03: false, kept: 0, lock: Some(0x0228), img07: Vec::new(), n07: 0, fatal_op: None, idle_notes: Vec::new() }
         }
     }
     impl Sep for PassSep {
@@ -2395,6 +2397,14 @@ mod multipass_tests {
         }
         fn last_lock(&self) -> Option<u16> {
             self.lock
+        }
+        fn listen(&mut self, _ms: u64) -> Result<Option<SepEvent>, String> {
+            if self.idle_notes.is_empty() {
+                return Ok(None);
+            }
+            let ls = self.idle_notes.remove(0);
+            self.lock = Some(ls);
+            Ok(Some(SepEvent::Notify(RawWord { tag: 0x01, ty: ls as u8, param: (ls >> 8) as u8, data: MATCH_UID, b8: Vec::new() })))
         }
     }
 
@@ -2718,6 +2728,23 @@ mod multipass_tests {
         assert_eq!(req(&mut sep, &mut sensor, &mut st, None).0, Outcome::Match);
         assert_eq!(req(&mut sep, &mut sensor, &mut st, None).0, Outcome::Unavailable);
         assert_eq!(sep.n09, 1);
+    }
+
+    #[test]
+    fn serve_reads_the_notifications_of_the_idle_time_before_judging_the_lockstate() {
+        // run 2026-12-20 03:37 : 0x0228 arrivé APRÈS la fin de l'init, resté dans la file du noyau → refus à tort
+        let mut sep = PassSep::new(vec![Some(MATCH_UID)]);
+        sep.lock = Some(0x0011);
+        sep.idle_notes = vec![0x0228];
+        let mut st = serve_new(sbio_gate::MATCH_PASSES_MAX);
+        assert_eq!(req(&mut sep, &mut PoseSensor::new(), &mut st, None).0, Outcome::Match);
+        // et dans l'autre sens : verrouillage bio arrivé pendant l'attente → locked, rien envoyé
+        let mut sep = PassSep::new(vec![Some(MATCH_UID)]);
+        sep.idle_notes = vec![0x0045];
+        let mut sensor = PoseSensor::new();
+        let mut st = serve_new(sbio_gate::MATCH_PASSES_MAX);
+        assert_eq!(req(&mut sep, &mut sensor, &mut st, None).0, Outcome::Locked);
+        assert!(sensor.frames.is_empty() && sep.sent.is_empty());
     }
 
     #[test]

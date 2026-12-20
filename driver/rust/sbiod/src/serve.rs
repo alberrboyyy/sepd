@@ -132,7 +132,23 @@ pub fn init<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>, calib: &[u8], imp
         other => return Err(format!("catacombe : {}", other.line())),
     }
     (m.log)(&format!("bit2 : 0x71 LoadBioLockoutRecord ({:#x} o, HRLB, corps NON interprété)", biolockout.len()));
-    load_biolockout(sep, m.log, biolockout)
+    load_biolockout(sep, m.log, biolockout)?;
+    // mk30 : le fil de lecture tourne dès maintenant, pour que les notifications de l'attente (0x0228 de la chaîne
+    // keybag, verrouillage bio…) ne restent pas dans la file du noyau (16 places, puis perdues).
+    drain(sep, m.log)
+}
+
+/// mk30 : lit tous les événements déjà arrivés (sans rien envoyer) ; met à jour le lockState suivi (`last_lock`).
+/// Notification = journalisée. Mot spontané ou Halted = erreur (session close, fail-closed).
+pub fn drain(sep: &mut dyn Sep, log: &mut dyn FnMut(&str)) -> Result<(), String> {
+    loop {
+        match sep.listen(0) {
+            Ok(None) => return Ok(()),
+            Ok(Some(SepEvent::Notify(w))) => log(&format!("SEP notification (attente) {}", word_line(&w))),
+            Ok(Some(SepEvent::Spont(w))) => return Err(format!("mot spontané pendant l'attente : {} (aucune réponse établie)", word_line(&w))),
+            Ok(Some(SepEvent::Halted(h))) | Err(h) => return Err(format!("écoute : {h}")),
+        }
+    }
 }
 
 /// Sensor back to rest after a request; a failure kills the session (the sensor state is unknown).
@@ -168,6 +184,11 @@ pub fn verify<S: Sensor>(
     }
     if st.started >= st.max_passes {
         (m.log)(&format!("SERVE : unavailable (plafond de {} passes atteint pour ce boot)", st.max_passes));
+        return done(Outcome::Unavailable, ev);
+    }
+    if let Err(e) = drain(sep, m.log) {
+        (m.log)(&format!("SERVE : {e} → session close"));
+        st.dead = Some(e);
         return done(Outcome::Unavailable, ev);
     }
     if let Some(ls) = sep.last_lock() {
