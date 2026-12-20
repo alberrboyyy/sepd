@@ -5204,3 +5204,16 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
   processus lisait APRÈS son write ; avec le fil de lecture permanent (mk30), le lecteur dort déjà dans `read_iter` et
   n'est réveillé que par un mot suivant du SEP (chance pour 0x23/0x06, rien après le 0x65). Fix : notify_all après la
   pose de la réponse. .ko 3201b3e8 (vermagic 7.3.7-1-1-ARCH).
+
+## 2026-12-20 04:07 — mk30 run n°4 (logs/20261220-040606_mk30-serve) — 🎯 1er match servi par sepd serve
+- VU : init 4,50 s ; demande socket → notifs d'attente (0x0011, 0x0228) → capteur armé → doigt à +2,3 s → image
+  EXPLOITABLE (+0x02=0, 01 01) → 0x28 → 0x09 = **uid 0x1f5** (match) → fin de passe macOS (0x1f 0x22 0x0b 0x70 0x21),
+  HRLB tourné dans /var/lib/sepd-epoch (hrlb.bin/hrlb.prev.bin), 5 SAVE au total (rang 14), capteur au repos en 0,87 s.
+  `sepctl verify` → code 0. Doigt → verdict ≈ 0,4 s. Store persistant : 4e boot consécutif sans copie, cohérent.
+- Suite du run 04:06 (même session) : **15 passes** dans le même boot : 13 match uid 0x1f5, 2 `retry` (0x07 +0x02=2 →
+  0x22, aucun 0x09, non comptés), 1 refus (uid 0xffffffff, compteur 1 puis remis à 0 par le match suivant). 29 SAVE/48.
+  sudo via pam_exec + sepctl OK. Passe 15 : match rendu, puis doigt levé pendant la lecture de l'image surnuméraire →
+  capteur **réarmé (0x11)** au lieu du repos, 10 images jetées sur un nouveau contact, pas de 0x00 en 20 s → session
+  close (fail-closed, SEP intact), toutes les demandes suivantes `unavailable` jusqu'au reboot.
+  Fix : `rest_after_pose` envoie 0x30 (arrêt du balayage, VU macOS) s'il voit 0x11 (au plus 3). Test
+  `rest_stops_a_sensor_that_rearmed_after_the_end_of_capture`. sepd 92452222.
