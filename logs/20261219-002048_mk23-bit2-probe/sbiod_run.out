@@ -1,0 +1,3 @@
+1797636173.364 calibration /home/albert/kbuild/mk23/calib_c12.bin : 64665 o, sha256 OK
+1797636173.364 cible : Pass2
+1797636173.364 STOP : bufsiz de spidev : No such file or directory (os error 2)
