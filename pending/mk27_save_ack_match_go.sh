@@ -310,6 +310,12 @@ bhv_print > "$LOG/store_bhv.avant.sha256"
 mkdir "$WORK"
 ( cd "$STORE" && find . -maxdepth 1 -type f ! -name sepd.log ! -name PROVENANCE.txt ! -name 'SHA256SUMS.*' ! -name biolockout_after.bin ! -name biolockout_served.bin -printf '%f\0' | xargs -0 cp -a -t "$WORK" )
 if [ "$BL_SERVE" = "$STORE/biolockout_after.bin" ]; then cp -a "$BL_SERVE" "$WORK/biolockout_served.bin"; fi
+# La copie laisse volontairement de côté biolockout_after.bin (resservi sous le nom biolockout_served.bin) : on retire sa
+# ligne de la liste d'empreintes copiée, sinon la vérification échoue toujours en mode FROM_STORE (bug vu le 2026-12-20 01:52).
+( cd "$WORK" && grep -vE '  (biolockout_after|biolockout_served)\.bin$' SHA256SUMS > SHA256SUMS.copie && mv SHA256SUMS.copie SHA256SUMS ) || fail "copie du store vers $WORK : liste d'empreintes illisible (rien n'a été envoyé au SEP)"
+if [ "$BL_SERVE" = "$STORE/biolockout_after.bin" ]; then
+    cmp -s "$BL_SERVE" "$WORK/biolockout_served.bin" || fail "copie de biolockout_after.bin vers $WORK/biolockout_served.bin : différente (rien n'a été envoyé au SEP)"
+fi
 ( cd "$WORK" && sha256sum --quiet -c SHA256SUMS ) || fail "copie du store vers $WORK : sha256sum -c échoue (rien n'a été envoyé au SEP)"
 cp -a "$WORK/SHA256SUMS" "$WORK/SHA256SUMS.depart"
 { echo "store de travail mk27 : $WORK"; echo "créé : $(date -Iseconds)"; echo "source : $STORE (sha256 de son SHA256SUMS : $(sha_of "$STORE/SHA256SUMS"))"; echo "journal du run : $LOG"; } > "$WORK/PROVENANCE.txt"

@@ -1,0 +1,22 @@
+=== mk27 SAVE ACQUITTÉS + chaîne keybag + match (allow_sks=25 save_ack=1 xart_save_policy=2) — 2026-12-20T01:54:41+01:00
+store SOURCE = /home/albert/Desktop/sep-touchid/state/store-linux-20261220-014104 (os_uuid 375ac68e71094f35a7ec8706c6a59c03, masters da834cbb/9dcc3494) ; LECTURE SEULE, recopié
+store TRAVAIL= /home/albert/Desktop/sep-touchid/state/store-linux-<horodatage>/ (créé au run réel seulement) ; sepd y persiste chaque SAVE AVANT l'ACK
+SAVE xART    = ACQUITTÉS (allow_xart_save_ack=1 xart_save_policy=2), seulement APRÈS lockState uid 501 = 0x02xx ; avant => Halt sans ACK ; budget 48
+catacombe    = /home/albert/Desktop/sep-touchid/state/catacomb-bhv (uid_none d8403efc, uid_501 93004f60) ; HRLB du 0x71 = /home/albert/Desktop/sep-touchid/state/store-linux-20261220-014104/biolockout_after.bin (62fb5b50)
+corps 0x32   = /home/albert/apfs-keybag-20261218-153900/unwrap_media_key_0x32_body.bin (148 o, 43b15e59) ; u64 @0x58 = 1 imposé
+étapes       = BIT2_STEPS=3 (0x32=OUI 0x71=OUI)
+VARIANTES    = 1 active(s) (match_variant=48) :
+                - C:KEYBAG_CHAIN=1 (0x03 0x0d 0x05 0x04 0x18 sur EP 0x12 après le 0x71)
+0x06         = token-less 0x97 o : matchFlags 0x00, +0x04 0, uid 0x1f5, acmLen 0
+passe        = 0x23 0x06 [DOIGT] 0x65 0x07 0x28 0x09 (verdict, attente 60 s/mot) 0x0b 0x70 (HRLB -> biolockout_after.bin)
+chaîne C     = /home/albert/hv-capture-bit2/ool : 000619 000621 000624 000626 000628 (TAG 0x03 0x0d 0x05 0x04 0x18, longueurs 0x630 0x6c 0x64 0x6c 0x7c) ; sep.log 9d10a785
+               chaîne keybag : u64 @0x58 = 0x5b95cd8809650017 (valeur macOS), identique dans les 5 corps capturés
+                 #0 load_keybag              TAG 0x03 longueur 0x0630 DATA 0x06300000 : porte OK, corps @0x60.. sha256[0..8] 334d50ba8517f6f3
+                 #1 make_system_keybag       TAG 0x0d longueur 0x006c DATA 0x006c0000 : porte OK, corps @0x60.. sha256[0..8] 33b513d7cd8ab484 ; handle macOS @0x60 = 0x1 → placeholder 0 (branché par le noyau)
+                 #2 unload_keybag            TAG 0x05 longueur 0x0064 DATA 0x00640000 : porte OK, corps @0x60.. sha256[0..8] df3f619804a92fdb ; handle macOS @0x60 = 0x1 → placeholder 0 (branché par le noyau)
+                 #3 change_lock_state        TAG 0x04 longueur 0x006c DATA 0x006c0000 : porte OK, corps @0x60.. sha256[0..8] 474aa9f21ee53368
+                 #4 device_state_transition  TAG 0x18 longueur 0x007c DATA 0x007c0000 : porte OK, corps @0x60.. sha256[0..8] d09f3ef2f6f74d7f
+insmod       = allow_boot=1 allow_xart=1 allow_xart_save_ack=1 allow_sbio=1 allow_sbio_relay=1 sbio_open=1 allow_sbio_params=3 allow_sbio_bio=0 allow_catacomb=1 allow_sbio_match=1 allow_sks=25 bit2_steps=3 match_variant=48 xart_save_policy=2
+.ko          = /home/albert/kbuild/mk27/sep_native.ko sha 4f3ea8fa3d60c6ec… vermagic 7.3.7-1-1-ARCH
+store de travail : /home/albert/Desktop/sep-touchid/state/store-linux-20261220-015441
+capteur : spi2.0
