@@ -5190,3 +5190,8 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
   dormait dans la file du noyau. Fix : fil de lecture permanent dès la fin de l'init, les commandes lisent ce flux
   (`read_evt` via le canal), `listen` suit le lockState, `serve::drain` en tête de chaque demande. Test de régression
   `serve_reads_the_notifications_of_the_idle_time_before_judging_the_lockstate`. sepd 570e929d (.ko inchangé).
+
+## 2026-12-20 03:47 — mk30 run n°2 (logs/20261220-034458_mk30-serve) — agent principal
+- VU : init capteur/catacombe/0x71 OK, puis « init en ÉCHEC (écoute : écoute non prise en charge) » : l'enveloppe
+  `EpochSep` de sepd ne déléguait pas `listen` (méthode par défaut du trait). Rien envoyé au SEP après le 0x71, aucun refus.
+  3 SAVE de login persistés (rang 6). Fix : délégation de `listen`. sepd e45c8b3c.

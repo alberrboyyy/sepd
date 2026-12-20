@@ -235,6 +235,10 @@ impl sbiod::Sep for EpochSep<'_> {
     fn last_lock(&self) -> Option<u16> {
         self.dev.last_lock()
     }
+    // mk30 : à déléguer aussi (sinon la méthode par défaut du trait répond « écoute non prise en charge » : run 03:44).
+    fn listen(&mut self, ms: u64) -> Result<Option<sbiod::SepEvent>, String> {
+        self.dev.listen(ms)
+    }
     fn keep_biolockout(&mut self, rec: &[u8]) -> Result<String, String> {
         epoch::put_hrlb(&self.store, rec).map_err(|e| format!("{}: {e}", self.store.join(epoch::HRLB).display()))?;
         Ok(format!("{} (précédent -> {})", self.store.join(epoch::HRLB).display(), epoch::HRLB_PREV))

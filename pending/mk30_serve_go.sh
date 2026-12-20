@@ -39,7 +39,7 @@ set -euo pipefail
 REPO=/home/albert/Desktop/sep-touchid
 J5=/home/albert/kbuild/mk30
 WANT_KO_SHA=beef0fa675f2054105cf361e35586ff9dca75a311ab470d40192ce1247e0344a
-WANT_SEPD_SHA=570e929d9825c255f1df0cd07b0c8b40263959a4ecf5e6bf1334f9e1fb6b763d
+WANT_SEPD_SHA=e45c8b3c7f7babfd3b097cbb3117466df2a007b482febf6d5723e5c961fed81c
 WANT_SEPCTL_SHA=64c2bd00694dc64c4817e2d0c590ca8136883e37ac0a3270b3384dcfae7bae41
 WANT_SKS_SHA=a0f68ed56613a2ea5e61d8ebea5e6cfc1b8fba9b94691d772ff28f0677bafc96   # = mk29
 EPOCH=/var/lib/sepd-epoch           # store persistant (root 0700) ; HORS du dépôt
