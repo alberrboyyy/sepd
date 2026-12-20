@@ -128,7 +128,8 @@ validate_chain() {
 # Store : 1er run = init depuis FROM_STORE (scellé, lecture seule) ; ensuite = le store persistant, sans FROM_STORE.
 EPOCH_MODE=""
 validate_store() {
-    if [ -e "$EPOCH" ]; then
+    # dossier vide (ex. sous-volume btrfs créé exprès, hors snapshot de @) = pas encore de store → init
+    if [ -e "$EPOCH" ] && [ -n "$(ls -A "$EPOCH" 2>/dev/null)" ]; then
         [ -z "$FROM_STORE" ] || fail "$EPOCH existe déjà : FROM_STORE interdit (le store persistant est la seule époque valable ; $FROM_STORE est périmé)"
         EPOCH_MODE=existant
     else
