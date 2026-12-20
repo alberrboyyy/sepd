@@ -1,0 +1,451 @@
+1797731762.199 preflight OK : spidev bufsiz 65536, /dev/spidev2.0, gpio0 = /dev/gpiochip4
+1797731762.202 calibration /home/albert/kbuild/mk29/calib_c12.bin : 64665 o, sha256 OK
+1797731762.203 catacombe : 2 blob(s) LTFC chargés depuis /home/albert/Desktop/sep-touchid/logs/20261220-025557_mk29-reduced-p3-macos-kbchain/catacomb-import (ordre d'import)
+1797731762.204 boucle de passes : --passes 3 --max-refus 1 --interpass macos --sensor-stop 41 --pass-window 60
+1797731762.204 0x70 après le verdict : ACTIVÉ, enregistrement HRLB → /home/albert/Desktop/sep-touchid/state/store-linux-20261220-025557/biolockout_after.bin (noyau : match_variant bit5 + xart_save_policy=2 requis)
+1797731762.205 variante de passe : match_variant 0x60 (postpone=false uid_any=false for_unlock=false skip_28=false play_70=true tail_macos=true)
+1797731762.206 biolockout : /home/albert/Desktop/sep-touchid/state/store-linux-20261220-023837/biolockout_after.bin (105 o, HRLB, corps NON interprété) → 0x71 après la chaîne EP 0x12
+1797731762.206 cible : Bit2Match
+1797731762.207 preflight OK : spidev bufsiz 65536, /dev/spidev2.0, gpio0 = /dev/gpiochip4
+1797731762.307 capteur alimenté (gpio0 196 = 1), spi 8 MHz mode 1
+1797731762.310 SPI> réveil 0x78 7 o : 80780007000000
+1797731762.321 SPI> état 23 o : 80100007000000000000000000000000…
+1797731762.322 SPI< état 23 o : 00000000000000802000100000000960…
+1797731762.333 SPI> identité 0x70 7 o : 80700007000000
+1797731762.344 SPI> état 23 o : 80100007000000000000000000000000…
+1797731762.345 SPI< état 23 o : 00000000000000802000100000000760…
+1797731762.356 SPI> demande 0x13 (identité) 11 o : 8013000b0000001b000000
+1797731762.367 SPI> lecture (identité) 27 o : 00000000000000000000000000000000…
+1797731762.368 SPI< lecture (identité) 27 o : 80d4001b00000000700219c05c0fd2aa…
+1797731762.379 SPI> état 23 o : 80100007000000000000000000000000…
+1797731762.380 SPI< état 23 o : 00000000000000802000100000000060…
+1797731762.391 identité OK, n° de série 0219c05c0fd2aa349a81c76e030200d8
+1797731762.392 n° de série capteur = celui du blob de calibration (offset 91)
+1797731762.393 SEP> 0x17 prepareSession 16 o : 0219c05c0fd2aa349a81c76e030200d8
+1797731762.394 SEP< mot final TAG 0xfc TYPE 0x17 DATA 0x00000000
+1797731762.397 SEP< 0x17 prepareSession 0 o : 
+1797731762.398 SEP> 0x15 keyExchange 4 o : 01000000
+1797731762.399 SEP< mot final TAG 0xfc TYPE 0x15 DATA 0x00000000
+1797731762.401 SEP< 0x15 keyExchange 40 o : ea510c654cd57be4d4fd9b1694454c26…
+1797731762.402 SPI> trame 0x72 47 o : 8072002f000000ea510c654cd57be4d4…
+1797731762.413 SPI> état 23 o : 80100007000000000000000000000000…
+1797731762.416 SPI< état 23 o : 00000000000000802000100000000760…
+1797731762.426 trame 0x72 : réponse en attente 0x33 (attendu 0x33)
+1797731762.427 SPI> demande 0x13 (réponse 0x72) 11 o : 8013000b00000033000000
+1797731762.438 SPI> lecture (réponse 0x72) 51 o : 00000000000000000000000000000000…
+1797731762.439 SPI< lecture (réponse 0x72) 51 o : 80d400330000000072597afb52f5864f…
+1797731762.450 SEP> 0x16 keyExchange2 40 o : 597afb52f5864f1413255a3b1c20d640…
+1797731762.451 SEP< mot final TAG 0xfc TYPE 0x16 DATA 0x00000000
+1797731762.454 SEP< 0x16 keyExchange2 0 o : 
+1797731762.455 SEP> 0x42 initSeqCounter 0 o : 
+1797731762.456 SEP< mot final TAG 0xfc TYPE 0x42 DATA 0x00000000
+1797731762.459 SEP< 0x42 initSeqCounter 64 o : 3a000000000000644b19df7cc2000020…
+1797731762.459 SPI> trame 0x73 71 o : 807300470000003a000000000000644b…
+1797731762.470 SPI> état 23 o : 80100007000000000000000000000000…
+1797731762.472 SPI< état 23 o : 00000000000000802000100000000760…
+1797731762.482 trame 0x73 : réponse en attente 0x4b (attendu 0x4b)
+1797731762.484 SPI> demande 0x13 (réponse 0x73) 11 o : 8013000b0000004b000000
+1797731762.495 SPI> lecture (réponse 0x73) 75 o : 00000000000000000000000000000000…
+1797731762.496 SPI< lecture (réponse 0x73) 75 o : 80d4004b00000000733a800000000000…
+1797731762.508 SEP> 0x18 seqCounter2 64 o : 3a800000000000644b19df7cc2000020…
+1797731762.509 SEP< mot final TAG 0xfc TYPE 0x18 DATA 0x00000000
+1797731762.512 SEP< 0x18 seqCounter2 0 o : 
+1797731762.514 SEP> 0x5f loadPatch 2 o : 0200
+1797731762.521 SEP< mot final TAG 0xfd TYPE 0x5f DATA 0x00010000
+1797731762.523 SEP< 0x5f loadPatch 22158 o : 8c563a000000000000644b19df7cc300…
+1797731762.524 patch reçu et réassemblé : 0x568e o
+1797731762.525 SPI> état 23 o : 80100007000000000000000000000000…
+1797731762.526 SPI< état 23 o : 00000000000000802000100000000060…
+1797731762.536 état avant le push : 80200010000000006000000052330000
+1797731762.537 SPI> prélude 0x60 7 o : 80600007000000
+1797731762.538 IRQ 195 après le prélude : haute (t+0 ms)
+1797731762.539 SPI> état 23 o : 80100007000000000000000000000000…
+1797731762.539 SPI< état 23 o : 00000000000000802000100000000060…
+1797731762.540 état entre prélude et bloc : 80200010000000006000000852330000
+1797731762.578 SPI> bloc du patch en UN transfert : 22158 o : 8c563a000000000000644b19df7cc300… en 38 ms (IRQ 195 avant : basse)
+1797731762.621 IRQ 195 après le bloc : haute (t+43 ms)
+1797731762.623 SPI> état 23 o : 80100007000000000000000000000000…
+1797731762.624 SPI< état 23 o : 00000000000000802000100000000029…
+1797731762.624 t+43 ms état après le chargement : 80200010000000002901007c52330016
+1797731762.625 VERDICT : patch chargé (0x29 à t+43 ms ; IRQ 195 vue)
+1797731762.626 SEP> 0x5d sensorParams5d 4 o : 00000000
+1797731762.631 SEP< mot final TAG 0xfc TYPE 0x5d DATA 0x00000000
+1797731762.633 SEP< 0x5d sensorParams5d 55 o : 3a000000000000644b19df7cc4000017…
+1797731762.634 SPI> trame 0x55 (0x5d) 64 o : 805500400000003a000000000000644b… (CRC 58f9)
+1797731762.634 IRQ 195 après la trame (0x5d) : haute (t+0 ms)
+1797731762.635 SPI> état 23 o : 80100007000000000000000000000000…
+1797731762.635 SPI< état 23 o : 00000000000000802000100000000000…
+1797731762.636 état après la trame (0x5d) : 80200010000000000021000c52330016
+1797731762.646 SEP> 0x5c sensorParams5c 4 o : 00000000
+1797731762.647 SEP< mot final TAG 0xfc TYPE 0x5c DATA 0x00000000
+1797731762.648 SEP< 0x5c sensorParams5c 55 o : 3a000000000000644b19df7cc5000017…
+1797731762.650 SPI> trame 0x55 (0x5c) 64 o : 805500400000003a000000000000644b… (CRC da6d)
+1797731762.650 IRQ 195 après la trame (0x5c) : haute (t+0 ms)
+1797731762.651 SPI> état 23 o : 80100007000000000000000000000000…
+1797731762.651 SPI< état 23 o : 00000000000000802000100000000000…
+1797731762.652 état après la trame (0x5c) : 80200010000000000021000c52330016
+1797731762.662 SEP> 0x6a sensorParams6a 0 o : 
+1797731762.663 SEP< mot final TAG 0xfc TYPE 0x6a DATA 0x00000000
+1797731762.666 SEP< 0x6a sensorParams6a 0 o : 
+1797731762.666 SEP> 0x31 moduleSerial 0 o : 
+1797731762.667 SEP< mot final TAG 0xfc TYPE 0x31 DATA 0x00000000
+1797731762.669 SEP< 0x31 moduleSerial 64 o : 3a000000000000644b19df7cc6000020…
+1797731762.670 SPI> trame 0x55 (0x31 n°1) 73 o : 805500490000003a000000000000644b… (CRC 878d)
+1797731762.671 IRQ 195 après la trame (0x31 n°1) : haute (t+0 ms)
+1797731762.671 SPI> état 23 o : 80100007000000000000000000000000…
+1797731762.672 SPI< état 23 o : 00000000000000802000100000000700…
+1797731762.673 état après la trame (0x31 n°1) : 80200010000000070021008c4b000000
+1797731762.684 SPI> demande 0x13 (réponse 0x75 (0x31 n°1)) 11 o : 8013000b0000004b000000
+1797731762.695 SPI> lecture (réponse 0x75 (0x31 n°1)) 75 o : 00000000000000000000000000000000…
+1797731762.696 SPI< lecture (réponse 0x75 (0x31 n°1)) 75 o : 80d4004b00000000753a800000000000…
+1797731762.707 SEP> 0x32 moduleSerial2 64 o : 3a800000000000644b19df7cc4000020…
+1797731762.709 SEP< mot final TAG 0xfc TYPE 0x32 DATA 0x00000000
+1797731762.709 SEP< 0x32 moduleSerial2 18 o : 46353832313134304146465135375041…
+1797731762.712 0x32 : n° de série module = celui du blob de calibration (offset 889)
+1797731762.713 SEP> 0x01 patchDone 0 o : 
+1797731762.713 SEP< mot final TAG 0xfc TYPE 0x01 DATA 0x00000000
+1797731762.714 SEP< 0x01 patchDone 0 o : 
+1797731762.715 SEP> 0x1f matchPolicy 0 o : 
+1797731762.716 SEP< mot final TAG 0xfc TYPE 0x1f DATA 0x00000000
+1797731762.717 SEP< 0x1f matchPolicy 2 o : 0505
+1797731762.718 SEP> 0x31 moduleSerial 0 o : 
+1797731762.720 SEP< mot final TAG 0xfc TYPE 0x31 DATA 0x00000000
+1797731762.722 SEP< 0x31 moduleSerial 64 o : 3a000000000000644b19df7cc7000020…
+1797731762.725 SPI> trame 0x55 (0x31 n°2) 73 o : 805500490000003a000000000000644b… (CRC 087e)
+1797731762.726 IRQ 195 après la trame (0x31 n°2) : haute (t+0 ms)
+1797731762.726 SPI> état 23 o : 80100007000000000000000000000000…
+1797731762.727 SPI< état 23 o : 00000000000000802000100000000700…
+1797731762.729 état après la trame (0x31 n°2) : 80200010000000070021008c4b000000
+1797731762.740 SPI> demande 0x13 (réponse 0x75 (0x31 n°2)) 11 o : 8013000b0000004b000000
+1797731762.751 SPI> lecture (réponse 0x75 (0x31 n°2)) 75 o : 00000000000000000000000000000000…
+1797731762.754 SPI< lecture (réponse 0x75 (0x31 n°2)) 75 o : 80d4004b00000000753a800000000000…
+1797731762.765 SEP> 0x32 moduleSerial2 64 o : 3a800000000000644b19df7cc5000020…
+1797731762.767 SEP< mot final TAG 0xfc TYPE 0x32 DATA 0x00000000
+1797731762.768 SEP< 0x32 moduleSerial2 18 o : 46353832313134304146465135375041…
+1797731762.770 SEP> 0x5b setCalibration 64665 o : 030000003082fc911604636f6d623082…
+1797731762.815 SEP< mot final TAG 0xfc TYPE 0x5b DATA 0x00000000
+1797731762.816 SEP< 0x5b setCalibration 0 o : 
+1797731762.817 SEP> 0x63 calibrationInfo 0 o : 
+1797731762.820 SEP< mot final TAG 0xfc TYPE 0x63 DATA 0x00000000
+1797731762.822 SEP< 0x63 calibrationInfo 28 o : 0300000000ac60410040000000000000…
+1797731762.823 0x63 : 0300000000ac60410040000000000000090000000300000003000000 (= macOS (hors +0x08) ; +0x08=0x00004000 ignoré)
+1797731762.824 VERDICT : capteur initialisé et calibré (1re passe ; 0x5b acquitté, 0x63 = référence macOS)
+1797731762.827 capteur coupé (gpio0 196 = 0), 40 ms
+1797731762.873 capteur rallumé (gpio0 196 = 1) ; IRQ 195 : haute (t+4 ms)
+1797731762.875 SPI> état 23 o : 80100007000000000000000000000000…
+1797731762.877 SPI< état 23 o : 00000000000000802000100000000060…
+1797731762.879 état après rallumage (1) : 80200010000000006000001852330000
+1797731762.893 SPI> état 23 o : 80100007000000000000000000000000…
+1797731762.895 SPI< état 23 o : 00000000000000802000100000000060…
+1797731762.895 état après rallumage (2) : 80200010000000006000000052330000
+1797731762.907 SEP> 0x19 handleReset 0 o : 
+1797731762.908 SEP< mot final TAG 0xfc TYPE 0x19 DATA 0x00000000
+1797731762.909 SEP< 0x19 handleReset 0 o : 
+1797731762.910 SPI> identité 0x70 7 o : 80700007000000
+1797731762.921 SPI> état 23 o : 80100007000000000000000000000000…
+1797731762.922 SPI< état 23 o : 00000000000000802000100000000760…
+1797731762.923 état identité prête : 8020001000000007600000881b000000
+1797731762.936 SPI> demande 0x13 (identité) 11 o : 8013000b0000001b000000
+1797731762.947 SPI> lecture (identité) 27 o : 00000000000000000000000000000000…
+1797731762.949 SPI< lecture (identité) 27 o : 80d4001b00000000700219c05c0fd2aa…
+1797731762.960 SPI> état 23 o : 80100007000000000000000000000000…
+1797731762.961 SPI< état 23 o : 00000000000000802000100000000060…
+1797731762.962 état après l'identité : 80200010000000006000000052330000
+1797731762.973 2e passe : identité OK (même capteur)
+1797731762.975 identité OK, n° de série 0219c05c0fd2aa349a81c76e030200d8
+1797731762.976 n° de série capteur = celui du blob de calibration (offset 91)
+1797731762.977 SEP> 0x17 prepareSession 16 o : 0219c05c0fd2aa349a81c76e030200d8
+1797731762.978 SEP< mot final TAG 0xfc TYPE 0x17 DATA 0x00000000
+1797731762.979 SEP< 0x17 prepareSession 0 o : 
+1797731762.979 SEP> 0x15 keyExchange 4 o : 01000000
+1797731762.981 SEP< mot final TAG 0xfc TYPE 0x15 DATA 0x00000000
+1797731762.982 SEP< 0x15 keyExchange 40 o : b2787fb5fadc33351159824b7315102d…
+1797731762.983 SPI> trame 0x72 47 o : 8072002f000000b2787fb5fadc333511…
+1797731762.995 SPI> état 23 o : 80100007000000000000000000000000…
+1797731762.997 SPI< état 23 o : 00000000000000802000100000000760…
+1797731763.007 trame 0x72 : réponse en attente 0x33 (attendu 0x33)
+1797731763.008 SPI> demande 0x13 (réponse 0x72) 11 o : 8013000b00000033000000
+1797731763.019 SPI> lecture (réponse 0x72) 51 o : 00000000000000000000000000000000…
+1797731763.020 SPI< lecture (réponse 0x72) 51 o : 80d400330000000072309cb3b943b134…
+1797731763.031 SEP> 0x16 keyExchange2 40 o : 309cb3b943b13468228d83b9972de89f…
+1797731763.033 SEP< mot final TAG 0xfc TYPE 0x16 DATA 0x00000000
+1797731763.033 SEP< 0x16 keyExchange2 0 o : 
+1797731763.034 SEP> 0x42 initSeqCounter 0 o : 
+1797731763.036 SEP< mot final TAG 0xfc TYPE 0x42 DATA 0x00000000
+1797731763.036 SEP< 0x42 initSeqCounter 64 o : 3a00000000000049e012ccb1a5000020…
+1797731763.037 SPI> trame 0x73 71 o : 807300470000003a00000000000049e0…
+1797731763.048 SPI> état 23 o : 80100007000000000000000000000000…
+1797731763.049 SPI< état 23 o : 00000000000000802000100000000760…
+1797731763.059 trame 0x73 : réponse en attente 0x4b (attendu 0x4b)
+1797731763.060 SPI> demande 0x13 (réponse 0x73) 11 o : 8013000b0000004b000000
+1797731763.071 SPI> lecture (réponse 0x73) 75 o : 00000000000000000000000000000000…
+1797731763.072 SPI< lecture (réponse 0x73) 75 o : 80d4004b00000000733a800000000000…
+1797731763.083 SEP> 0x18 seqCounter2 64 o : 3a80000000000049e012ccb1a5000020…
+1797731763.084 SEP< mot final TAG 0xfc TYPE 0x18 DATA 0x00000000
+1797731763.085 SEP< 0x18 seqCounter2 0 o : 
+1797731763.086 SEP> 0x5f loadPatch 2 o : 0200
+1797731763.089 SEP< mot final TAG 0xfd TYPE 0x5f DATA 0x00010000
+1797731763.089 SEP< 0x5f loadPatch 28878 o : cc703a00000000000049e012ccb1a600…
+1797731763.090 patch reçu et réassemblé : 0x70ce o
+1797731763.092 SPI> état 23 o : 80100007000000000000000000000000…
+1797731763.097 SPI< état 23 o : 00000000000000802000100000000060…
+1797731763.107 état avant le push : 80200010000000006000000052330000
+1797731763.108 SPI> prélude 0x60 7 o : 80600007000000
+1797731763.109 IRQ 195 après le prélude : haute (t+0 ms)
+1797731763.110 SPI> état 23 o : 80100007000000000000000000000000…
+1797731763.110 SPI< état 23 o : 00000000000000802000100000000060…
+1797731763.111 état entre prélude et bloc : 80200010000000006000000852330000
+1797731763.154 SPI> bloc du patch en UN transfert : 28878 o : cc703a00000000000049e012ccb1a600… en 43 ms (IRQ 195 avant : basse)
+1797731763.209 IRQ 195 après le bloc : haute (t+55 ms)
+1797731763.213 SPI> état 23 o : 80100007000000000000000000000000…
+1797731763.213 SPI< état 23 o : 00000000000000802000100000000029…
+1797731763.214 t+55 ms état après le chargement : 80200010000000002901007c52330016
+1797731763.214 2e passe : VERDICT : patch chargé (0x29 à t+55 ms ; IRQ 195 vue)
+1797731763.217 SEP> 0x5d sensorParams5d 4 o : 00000000
+1797731763.222 SEP< mot final TAG 0xfc TYPE 0x5d DATA 0x00000000
+1797731763.224 SEP< 0x5d sensorParams5d 55 o : 3a00000000000049e012ccb1a7000017…
+1797731763.224 SPI> trame 0x55 (0x5d (2e passe)) 64 o : 805500400000003a00000000000049e0… (CRC 45be)
+1797731763.225 IRQ 195 après la trame (0x5d (2e passe)) : haute (t+0 ms)
+1797731763.226 SPI> état 23 o : 80100007000000000000000000000000…
+1797731763.227 SPI< état 23 o : 00000000000000802000100000000000…
+1797731763.227 état après la trame (0x5d (2e passe)) : 80200010000000000021000c52330016
+1797731763.239 SEP> 0x5c sensorParams5c 4 o : 00000000
+1797731763.240 SEP< mot final TAG 0xfc TYPE 0x5c DATA 0x00000000
+1797731763.240 SEP< 0x5c sensorParams5c 55 o : 3a00000000000049e012ccb1a8000017…
+1797731763.242 SPI> trame 0x55 (0x5c (2e passe)) 64 o : 805500400000003a00000000000049e0… (CRC e30e)
+1797731763.253 IRQ 195 après la trame (0x5c (2e passe)) : haute (t+10 ms)
+1797731763.254 SPI> état 23 o : 80100007000000000000000000000000…
+1797731763.255 SPI< état 23 o : 00000000000000802000100000000000…
+1797731763.256 état après la trame (0x5c (2e passe)) : 80200010000000000021000c52330016
+1797731763.267 SEP> 0x6a sensorParams6a 0 o : 
+1797731763.268 SEP< mot final TAG 0xfc TYPE 0x6a DATA 0x00000000
+1797731763.268 SEP< 0x6a sensorParams6a 68 o : 3a00000000000049e012ccb1a9000024…
+1797731763.269 SPI> trame 0x55 (0x6a (2e passe)) 77 o : 8055004d0000003a00000000000049e0… (CRC 7d78)
+1797731763.269 IRQ 195 après la trame (0x6a (2e passe)) : haute (t+0 ms)
+1797731763.270 SPI> état 23 o : 80100007000000000000000000000000…
+1797731763.271 SPI< état 23 o : 00000000000000802000100000000000…
+1797731763.272 état après la trame (0x6a (2e passe)) : 80200010000000000021000c52330016
+1797731763.283 SEP> 0x6f sensorParams6f 0 o : 
+1797731763.283 SEP< mot final TAG 0xfc TYPE 0x6f DATA 0x00000000
+1797731763.284 SEP< 0x6f sensorParams6f 77 o : 3a00000000000049e012ccb1aa00002d…
+1797731763.284 SPI> trame 0x55 (0x6f (2e passe)) 86 o : 805500560000003a00000000000049e0… (CRC 26cc)
+1797731763.285 IRQ 195 après la trame (0x6f (2e passe)) : haute (t+0 ms)
+1797731763.285 SPI> état 23 o : 80100007000000000000000000000000…
+1797731763.286 SPI< état 23 o : 00000000000000802000100000000000…
+1797731763.286 état après la trame (0x6f (2e passe)) : 80200010000000000021000c52330016
+1797731763.296 SEP> 0x31 moduleSerial 0 o : 
+1797731763.297 SEP< mot final TAG 0xfc TYPE 0x31 DATA 0x00000000
+1797731763.298 SEP< 0x31 moduleSerial 64 o : 3a00000000000049e012ccb1ab000020…
+1797731763.298 SPI> trame 0x55 (0x31 n°3) 73 o : 805500490000003a00000000000049e0… (CRC 0161)
+1797731763.300 IRQ 195 après la trame (0x31 n°3) : haute (t+0 ms)
+1797731763.301 SPI> état 23 o : 80100007000000000000000000000000…
+1797731763.302 SPI< état 23 o : 00000000000000802000100000000700…
+1797731763.302 état après la trame (0x31 n°3) : 80200010000000070021008c4b000000
+1797731763.313 SPI> demande 0x13 (réponse 0x75 (0x31 n°3)) 11 o : 8013000b0000004b000000
+1797731763.324 SPI> lecture (réponse 0x75 (0x31 n°3)) 75 o : 00000000000000000000000000000000…
+1797731763.324 SPI< lecture (réponse 0x75 (0x31 n°3)) 75 o : 80d4004b00000000753a800000000000…
+1797731763.335 SEP> 0x32 moduleSerial2 64 o : 3a80000000000049e012ccb1a7000020…
+1797731763.336 SEP< mot final TAG 0xfc TYPE 0x32 DATA 0x00000000
+1797731763.337 SEP< 0x32 moduleSerial2 18 o : 46353832313134304146465135375041…
+1797731763.338 SEP> 0x01 patchDone 0 o : 
+1797731763.340 SEP< mot final TAG 0xfc TYPE 0x01 DATA 0x00000000
+1797731763.342 SEP< 0x01 patchDone 0 o : 
+1797731763.347 SEP> 0x1f matchPolicy 0 o : 
+1797731763.349 SEP< mot final TAG 0xfc TYPE 0x1f DATA 0x00000000
+1797731763.351 SEP< 0x1f matchPolicy 2 o : 0505
+1797731763.353 SEP> 0x63 calibrationInfo 0 o : 
+1797731763.356 SEP< mot final TAG 0xfc TYPE 0x63 DATA 0x00000000
+1797731763.357 SEP< 0x63 calibrationInfo 28 o : 0300000000ac60410040000000000000…
+1797731763.358 0x63 n°1 (2e passe) : 0300000000ac60410040000000000000090000000300000003000000 (= macOS (hors +0x08) ; +0x08=0x00004000 ignoré)
+1797731763.358 SEP> 0x63 calibrationInfo 0 o : 
+1797731763.362 SEP< mot final TAG 0xfc TYPE 0x63 DATA 0x00000000
+1797731763.362 SEP< 0x63 calibrationInfo 28 o : 0300000000ac60410040000000000000…
+1797731763.363 0x63 n°2 (2e passe) : 0300000000ac60410040000000000000090000000300000003000000 (= macOS (hors +0x08) ; +0x08=0x00004000 ignoré)
+1797731763.364 VERDICT : 2e passe terminée, capteur au repos final de macOS (0x19, réveil, patch n°2 chargé, 0x5d/0x5c/0x6a/0x6f, 0x31/0x32, 0x01/0x1f ; 0x63 ×2 = référence macOS)
+1797731763.364 catacombe : import #0 0x6d LoadCatacomb uid 0xffffffff (0xec o, LTFC, corps NON interprété)
+1797731763.366 SEP< mot final TAG 0xfc TYPE 0x6d DATA 0x00000000
+1797731763.366 catacombe : import #0 ACQUITTÉ (< fc TYPE 0x6d vide)
+1797731763.367 catacombe : import #1 0x6d LoadCatacomb uid 0x000001f5 (0x50ff o, LTFC, corps NON interprété)
+1797731763.370 SEP notification TAG 0x01 TYPE 0x15 PARAM 0x00 DATA 0x000001f5
+1797731763.371 SEP notification TAG 0x01 TYPE 0x55 PARAM 0x00 DATA 0x000001f5
+1797731763.371 SEP notification TAG 0x02 TYPE 0x01 PARAM 0x00 DATA 0x000001f5
+1797731763.372 SEP< mot final TAG 0xfc TYPE 0x6d DATA 0x00000000
+1797731763.372 catacombe : import #1 ACQUITTÉ (< fc TYPE 0x6d vide)
+1797731763.373 bit2 : 0x71 LoadBioLockoutRecord (0x69 o, HRLB, corps NON interprété) — le noyau l'émet APRÈS la chaîne EP 0x12 différée (T1)
+1797731763.675 SEP notification TAG 0x01 TYPE 0x11 PARAM 0x00 DATA 0x000001f5
+1797731763.676 SEP< mot final TAG 0xfc TYPE 0x71 DATA 0x00000000
+1797731763.676 bit2 : 0x71 ACQUITTÉ (< fc TYPE 0x71 vide) — lire « BIT2 T2 » dans dmesg
+1797731763.677 MULTI-PASSES : 3 passe(s) demandée(s), arrêt après 1 refus ; fin de passe macOS (0x1f 0x22 [0x0b si match] 0x70 [0x21 si notif TAG 0x03]) ; trame capteur de fin de capture 0x41 (attend le lever du doigt) ; match_variant 0x60
+1797731763.677 >>>>>>>>>> PASSE 1/3 : pose le doigt (fenêtre 90 s) <<<<<<<<<<
+1797731763.678 armement du balayage : trame SPI de contrôle 0x40 80400007000000
+1797731763.678 capteur après 0x40 : état 0x00 corps 80200010000000000621000452330016
+1797731763.700 capteur après 0x40 : état 0x11 corps 80200010000000110621000c00000000
+1797731763.701 capteur ARMÉ (état 0x11, balayage) — en attente du doigt
+1797731763.701 attente du doigt : sondage SILENCIEUX du capteur ; les CHANGEMENTS d'état sont journalisés (00=repos, 11=balayage/armé, 13=doigt, 07=réponse prête). Pose et garde le doigt.
+1797731763.702 capteur : état 0x11 (longueur en attente 0x0) corps 80200010000000110621000400000000
+1797731765.718 … attente doigt t=2 s (état 0x11)
+1797731767.730 … attente doigt t=4 s (état 0x11)
+1797731768.719 >>>>>>>>>> t=5 s : POSEZ LE DOIGT <<<<<<<<<<
+1797731769.739 … attente doigt t=6 s (état 0x11)
+1797731769.805 capteur : état 0x13 (longueur en attente 0x0) corps 80200010000000130021000e00000000
+1797731769.895 capteur : état 0x07 (longueur en attente 0x7200) corps 80200010000000070021008e00720000
+1797731769.896 IMAGE prête : 0x7200 o en attente (état 0x07) → lecture + relais 0x65
+1797731769.896 SPI> lecture image : 0x13 0x7200 o (8013000b00000000720000)
+1797731769.966 SPI< image 0x7200 o lus (tête 805200800900003a80000000000049e012ccb1a800095769)
+1797731769.967 image : 12 tranches de 0x980 — en-têtes 80 52 présents partout=true ; index NN par tranche = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] (attendu 0..11 si la lecture en un bloc est correcte)
+1797731769.968 SEP> 0x23 ? 0 o : 
+1797731769.972 SEP notification TAG 0x01 TYPE 0x11 PARAM 0x00 DATA 0x000001f5
+1797731769.973 SEP notification TAG 0x01 TYPE 0x28 PARAM 0x02 DATA 0x000001f5
+1797731769.974 SEP< mot final TAG 0xfc TYPE 0x23 DATA 0x00000000
+1797731769.975 SEP< 0x23 ? 0 o : 
+1797731769.976 SEP> 0x06 ? 151 o : 00000000000000010000000000000000…
+1797731769.978 SEP< mot final TAG 0xfc TYPE 0x06 DATA 0x00000000
+1797731769.978 SEP< 0x06 ? 0 o : 
+1797731769.979 SEP> 0x65 ? 29184 o : 805200800900003a80000000000049e0…
+1797731769.983 SEP< mot final TAG 0xfc TYPE 0x65 DATA 0x00000000
+1797731769.984 SEP< 0x65 ? 0 o : 
+1797731769.984 SEP> 0x07 ? 0 o : 
+1797731770.004 SEP< mot final TAG 0xfc TYPE 0x07 DATA 0x00000000
+1797731770.005 SEP< 0x07 ? 192 o : 00000000000001010000000100000000…
+1797731770.005 0x07 : image EXPLOITABLE (0x07 192 o, +0x02=Some(0), +0x06..=Some([01, 01]))
+1797731770.006 SEP> 0x28 ? 0 o : 
+1797731770.006 SEP< mot final TAG 0xfc TYPE 0x28 DATA 0x00000000
+1797731770.006 SEP< 0x28 ? 1 o : 01
+1797731770.007 SEP> 0x09 ? 0 o : 
+1797731770.205 SEP< mot final TAG 0xfc TYPE 0x09 DATA 0x00000000
+1797731770.210 SEP< 0x09 ? 3234 o : contenu NON journalisé, sha256/8 2b9f178f1d38a43a
+1797731770.212 PASSE 1/3 0x09 réponse : 3234 o (match_info_t 0xca2) ; uid +0x00 = 0x000001f5 (MATCH uid 501) ; reste 3230 o sha256/8 67ebd16fbe555d0d
+1797731770.213 SEP> 0x1f (fin de passe) vide
+1797731770.218 SEP< mot final TAG 0xfc TYPE 0x1f DATA 0x00000000
+1797731770.220 SEP< 0x1f (fin de passe) 2 o sha256/8 4a35ad75f928b236
+1797731770.221 SEP> 0x22 (fin de passe) vide
+1797731770.228 SEP< mot final TAG 0xfc TYPE 0x22 DATA 0x00000000
+1797731770.230 SEP< 0x22 (fin de passe) 0 o sha256/8 e3b0c44298fc1c14
+1797731770.233 SEP> 0x0b (fin de passe) vide
+1797731770.235 SEP< mot final TAG 0xfc TYPE 0x0b DATA 0x00000000
+1797731770.237 SEP< 0x0b (fin de passe) 0 o sha256/8 e3b0c44298fc1c14
+1797731770.237 SEP> 0x70 ? 0 o : 
+1797731770.420 SEP notification TAG 0x03 TYPE 0x00 PARAM 0x00 DATA 0x00000000
+1797731770.425 SEP< mot final TAG 0xfc TYPE 0x70 DATA 0x00000000
+1797731770.426 SEP< 0x70 ? 105 o : contenu NON journalisé, sha256/8 430c170de9cd3890
+1797731770.427 0x70 SaveBioLockoutRecord : HRLB 105 o version 1 ÉCRIT /home/albert/Desktop/sep-touchid/state/store-linux-20261220-025557/biolockout_after.bin (enregistrement n°1 de ce run) sha256 430c170de9cd389055fdbec7c8dd50c13354cd03c633fb5dc63e3894a1e38fb7 (à rejouer au 0x71 du boot suivant)
+1797731770.428 SEP> 0x21 (fin de passe) vide
+1797731770.432 SEP< mot final TAG 0xfc TYPE 0x21 DATA 0x00000000
+1797731770.434 SEP< 0x21 (fin de passe) 3214 o sha256/8 da6accaa858cd2ff
+1797731770.435 PASSE 1/3 : doigt détecté (6290 ms) ; MATCH uid 0x1f5 ; image EXPLOITABLE (0x07 192 o, +0x02=Some(0), +0x06..=Some([01, 01])) ; fin de passe : 0x1f→2o 0x22→0o 0x0b→0o 0x70→HRLB écrit 0x21→3214o ; durée 6757 ms
+1797731770.436 capteur : trame de fin de capture 80410007000000 (jamais émise en natif avant mk28) — RETIRE LE DOIGT
+1797731770.437 capteur après fin de capture : état 0x07 (longueur en attente 0x7200)
+1797731770.489 capteur : image surnuméraire n°1 lue et JETÉE (29195 o de transfert, jamais relayée ni journalisée)
+1797731770.490 capteur après fin de capture : état 0x10 (longueur en attente 0x0) — doigt encore posé : RETIRE LE DOIGT
+1797731771.736 capteur après fin de capture : état 0x00 (longueur en attente 0x0)
+1797731771.737 capteur au repos (0x00) 1298 ms après la trame de fin de capture ; 1 image(s) jetée(s)
+1797731771.739 >>>>>>>>>> PASSE 2/3 : pose le doigt (fenêtre 60 s) <<<<<<<<<<
+1797731771.740 armement du balayage : trame SPI de contrôle 0x40 80400007000000
+1797731771.743 capteur après 0x40 : état 0x11 corps 80200010000000110621000c00000000
+1797731771.745 capteur ARMÉ (état 0x11, balayage) — en attente du doigt
+1797731771.747 attente du doigt : sondage SILENCIEUX du capteur ; les CHANGEMENTS d'état sont journalisés (00=repos, 11=balayage/armé, 13=doigt, 07=réponse prête). Pose et garde le doigt.
+1797731771.748 capteur : état 0x11 (longueur en attente 0x0) corps 80200010000000110221800480808080
+1797731773.755 … attente doigt t=2 s (état 0x11)
+1797731775.101 capteur : état 0x13 (longueur en attente 0x0) corps 80200010000000130021000e00000000
+1797731775.185 capteur : état 0x07 (longueur en attente 0x7200) corps 80200010000000070021008e00720000
+1797731775.186 IMAGE prête : 0x7200 o en attente (état 0x07) → lecture + relais 0x65
+1797731775.186 SPI> lecture image : 0x13 0x7200 o (8013000b00000000720000)
+1797731775.235 SPI< image 0x7200 o lus (tête 805200800900003a80000000000049e012ccb1cc0009573f)
+1797731775.236 image : 12 tranches de 0x980 — en-têtes 80 52 présents partout=true ; index NN par tranche = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] (attendu 0..11 si la lecture en un bloc est correcte)
+1797731775.236 SEP> 0x23 ? 0 o : 
+1797731775.241 SEP< mot final TAG 0xfc TYPE 0x23 DATA 0x00000000
+1797731775.242 SEP< 0x23 ? 0 o : 
+1797731775.243 SEP> 0x06 ? 151 o : 00000000000000010000000000000000…
+1797731775.243 SEP< mot final TAG 0xfc TYPE 0x06 DATA 0x00000000
+1797731775.244 SEP< 0x06 ? 0 o : 
+1797731775.244 SEP> 0x65 ? 29184 o : 805200800900003a80000000000049e0…
+1797731775.249 SEP< mot final TAG 0xfc TYPE 0x65 DATA 0x00000000
+1797731775.249 SEP< 0x65 ? 0 o : 
+1797731775.250 SEP> 0x07 ? 0 o : 
+1797731775.272 SEP< mot final TAG 0xfc TYPE 0x07 DATA 0x00000000
+1797731775.272 SEP< 0x07 ? 192 o : 00000000000001010000000100000000…
+1797731775.273 0x07 : image EXPLOITABLE (0x07 192 o, +0x02=Some(0), +0x06..=Some([01, 01]))
+1797731775.273 SEP> 0x28 ? 0 o : 
+1797731775.278 SEP< mot final TAG 0xfc TYPE 0x28 DATA 0x00000000
+1797731775.278 SEP< 0x28 ? 1 o : 01
+1797731775.279 SEP> 0x09 ? 0 o : 
+1797731775.477 SEP< mot final TAG 0xfc TYPE 0x09 DATA 0x00000000
+1797731775.482 SEP< 0x09 ? 3234 o : contenu NON journalisé, sha256/8 bb78f4d12fc931be
+1797731775.486 PASSE 2/3 0x09 réponse : 3234 o (match_info_t 0xca2) ; uid +0x00 = 0x000001f5 (MATCH uid 501) ; reste 3230 o sha256/8 a6cb5c755ae0fe95
+1797731775.486 SEP> 0x1f (fin de passe) vide
+1797731775.491 SEP< mot final TAG 0xfc TYPE 0x1f DATA 0x00000000
+1797731775.491 SEP< 0x1f (fin de passe) 2 o sha256/8 4a35ad75f928b236
+1797731775.491 SEP> 0x22 (fin de passe) vide
+1797731775.492 SEP< mot final TAG 0xfc TYPE 0x22 DATA 0x00000000
+1797731775.493 SEP< 0x22 (fin de passe) 0 o sha256/8 e3b0c44298fc1c14
+1797731775.493 SEP> 0x0b (fin de passe) vide
+1797731775.493 SEP< mot final TAG 0xfc TYPE 0x0b DATA 0x00000000
+1797731775.494 SEP< 0x0b (fin de passe) 0 o sha256/8 e3b0c44298fc1c14
+1797731775.494 SEP> 0x70 ? 0 o : 
+1797731775.672 SEP notification TAG 0x03 TYPE 0x00 PARAM 0x00 DATA 0x00000000
+1797731775.676 SEP< mot final TAG 0xfc TYPE 0x70 DATA 0x00000000
+1797731775.677 SEP< 0x70 ? 105 o : contenu NON journalisé, sha256/8 f953a0ce1022d60e
+1797731775.681 0x70 SaveBioLockoutRecord : HRLB 105 o version 1 ÉCRIT /home/albert/Desktop/sep-touchid/state/store-linux-20261220-025557/biolockout_after.bin (enregistrement n°2 de ce run, remplace le précédent) sha256 f953a0ce1022d60e29290212b2c57a3200b2926c1797f296d404f7de6858aa09 (à rejouer au 0x71 du boot suivant)
+1797731775.682 SEP> 0x21 (fin de passe) vide
+1797731775.684 SEP< mot final TAG 0xfc TYPE 0x21 DATA 0x00000000
+1797731775.684 SEP< 0x21 (fin de passe) 3214 o sha256/8 3c29db51e624b2fa
+1797731775.685 PASSE 2/3 : doigt détecté (3496 ms) ; MATCH uid 0x1f5 ; image EXPLOITABLE (0x07 192 o, +0x02=Some(0), +0x06..=Some([01, 01])) ; fin de passe : 0x1f→2o 0x22→0o 0x0b→0o 0x70→HRLB écrit 0x21→3214o ; durée 3945 ms
+1797731775.687 capteur : trame de fin de capture 80410007000000 (jamais émise en natif avant mk28) — RETIRE LE DOIGT
+1797731775.688 capteur après fin de capture : état 0x07 (longueur en attente 0x7200)
+1797731775.740 capteur : image surnuméraire n°1 lue et JETÉE (29195 o de transfert, jamais relayée ni journalisée)
+1797731775.741 capteur après fin de capture : état 0x10 (longueur en attente 0x0) — doigt encore posé : RETIRE LE DOIGT
+1797731776.801 capteur après fin de capture : état 0x00 (longueur en attente 0x0)
+1797731776.802 capteur au repos (0x00) 1113 ms après la trame de fin de capture ; 1 image(s) jetée(s)
+1797731776.803 >>>>>>>>>> PASSE 3/3 : pose le doigt (fenêtre 60 s) <<<<<<<<<<
+1797731776.803 armement du balayage : trame SPI de contrôle 0x40 80400007000000
+1797731776.805 capteur après 0x40 : état 0x00 corps 80200010000000000621000452330016
+1797731776.826 capteur après 0x40 : état 0x11 corps 80200010000000110621000c00000000
+1797731776.828 capteur ARMÉ (état 0x11, balayage) — en attente du doigt
+1797731776.829 attente du doigt : sondage SILENCIEUX du capteur ; les CHANGEMENTS d'état sont journalisés (00=repos, 11=balayage/armé, 13=doigt, 07=réponse prête). Pose et garde le doigt.
+1797731776.829 capteur : état 0x11 (longueur en attente 0x0) corps 80200010000000110621000400000000
+1797731778.840 … attente doigt t=2 s (état 0x11)
+1797731780.213 capteur : état 0x13 (longueur en attente 0x0) corps 80200010000000130021000e00000000
+1797731780.296 capteur : état 0x07 (longueur en attente 0x7200) corps 80200010000000070021008e00720000
+1797731780.299 IMAGE prête : 0x7200 o en attente (état 0x07) → lecture + relais 0x65
+1797731780.300 SPI> lecture image : 0x13 0x7200 o (8013000b00000000720000)
+1797731780.364 SPI< image 0x7200 o lus (tête 805200800900003a80000000000049e012ccb1f000095778)
+1797731780.365 image : 12 tranches de 0x980 — en-têtes 80 52 présents partout=true ; index NN par tranche = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] (attendu 0..11 si la lecture en un bloc est correcte)
+1797731780.365 SEP> 0x23 ? 0 o : 
+1797731780.370 SEP< mot final TAG 0xfc TYPE 0x23 DATA 0x00000000
+1797731780.370 SEP< 0x23 ? 0 o : 
+1797731780.372 SEP> 0x06 ? 151 o : 00000000000000010000000000000000…
+1797731780.372 SEP< mot final TAG 0xfc TYPE 0x06 DATA 0x00000000
+1797731780.373 SEP< 0x06 ? 0 o : 
+1797731780.374 SEP> 0x65 ? 29184 o : 805200800900003a80000000000049e0…
+1797731780.377 SEP< mot final TAG 0xfc TYPE 0x65 DATA 0x00000000
+1797731780.378 SEP< 0x65 ? 0 o : 
+1797731780.379 SEP> 0x07 ? 0 o : 
+1797731780.401 SEP< mot final TAG 0xfc TYPE 0x07 DATA 0x00000000
+1797731780.403 SEP< 0x07 ? 192 o : 0000020000000000000000010000c900…
+1797731780.404 0x07 : image EXPLOITABLE (0x07 192 o, +0x02=Some(2), +0x06..=Some([00, 00]))
+1797731780.405 SEP> 0x28 ? 0 o : 
+1797731780.405 SEP< mot final TAG 0xfc TYPE 0x28 DATA 0x00000000
+1797731780.406 SEP< 0x28 ? 1 o : 01
+1797731780.407 SEP> 0x09 ? 0 o : 
+1797731780.408 SEP< mot final TAG 0xff TYPE 0x09 DATA 0x00000000
+1797731780.412 SEP< 0x09 ? 0 o : contenu NON journalisé, sha256/8 e3b0c44298fc1c14
+1797731780.413 PASSE 3/3 0x09 réponse : 0 o (TAG 0xff attendu : code d'erreur GT à OOL +0x10, voir « VERDICT 0x09 » dans dmesg)
+1797731780.414 SEP> 0x1f (fin de passe) vide
+1797731780.417 SEP< mot final TAG 0xfc TYPE 0x1f DATA 0x00000000
+1797731780.417 SEP< 0x1f (fin de passe) 2 o sha256/8 4a35ad75f928b236
+1797731780.419 SEP> 0x22 (fin de passe) vide
+1797731780.420 SEP< mot final TAG 0xfc TYPE 0x22 DATA 0x00000000
+1797731780.420 SEP< 0x22 (fin de passe) 0 o sha256/8 e3b0c44298fc1c14
+1797731780.420 0x70 : envoyé bien que le 0x09 ait rendu une erreur (TAG 0xff) — l'enregistrement HRLB courant reste utile au boot suivant
+1797731780.421 SEP> 0x70 ? 0 o : 
+1797731780.421 SEP< mot final TAG 0xfc TYPE 0x70 DATA 0x00000000
+1797731780.422 SEP< 0x70 ? 105 o : contenu NON journalisé, sha256/8 3608c178aa588a2c
+1797731780.424 0x70 SaveBioLockoutRecord : HRLB 105 o version 1 ÉCRIT /home/albert/Desktop/sep-touchid/state/store-linux-20261220-025557/biolockout_after.bin (enregistrement n°3 de ce run, remplace le précédent) sha256 3608c178aa588a2cd338e92d357beacacf53a0bfb9f6167561519a2ba394fc59 (à rejouer au 0x71 du boot suivant)
+1797731780.424 SEP> 0x21 (fin de passe) vide
+1797731782.469 0x21 NON émis par le noyau (write : Resource temporarily unavailable (os error 11) (refus de la porte noyau, rien envoyé, pas de Halted ; voir dmesg))
+1797731782.473 PASSE 3/3 : doigt détecté (3562 ms) ; PAS DE VERDICT : réponse 0x09 de 0 o non conforme (match_info_t length != 0xca2) ; image EXPLOITABLE (0x07 192 o, +0x02=Some(2), +0x06..=Some([00, 00])) ; fin de passe : 0x1f→2o 0x22→0o 0x70→HRLB écrit 0x21 non émis ; durée 5670 ms
+1797731782.477 SEP< mot final TAG 0xfc TYPE 0x0b DATA 0x00000000
+1797731782.481 fin de série : 0x0b (clôture d'opération après un refus) ACQUITTÉ
+1797731782.484 MULTI-PASSES fin : PASSE 3/3 sans verdict (réponse 0x09 de 0 o non conforme (match_info_t length != 0xca2)) → arrêt des passes ; 3 réponse(s) au 0x09, 0 refus
+1797731782.505 capteur éteint (gpio0 196 = 0) : Ok(())
+1797731782.506 VERDICT MULTI-PASSES : catacombe importée (2 blob(s)) ; 3/3 passe(s) avec réponse au 0x09 ; fin : PASSE 3/3 sans verdict (réponse 0x09 de 0 o non conforme (match_info_t length != 0xca2)) → arrêt des passes || PASSE 1/3 : doigt détecté (6290 ms) ; MATCH uid 0x1f5 ; image EXPLOITABLE (0x07 192 o, +0x02=Some(0), +0x06..=Some([01, 01])) ; fin de passe : 0x1f→2o 0x22→0o 0x0b→0o 0x70→HRLB écrit 0x21→3214o ; durée 6757 ms || PASSE 2/3 : doigt détecté (3496 ms) ; MATCH uid 0x1f5 ; image EXPLOITABLE (0x07 192 o, +0x02=Some(0), +0x06..=Some([01, 01])) ; fin de passe : 0x1f→2o 0x22→0o 0x0b→0o 0x70→HRLB écrit 0x21→3214o ; durée 3945 ms || PASSE 3/3 : doigt détecté (3562 ms) ; PAS DE VERDICT : réponse 0x09 de 0 o non conforme (match_info_t length != 0xca2) ; image EXPLOITABLE (0x07 192 o, +0x02=Some(2), +0x06..=Some([00, 00])) ; fin de passe : 0x1f→2o 0x22→0o 0x70→HRLB écrit 0x21 non émis ; durée 5670 ms
