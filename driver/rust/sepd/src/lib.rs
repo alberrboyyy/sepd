@@ -7,7 +7,7 @@
 //! - 0x13 OS UUID      -> 16 bytes of UUID in A (UUID from a config file; no file = the daemon refuses to start)
 //! - 0x00 FETCH master -> in store: A = 0x11 zeros + payload; else ABSENT = 0x11 zeros (length 0x11)
 //! - 0x05 FETCH locker -> UUID read in B; in store (`locker_<uuid>.bin`): served as is; else ABSENT (length 0)
-//! - 0x07 absent (SEP) -> ACK
+//! - 0x07 absent (SEP) -> ACK, DATA & 0xFFFFFF00 re-emitted (macOS 39/39; DATA is 0 except at the end of the login burst)
 //! - 0x1d EP announce  -> ACK TYPE 0x16, DATA & 0xFFFFFF00
 //! - 0x01 SAVE master  -> B persisted (`master_1.bin` USER / `master_2.bin` SEP) BEFORE the ACK is returned
 //! - 0x06 SAVE locker  -> B persisted (`locker_save_<uuid>.bin`, UUID = B[0..16], verified J3) BEFORE the ACK, and
@@ -16,7 +16,11 @@
 //!   DEFAULT since 2026-11-23 (`strip_locker_uuid`, VERIFIED n=2, J7b): a locker learnt from a SAVE is served as
 //!   B[16..], i.e. WITHOUT its leading UUID; served verbatim (J3b/J3d/J7a) it had the effect of ABSENT. A stored blob
 //!   that does not start with the requested UUID = error (fail-closed). `--locker-verbatim` restores the old form.
+//!   A SAVE locker whose UUID also exists as `locker_<uuid>.bin` (vault-format store taken from macOS) SUPERSEDES it:
+//!   the old file is renamed `locker_<uuid>.bin.avant-save` (not loaded any more), else the stale locker would win at
+//!   the next start of the daemon (mk27).
 //! - anything else     -> error: the daemon stops WITHOUT replying (fail-closed).
+//! Every persisted SAVE is logged with its file name and the sha256 of the bytes written (never the bytes).
 use sep_proto::word::Word;
 use sep_proto::xart::*;
 use sep_proto::xart_gate::{self, check_reply, declen, MASTER_PREFIX, MAX_SAVES, RESP_ANNOUNCE, RESP_DONE, UUID_LEN};
@@ -49,6 +53,12 @@ pub fn parse_uuid(s: &str) -> Result<[u8; UUID_LEN], String> {
 
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn sha256_hex(b: &[u8]) -> String {
+    let mut h = sep_proto::hash::Sha256::new();
+    h.update(b);
+    hex(&h.finalize())
 }
 
 /// tmp file + fsync + rename + fsync of the directory: the blob is durable before the function returns.
@@ -112,8 +122,18 @@ impl Store {
         Ok(())
     }
 
-    fn put_locker_save(&self, uuid: &[u8], blob: &[u8]) -> io::Result<()> {
-        write_atomic(&self.dir, &format!("locker_save_{}.bin", hex(uuid)), blob)
+    /// Persists the B of a locker SAVE. Returns true if a vault-format `locker_<uuid>.bin` was superseded (renamed
+    /// `locker_<uuid>.bin.avant-save`, which `load` ignores): without that, the old locker would be served again
+    /// after a restart (an explicit `locker_<uuid>.bin` wins over `locker_save_<uuid>.bin` in `load`).
+    fn put_locker_save(&self, uuid: &[u8], blob: &[u8]) -> io::Result<bool> {
+        write_atomic(&self.dir, &format!("locker_save_{}.bin", hex(uuid)), blob)?;
+        let old = self.dir.join(format!("locker_{}.bin", hex(uuid)));
+        if !old.exists() {
+            return Ok(false);
+        }
+        fs::rename(&old, self.dir.join(format!("locker_{}.bin.avant-save", hex(uuid))))?;
+        File::open(&self.dir)?.sync_all()?;
+        Ok(true)
     }
 }
 
@@ -178,7 +198,7 @@ impl Daemon {
                 let (p, d) = encode_fetch_len(a.len(), sel).map_err(|e| e.to_string())?;
                 Reply { w: w(RESP_DONE, p, d), a, what }
             }
-            OP_ABSENT => Reply { w: w(RESP_DONE, 0, 0), a: vec![], what: "absent (SEP) ack".into() },
+            OP_ABSENT => Reply { w: w(RESP_DONE, 0, ack), a: vec![], what: format!("absent (SEP) ack, selector {sel:#04x}") },
             OP_EP_ANNOUNCE => {
                 let mut name: String = [16, 8, 0].iter().map(|s| ((req.data >> s) as u8) as char).collect();
                 name.push(req.param as char);
@@ -194,15 +214,23 @@ impl Daemon {
                 let what = if req.ty == OP_SAVE_XART {
                     let t = master_type(sel);
                     self.store.put_master(t, b).map_err(|e| format!("SAVE master: {e}"))?;
-                    format!("SAVE master t{t} PERSISTED ({} o)", b.len())
+                    format!("SAVE master t{t} PERSISTED ({} o) file master_{t}.bin sha256 {}", b.len(), sha256_hex(b))
                 } else {
                     let uuid = b.get(..UUID_LEN).ok_or("SAVE locker: B shorter than a UUID")?;
-                    self.store.put_locker_save(uuid, b).map_err(|e| format!("SAVE locker: {e}"))?;
+                    let superseded = self.store.put_locker_save(uuid, b).map_err(|e| format!("SAVE locker: {e}"))?;
                     if let Ok(k) = <[u8; UUID_LEN]>::try_from(uuid) {
                         self.store.lockers.insert(k, b.to_vec());
                         self.store.saved.insert(k);
                     }
-                    format!("SAVE locker {} PERSISTED ({} o, served {} on FETCH)", hex(uuid), b.len(), if self.strip_locker_uuid { "without UUID" } else { "verbatim" })
+                    format!(
+                        "SAVE locker {} PERSISTED ({} o, served {} on FETCH{}) file locker_save_{}.bin sha256 {}",
+                        hex(uuid),
+                        b.len(),
+                        if self.strip_locker_uuid { "without UUID" } else { "verbatim" },
+                        if superseded { ", locker_<uuid>.bin superseded -> .avant-save" } else { "" },
+                        hex(uuid),
+                        sha256_hex(b)
+                    )
                 };
                 self.nsave += 1;
                 Reply { w: w(RESP_DONE, 0, ack), a: vec![], what: format!("{what} [SAVE #{}/{MAX_SAVES}]", self.nsave) }

@@ -103,11 +103,12 @@ fn main() {
     let mut enroll_uid: Option<u32> = None;
     let mut catacombdir: Option<PathBuf> = None;
     let mut biolockoutf: Option<PathBuf> = None;
+    let mut biolockout_outf: Option<PathBuf> = None;
     // mk25 (allow_sks=25) : variante de la passe de match, à zéro par défaut (= mk24). Bits = sbio_gate::MV_*.
     let mut mv_bits: u32 = 0;
     let usage = || -> ! {
         eprintln!(
-            "usage: sbiod preflight|run|power-off [--dev /dev/sep_sbio] [--log FILE] [--upto patch|params|calib|pass2|enroll-start|enroll-probe|import-catacomb|match-probe|bit2-match] [--uid N] [--calib FILE] [--catacomb DIR] [--biolockout FILE] [--m06-postpone 0|1] [--m06-uid 1f5|ffffffff] [--m06-flags 0|1] [--skip-28 0|1]\n       sbiod calib-prepare --from DIR --out FILE"
+            "usage: sbiod preflight|run|power-off [--dev /dev/sep_sbio] [--log FILE] [--upto patch|params|calib|pass2|enroll-start|enroll-probe|import-catacomb|match-probe|bit2-match] [--uid N] [--calib FILE] [--catacomb DIR] [--biolockout FILE] [--m06-postpone 0|1] [--m06-uid 1f5|ffffffff] [--m06-flags 0|1] [--skip-28 0|1] [--biolockout-out FILE]\n       sbiod calib-prepare --from DIR --out FILE"
         );
         exit(64)
     };
@@ -142,6 +143,11 @@ fn main() {
                 "1" => mv_bits |= sep_proto::sbio_gate::MV_SKIP_28,
                 _ => usage(),
             },
+            // mk27 : UN 0x70 SaveBioLockoutRecord après le verdict ; l'enregistrement HRLB va dans FILE (ne doit pas exister).
+            ("--biolockout-out", Some(v)) => {
+                mv_bits |= sep_proto::sbio_gate::MV_PLAY_70;
+                biolockout_outf = Some(v.into());
+            }
             ("--upto", Some(v)) => {
                 upto = match v.as_str() {
                     "patch" => Upto::Patch,
@@ -226,11 +232,20 @@ fn main() {
             let variant = sep_proto::sbio_gate::MatchVariant::from_bits(mv_bits)
                 .unwrap_or_else(|| die(2, "variante de passe refusée : --m06-postpone 1 et --m06-flags 1 sont exclusifs (le kext ne pose +0x04 que si matchFlags & 0x109 == 0)"));
             if mv_bits != 0 && upto != Upto::Bit2Match {
-                die(2, "--m06-postpone/--m06-uid/--m06-flags/--skip-28 ne sont admis qu'avec --upto bit2-match");
+                die(2, "--m06-postpone/--m06-uid/--m06-flags/--skip-28/--biolockout-out ne sont admis qu'avec --upto bit2-match");
+            }
+            if let Some(p) = &biolockout_outf {
+                if p.exists() {
+                    die(2, &format!("--biolockout-out {} existe déjà (jamais écrasé)", p.display()));
+                }
+                if !p.parent().is_some_and(|d| d.is_dir()) {
+                    die(2, &format!("--biolockout-out {} : dossier parent absent", p.display()));
+                }
+                log.line(&format!("0x70 après le verdict : ACTIVÉ, enregistrement HRLB → {} (noyau : match_variant bit5 + xart_save_policy=2 requis)", p.display()));
             }
             log.line(&format!(
-                "variante de passe : match_variant {:#04x} (postpone={} uid_any={} for_unlock={} skip_28={}){}",
-                variant.bits(), variant.postpone, variant.uid_any, variant.for_unlock, variant.skip_28,
+                "variante de passe : match_variant {:#04x} (postpone={} uid_any={} for_unlock={} skip_28={} play_70={}){}",
+                variant.bits(), variant.postpone, variant.uid_any, variant.for_unlock, variant.skip_28, variant.play_70,
                 if mv_bits == 0 { " = mk24 exact" } else { "" }
             ));
             // allow_sks=24 : enregistrement HRLB (0x71) optionnel, structure vérifiée AVANT toute ouverture.
@@ -283,6 +298,7 @@ fn main() {
                 f,
                 log: &mut l1,
                 rx: None,
+                biolockout_out: biolockout_outf.clone(),
             };
             let mut m = Mesa {
                 s: &mut sensor,
