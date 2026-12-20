@@ -11,8 +11,8 @@ confirmer ou corriger au prochain DFU (ne pas la tenir pour acquise).
 - **Albert** : la mise en mode DFU (manip clavier), le partitionnement, l'installeur Asahi, tout ce qui touche m1n1 et
   la boot policy, l'assistant macOS, l'enrôlement Touch ID.
 - **Claude** : vérifie les sha256, et **a carte blanche pour lancer `pending/dfu_restore.sh` dès que les sha sont bons**
-  (décision d'Albert, 2026-12-20). Le garde-fou physique reste la manip clavier : sans elle le Mac n'est pas en DFU et
-  le script refuse de partir. Claude peut aussi lancer le `dd` de restauration, uniquement vers une partition
+  (décision d'Albert, 2026-12-20). La manip clavier n'est pas une permission : tant qu'Albert ne l'a pas faite, le Mac
+  n'est pas en DFU sur l'USB et la restauration est matériellement impossible, quel que soit le script. Claude peut aussi lancer le `dd` de restauration, uniquement vers une partition
   fraîchement créée et vide (règle `dd` de CLAUDE.md).
 - Le DFU se lance **depuis le PC** (idevicerestore, câble USB-C direct), pas depuis ALARM.
 

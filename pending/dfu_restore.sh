@@ -29,7 +29,7 @@
 # Ce script NE LANCE RIEN tant que : l'IPSW n'est pas présent ET son sha256 exact,
 # l'outil pas installé, usbmuxd pas lancé, ou le Mac pas vu en DFU. Confirmation
 # tapée obligatoire (sauf YES=1). Lancement : Albert, ou Claude dès que les sha256 (IPSW + image LUKS
-# à froid) sont bons — carte blanche d'Albert du 2026-12-20, cf. docs/dfu.md ; la mise en DFU (clavier) reste Albert.
+# à froid) sont bons — carte blanche d'Albert du 2026-12-20, cf. docs/dfu.md ; sans la mise en DFU au clavier (Albert) rien ne peut partir.
 # -----------------------------------------------------------------------------
 set -euo pipefail
 
