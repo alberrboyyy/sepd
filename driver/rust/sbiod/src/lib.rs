@@ -146,6 +146,10 @@ pub trait Sep {
     fn bio_start(&mut self, _payload: &[u8]) -> Result<StartReply, String> {
         Err("bio_start non pris en charge".into())
     }
+    /// mk27: keeps the HRLB record returned by the post-verdict 0x70 (already checked). Returns where it was written.
+    fn keep_biolockout(&mut self, _rec: &[u8]) -> Result<String, String> {
+        Err("aucun fichier de sortie (--biolockout-out absent)".into())
+    }
     /// Next event within `ms` (None = nothing in that time). Never sends anything.
     fn listen(&mut self, _ms: u64) -> Result<Option<SepEvent>, String> {
         Err("écoute non prise en charge".into())
@@ -1334,6 +1338,10 @@ pub fn match_emit(sep: &mut dyn Sep, log: &mut dyn FnMut(&str), imported: usize,
         Ok(r) => r,
         Err(e) => return Verdict::Stopped(format!("match 0x09 (verdict) : {e}")),
     };
+    // Journal du verdict AVANT toute autre commande : longueur, uid à +0x00 seulement si match_info_t (0xca2 o), le
+    // reste en longueur + sha256/8 (jamais le contenu). Le TAG du mot final est dans la ligne « SEP< mot final » ; une
+    // réponse vide = TAG 0xff, dont le code d'erreur GT (OOL +0x10) est dans dmesg (« VERDICT 0x09 »).
+    log(&verdict_line(&info));
     let verdict = match sbio_gate::decode_match_info(&info) {
         sbio_gate::MatchVerdict::Match { uid } => {
             format!("MATCH ✓ — le SEP a reconnu le doigt pour uid {uid:#x} SANS jeton ACM (D2/D6 TOMBE : Touch ID natif)")
@@ -1350,7 +1358,55 @@ pub fn match_emit(sep: &mut dyn Sep, log: &mut dyn FnMut(&str), imported: usize,
     if let Err(e) = sep_cmd(sep, log, sbio_gate::OP_CANCEL, &[]) {
         log(&format!("match 0x0b (clôture) : {e} (verdict déjà lu, non bloquant)"));
     }
+    // mk27 (variante play_70) : UN 0x70 SaveBioLockoutRecord, APRÈS le verdict (déjà journalisé ci-dessus et dans dmesg).
+    // Tout échec est journalisé et NE change PAS le verdict rendu.
+    if v.play_70 {
+        let l70 = save_biolockout_after(sep, log, info.is_empty());
+        log(&l70);
+    }
     Verdict::MatchProbe { imported, image_bytes, img_result, verdict }
+}
+
+/// mk27: the optional 0x70 after the verdict. Asks the SEP for the current HRLB record (empty request), checks it
+/// (0x69 bytes, `HRLB`, version 1 = what the next boot's 0x71 accepts) and hands it to `Sep::keep_biolockout`. Returns
+/// ONE log line; never fails the run. The record is never printed (length + sha256 only).
+pub fn save_biolockout_after(sep: &mut dyn Sep, log: &mut dyn FnMut(&str), verdict_was_error: bool) -> String {
+    if verdict_was_error {
+        log("0x70 : envoyé bien que le 0x09 ait rendu une erreur (TAG 0xff) — l'enregistrement HRLB courant reste utile au boot suivant");
+    }
+    let rec = match sep_cmd(sep, log, sbio_gate::OP_SAVE_BIOLOCKOUT, &[]) {
+        Ok(r) => r,
+        Err(e) => return format!("0x70 SaveBioLockoutRecord : ÉCHEC ({e}) — verdict 0x09 INCHANGÉ ; pas de biolockout_after"),
+    };
+    let sha = hex(&sha256::sha256(&rec));
+    if let Err(e) = sbio_gate::check_biolockout_record(&rec) {
+        return format!(
+            "0x70 SaveBioLockoutRecord : réponse {} o NON conforme ({e}) sha256 {sha} — RIEN écrit ; verdict 0x09 INCHANGÉ (réponse vide = TAG 0xff, code dans dmesg)",
+            rec.len()
+        );
+    }
+    match sep.keep_biolockout(&rec) {
+        Ok(path) => format!("0x70 SaveBioLockoutRecord : HRLB {} o version 1 ÉCRIT {path} sha256 {sha} (à rejouer au 0x71 du boot suivant)", rec.len()),
+        Err(e) => format!("0x70 SaveBioLockoutRecord : HRLB {} o reçu sha256 {sha} mais NON écrit ({e}) ; verdict 0x09 INCHANGÉ", rec.len()),
+    }
+}
+
+/// One log line summarising a 0x09 reply without its content (same fields as the kernel's « VERDICT 0x09 » line).
+pub fn verdict_line(info: &[u8]) -> String {
+    let sm = sbio_gate::summarize_match_reply(info);
+    let sha: String = sm.rest_sha8.iter().map(|x| format!("{x:02x}")).collect();
+    match sm.uid {
+        Some(uid) => {
+            let what = match uid {
+                MATCH_UID => "MATCH uid 501",
+                sbio_gate::MATCH_NO_MATCH_UID => "doigt NON reconnu",
+                _ => "uid inattendu",
+            };
+            format!("0x09 réponse : {} o (match_info_t 0xca2) ; uid +0x00 = {uid:#010x} ({what}) ; reste {} o sha256/8 {sha}", sm.len, sm.rest_len)
+        }
+        None if sm.len == 0 => "0x09 réponse : 0 o (TAG 0xff attendu : code d'erreur GT à OOL +0x10, voir « VERDICT 0x09 » dans dmesg)".to_string(),
+        None => format!("0x09 réponse : {} o (PAS un match_info_t 0xca2) ; contenu sha256/8 {sha}", sm.len),
+    }
 }
 
 /// Whole J5 run (the caller powers the sensor on before and off after, in every path). `calib` is required (and
@@ -1604,6 +1660,93 @@ mod catacomb_tests {
                 _ => Vec::new(),
             })
         }
+    }
+
+    /// mk27: the optional 0x70 comes last (after 0x09 and 0x0b), keeps a conforming HRLB, and no failure of it changes
+    /// the verdict.
+    #[test]
+    fn play_70_after_verdict_never_changes_it() {
+        struct S70 {
+            sent: Vec<u8>,
+            reply70: Result<Vec<u8>, String>,
+            kept: Option<Vec<u8>>,
+        }
+        impl Sep for S70 {
+            fn cmd(&mut self, op: u8, _p: &[u8]) -> Result<Vec<u8>, String> {
+                self.sent.push(op);
+                match op {
+                    0x07 => {
+                        let mut r = vec![0u8; sbio_gate::IMG_RESULT_LEN];
+                        r[6] = 1;
+                        r[7] = 1;
+                        Ok(r)
+                    }
+                    0x09 => {
+                        let mut r = vec![0x11u8; sbio_gate::MATCH_INFO_LEN];
+                        r[..4].copy_from_slice(&MATCH_UID.to_le_bytes());
+                        Ok(r)
+                    }
+                    0x70 => self.reply70.clone(),
+                    _ => Ok(Vec::new()),
+                }
+            }
+            fn keep_biolockout(&mut self, rec: &[u8]) -> Result<String, String> {
+                self.kept = Some(rec.to_vec());
+                Ok("biolockout_after.bin".into())
+            }
+        }
+        let mut hrlb = vec![0x77u8; sbio_gate::BIOLOCKOUT_LEN];
+        hrlb[..4].copy_from_slice(b"HRLB");
+        hrlb[4..8].copy_from_slice(&1u32.to_le_bytes());
+        let mut v2 = hrlb.clone();
+        v2[4] = 2;
+        let image = vec![0x5au8; 0x7200];
+        let v = sbio_gate::MatchVariant::from_bits(sbio_gate::MV_PLAY_70).unwrap();
+        for (reply70, kept, want) in [
+            (Ok(hrlb.clone()), true, "ÉCRIT biolockout_after.bin sha256 "),
+            (Ok(v2), false, "NON conforme"),
+            (Ok(Vec::new()), false, "NON conforme"),
+            (Err("write : EIO".to_string()), false, "ÉCHEC"),
+        ] {
+            let mut sep = S70 { sent: Vec::new(), reply70, kept: None };
+            let mut lines: Vec<String> = Vec::new();
+            let mut log = |s: &str| lines.push(s.to_string());
+            let verdict = match_emit(&mut sep, &mut log, 2, &image, &v);
+            assert_eq!(sep.sent, vec![0x23, 0x06, 0x65, 0x07, 0x28, 0x09, 0x0b, 0x70]);
+            assert!(matches!(&verdict, Verdict::MatchProbe { verdict, .. } if verdict.starts_with("MATCH")), "{verdict:?}");
+            assert_eq!(sep.kept.is_some(), kept);
+            let l70 = lines.iter().find(|l| l.starts_with("0x70 SaveBioLockoutRecord")).expect("0x70 line");
+            assert!(l70.contains(want) && !l70.contains("7777"), "{l70}");
+            let iv = lines.iter().position(|l| l.starts_with("0x09 VERDICT")).unwrap();
+            assert!(iv < lines.iter().position(|l| l.starts_with("SEP> 0x70")).unwrap());
+        }
+        // default variant: no 0x70
+        let mut sep = S70 { sent: Vec::new(), reply70: Ok(hrlb), kept: None };
+        let mut log = |_: &str| {};
+        let _ = match_emit(&mut sep, &mut log, 2, &image, &sbio_gate::MatchVariant::default());
+        assert_eq!(sep.sent, vec![0x23, 0x06, 0x65, 0x07, 0x28, 0x09, 0x0b]);
+    }
+
+    /// mk27: the verdict line carries the uid only for a 0xca2 reply and never the content; it is logged before 0x0b.
+    #[test]
+    fn verdict_line_is_logged_before_cancel_and_hides_content() {
+        let mut m = vec![0xabu8; sbio_gate::MATCH_INFO_LEN];
+        m[..4].copy_from_slice(&MATCH_UID.to_le_bytes());
+        let l = verdict_line(&m);
+        assert!(l.contains("uid +0x00 = 0x000001f5 (MATCH uid 501)") && l.contains("reste 3230 o sha256/8 "), "{l}");
+        assert!(!l.contains("abab"), "{l}");
+        m[..4].copy_from_slice(&0xffff_ffffu32.to_le_bytes());
+        assert!(verdict_line(&m).contains("0xffffffff (doigt NON reconnu)"));
+        assert!(verdict_line(&[]).contains("0 o (TAG 0xff attendu"));
+        assert!(verdict_line(&[1, 2, 3]).contains("3 o (PAS un match_info_t"));
+        let v = sbio_gate::MatchVariant::from_bits(0).unwrap();
+        let mut sep = PassSep::default();
+        let mut lines: Vec<String> = Vec::new();
+        let mut log = |s: &str| lines.push(s.to_string());
+        let _ = match_emit(&mut sep, &mut log, 2, &vec![0x5au8; 0x7200], &v);
+        let i = lines.iter().position(|l| l.starts_with("0x09 réponse : 3234 o")).expect("verdict line");
+        let j = lines.iter().position(|l| l.starts_with("0x09 VERDICT")).unwrap();
+        assert!(i < j && lines[i].contains("doigt NON reconnu"));
     }
 
     #[test]

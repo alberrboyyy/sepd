@@ -613,6 +613,31 @@ pub fn check_biolockout_record(payload: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// 0x70 SaveBioLockoutRecord (mk27, optional, AFTER the 0x09 verdict). Framing VU (`source: trace`):
+/// `~/hv-capture-bit2/ool08/000640_08_A.bin` = gt header {valid 1, total 0, offset 0, op 0x70, len 0}, nothing else
+/// (= `build_packet(0x70, &[])`) ; the reply is ONE `< fc 0x70` fragment of total 0x69 whose bytes are the `HRLB` record
+/// macOS stores and replays at the next boot's 0x71 (the last 0x70 reply of that capture, sep.log seq 655 sha 0b27f2a9,
+/// is byte for byte header + `state/catacomb-bhv/biolockout.bin`). Under macOS a SAVE USER-xART is acknowledged between
+/// the request and the reply (L6 L2652-2658). Never sent natively: reply bounds left wide, the daemon checks the record
+/// (`check_biolockout_record`) before keeping it.
+pub const OP_SAVE_BIOLOCKOUT: u8 = 0x70;
+pub static SAVE_BIOLOCKOUT: Step = step(OP_SAVE_BIOLOCKOUT, "saveBioLockoutRecord", 0, Some(&[]), (0, MAX_REPLY));
+
+/// Gate of the ONE 0x70 (kernel: xart_save_policy=2 + match_variant bit5, only after a 0x09 reply was summarised in the
+/// log). `done` = a 0x70 was already sent. Empty payload only. Fail-closed.
+pub fn check_save_biolockout(done: bool, op: u8, payload: &[u8]) -> Result<&'static Step> {
+    if done {
+        return Err(Error::Unexpected("biolockout 0x70: already sent once"));
+    }
+    if op != OP_SAVE_BIOLOCKOUT {
+        return Err(Error::Unexpected("biolockout 0x70: opcode not whitelisted"));
+    }
+    if !payload.is_empty() {
+        return Err(Error::Unexpected("biolockout 0x70: the request carries no payload"));
+    }
+    Ok(&SAVE_BIOLOCKOUT)
+}
+
 /// Gate of the ONE 0x71 (kernel: allow_sks=24 + bit2_steps bit1, after both catacomb imports and the deferred EP
 /// 0x12 chain, before the first MATCH_SEQUENCE step). `done` = a 0x71 was already acked. Fail-closed.
 pub fn check_biolockout(done: bool, op: u8, payload: &[u8]) -> Result<&'static Step> {
@@ -801,7 +826,10 @@ pub const MV_FOR_UNLOCK: u32 = 0x04;
 pub const MV_SKIP_28: u32 = 0x08;
 /// `match_variant` bit4 : chaîne keybag de login sur EP 0x12 avant la passe (`sks_keybag::KBC_*`) ; ne concerne pas sbio.
 pub const MV_KEYBAG_CHAIN: u32 = 0x10;
-pub const MV_ALL: u32 = MV_POSTPONE | MV_UID_ANY | MV_FOR_UNLOCK | MV_SKIP_28 | MV_KEYBAG_CHAIN;
+/// `match_variant` bit5 (mk27, admis seulement avec xart_save_policy=2) : UN `0x70 SaveBioLockoutRecord` après le verdict
+/// 0x09 (et le 0x0b), pour récupérer l'enregistrement HRLB à rejouer au 0x71 du boot suivant.
+pub const MV_PLAY_70: u32 = 0x20;
+pub const MV_ALL: u32 = MV_POSTPONE | MV_UID_ANY | MV_FOR_UNLOCK | MV_SKIP_28 | MV_KEYBAG_CHAIN | MV_PLAY_70;
 /// `+0x04` du 0x06 : postponeMatchProcessing (u8, VU §8.3 ; nom fixé par le log `kImageProcessingInit`).
 pub const MATCH_POSTPONE_OFF: usize = 0x04;
 /// matchFlags bit0 = ForUnlock. Le SEUL bit de matchFlags qu'une variante peut poser (jamais 1/3/4 : `MATCH_FLAGS_ACM_BITS`).
@@ -814,6 +842,7 @@ pub struct MatchVariant {
     pub uid_any: bool,
     pub for_unlock: bool,
     pub skip_28: bool,
+    pub play_70: bool,
 }
 
 impl MatchVariant {
@@ -828,6 +857,7 @@ impl MatchVariant {
             uid_any: bits & MV_UID_ANY != 0,
             for_unlock: bits & MV_FOR_UNLOCK != 0,
             skip_28: bits & MV_SKIP_28 != 0,
+            play_70: bits & MV_PLAY_70 != 0,
         })
     }
     pub const fn bits(&self) -> u32 {
@@ -835,6 +865,7 @@ impl MatchVariant {
             | (if self.uid_any { MV_UID_ANY } else { 0 })
             | (if self.for_unlock { MV_FOR_UNLOCK } else { 0 })
             | (if self.skip_28 { MV_SKIP_28 } else { 0 })
+            | (if self.play_70 { MV_PLAY_70 } else { 0 })
     }
 }
 
@@ -911,6 +942,30 @@ pub fn decode_match_info(b: &[u8]) -> MatchVerdict {
         (_, true) => MatchVerdict::Match { uid },
         (_, false) => MatchVerdict::NonConforming("positive uid but zero template id"),
     }
+}
+
+/// Non-secret summary of a 0x09 reply, for the logs (kernel and sbiod): its length; the uid at +0x00 ONLY when the
+/// reply has the `match_info_t` size; length and sha256/8 of everything else (the template id and the image metadata
+/// are never printed).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MatchSummary {
+    pub len: usize,
+    /// `Some(uid)` iff `len == MATCH_INFO_LEN` (0x1f5 expected for a match of uid 501, 0xffffffff = not recognised).
+    pub uid: Option<u32>,
+    /// Bytes covered by `rest_sha8`: `b[4..]` for a `match_info_t`, the whole reply otherwise.
+    pub rest_len: usize,
+    pub rest_sha8: [u8; 8],
+}
+
+pub fn summarize_match_reply(b: &[u8]) -> MatchSummary {
+    let uid = if b.len() == MATCH_INFO_LEN { Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]])) } else { None };
+    let rest = if uid.is_some() { &b[4..] } else { b };
+    let mut h = crate::hash::Sha256::new();
+    h.update(rest);
+    let d = h.finalize();
+    let mut rest_sha8 = [0u8; 8];
+    rest_sha8.copy_from_slice(&d[..8]);
+    MatchSummary { len: b.len(), uid, rest_len: rest.len(), rest_sha8 }
 }
 
 // --- records of /dev/sep_sbio (little-endian) -----------------------------------------------------------------
@@ -1044,6 +1099,25 @@ mod tests {
         assert!(check_fragment(&LOAD_BIOLOCKOUT, &ack, 0, None, 0).is_ok());
         // The 0x71 is not part of the match pass (the match gate refuses it).
         assert!(check_match(0, OP_LOAD_BIOLOCKOUT, &rec).is_err());
+        // 0x70 (mk27): one empty request, framing = the captured A (hv-capture-bit2 ool08/000640_08_A.bin); never
+        // admitted by the match gate itself; the variant bit round-trips and changes nothing in the 0x06.
+        let s = check_save_biolockout(false, OP_SAVE_BIOLOCKOUT, &[]).unwrap();
+        assert!(core::ptr::eq(s, &SAVE_BIOLOCKOUT) && !is_match_step(s));
+        let n = build_packet(OP_SAVE_BIOLOCKOUT, &[], &mut out).unwrap();
+        assert_eq!(n, OOL_HDR);
+        assert_eq!(&out[..OOL_HDR], &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x70, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(check_save_biolockout(true, OP_SAVE_BIOLOCKOUT, &[]).is_err());
+        assert!(check_save_biolockout(false, OP_SAVE_BIOLOCKOUT, &[0]).is_err());
+        assert!(check_save_biolockout(false, OP_LOAD_BIOLOCKOUT, &[]).is_err());
+        for next in 0..=MATCH_STEPS {
+            assert!(check_match(next, OP_SAVE_BIOLOCKOUT, &[]).is_err());
+        }
+        let v70 = MatchVariant::from_bits(MV_PLAY_70).unwrap();
+        assert!(v70.play_70 && v70.bits() == MV_PLAY_70 && !MatchVariant::default().play_70);
+        assert_eq!(build_match_params_v(0x1f5, 7, &v70), build_match_params_v(0x1f5, 7, &MatchVariant::default()));
+        let mut reply = [0u8; OOL_HDR];
+        reply[..OOL_HDR].copy_from_slice(&OolHeader { valid: 1, total: 0x69, offset: 0, ty: 0x70, len: 0x69 }.to_bytes());
+        assert!(check_fragment(&SAVE_BIOLOCKOUT, &reply, 0, None, 0).is_ok());
     }
 
     #[test]
@@ -1358,7 +1432,7 @@ mod tests {
 
     #[test]
     fn mk25_variant_bits_and_exact_frames() {
-        assert!(MatchVariant::from_bits(0x20).is_none()); // unknown bit
+        assert!(MatchVariant::from_bits(0x40).is_none()); // 0x20 = MV_PLAY_70 since mk27 // unknown bit
         assert!(MatchVariant::from_bits(MV_POSTPONE | MV_FOR_UNLOCK).is_none()); // kext never sets +0x04 with a purpose flag
         assert_eq!(MatchVariant::from_bits(MV_KEYBAG_CHAIN).unwrap(), MatchVariant::default()); // chain bit: not a sbio variant
         for bits in [MV_POSTPONE, MV_UID_ANY, MV_FOR_UNLOCK, MV_POSTPONE | MV_UID_ANY, MV_UID_ANY | MV_FOR_UNLOCK, MV_SKIP_28] {
@@ -1465,6 +1539,18 @@ mod tests {
     fn match_info_verdict_three_states() {
         // Length check.
         assert_eq!(decode_match_info(&[0u8; 0x10]), MatchVerdict::NonConforming("match_info_t length != 0xca2"));
+        // log summary: uid only for the match_info_t size; the rest is a length + sha256/8
+        let mut m = vec![0u8; MATCH_INFO_LEN];
+        m[0..4].copy_from_slice(&0x1f5u32.to_le_bytes());
+        let sm = summarize_match_reply(&m);
+        assert_eq!((sm.len, sm.uid, sm.rest_len), (MATCH_INFO_LEN, Some(0x1f5), MATCH_INFO_LEN - 4));
+        m[0..4].copy_from_slice(&0xffff_ffffu32.to_le_bytes());
+        assert_eq!(summarize_match_reply(&m).uid, Some(0xffff_ffff));
+        assert_eq!(summarize_match_reply(&m).rest_sha8, sm.rest_sha8);
+        let e = summarize_match_reply(&[]);
+        assert_eq!((e.len, e.uid, e.rest_len), (0, None, 0));
+        assert_eq!(e.rest_sha8, [0xe3, 0xb0, 0xc4, 0x42, 0x98, 0xfc, 0x1c, 0x14]);
+        assert_eq!(summarize_match_reply(&[7u8; 0x20]).uid, None);
         // No match: uid 0xffffffff, template id zero.
         let mut b = vec![0u8; MATCH_INFO_LEN];
         b[0..4].copy_from_slice(&0xffff_ffffu32.to_le_bytes());
