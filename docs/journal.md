@@ -5195,3 +5195,12 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - VU : init capteur/catacombe/0x71 OK, puis « init en ÉCHEC (écoute : écoute non prise en charge) » : l'enveloppe
   `EpochSep` de sepd ne déléguait pas `listen` (méthode par défaut du trait). Rien envoyé au SEP après le 0x71, aucun refus.
   3 SAVE de login persistés (rang 6). Fix : délégation de `listen`. sepd e45c8b3c.
+
+## 2026-12-20 04:00 — mk30 run n°3 (logs/20261220-035429_mk30-serve) — agent principal
+- VU : init OK 4,74 s ; 1re demande : notifs de l'attente lues (0x0011 puis **0x0228**), capteur armé, doigt vu à +3,2 s,
+  image 0x7200 o lue, `0x23` ACK, `0x06` ACK, `0x65` envoyé ; dmesg « image (0x65) terminé, réponse 0 o » ; puis sepd
+  bloqué (aucune ligne après). 0x09 jamais envoyé, compteur de refus intact.
+- Cause (code noyau) : `relay_cmd` pose `relay.reply` sans `cv.notify_all()`. Sans conséquence tant que le même
+  processus lisait APRÈS son write ; avec le fil de lecture permanent (mk30), le lecteur dort déjà dans `read_iter` et
+  n'est réveillé que par un mot suivant du SEP (chance pour 0x23/0x06, rien après le 0x65). Fix : notify_all après la
+  pose de la réponse. .ko 3201b3e8 (vermagic 7.3.7-1-1-ARCH).
