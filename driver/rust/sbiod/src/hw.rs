@@ -238,6 +238,19 @@ fn raw(h: &EvtHdr, p: &[u8]) -> RawWord {
 
 impl SepDev<'_> {
     fn read_evt(&mut self, buf: &mut [u8]) -> Result<usize, String> {
+        // mk30 : once the reader thread runs (`listen`), every event comes through its channel (a direct read would
+        // race with the thread for the same records).
+        if let Some(rx) = self.rx.as_ref() {
+            return match rx.recv() {
+                Ok(Ok(rec)) if rec.len() <= buf.len() => {
+                    buf[..rec.len()].copy_from_slice(&rec);
+                    Ok(rec.len())
+                }
+                Ok(Ok(rec)) => Err(format!("événement de {} o > tampon de {} o", rec.len(), buf.len())),
+                Ok(Err(e)) => Err(e),
+                Err(_) => Err("fil de lecture terminé (sep_native Halted ?, voir dmesg)".into()),
+            };
+        }
         loop {
             match self.f.read(buf) {
                 Ok(k) => return Ok(k),
@@ -301,6 +314,9 @@ impl Sep for SepDev<'_> {
             Err(RecvTimeoutError::Disconnected) => return Ok(Some(SepEvent::Halted("fil de lecture terminé".into()))),
         };
         let (h, p) = EvtHdr::decode(&rec).map_err(|e| format!("événement illisible : {e}"))?;
+        if h.kind == KIND_NOTIFY && h.tag == 0x01 && h.data == crate::MATCH_UID {
+            self.lock501 = Some(u16::from(h.param) << 8 | u16::from(h.ty));
+        }
         Ok(Some(match h.kind {
             KIND_NOTIFY => SepEvent::Notify(raw(&h, p)),
             KIND_SPONT => SepEvent::Spont(raw(&h, p)),

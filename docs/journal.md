@@ -5181,3 +5181,12 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - **Codé** : règle `0x07` exploitable ⇔ `+0x02 = 0` et `01 01` (sep-proto, sbiod, noyau). Si l'image est refusée : `0x22` et `retry`, jamais de `0x09`. Noyau : `0x28`/`0x09` refusés après une image refusée, `0x22` de reprise admis, `0x23` suivant sous plafond et lockState. `MATCH_PASSES_MAX` 8 → 20. Le compteur de refus est persistant (`<store>/failures`), écrit avant l'envoi du `0x09`, selon la définition figée validée par Albert (tableau dans `sepd_serve.md` §4). `sepd reset-failures` donne une tentative et refuse à 4. Un délai sans doigt se termine par `0x30`, sans mot SEP.
 - **Testé hors ligne** : sep-proto 127 verts (replay `step5_57` échouait déjà avant ce travail, 23 traces sur 27) ; sbiod 22 + 18 ; sepd 7 nouveaux + 17. `.ko` compilé par `build.sh` (KDIR linux-asahi-7.3.7, vermagic 7.3.7-1-1-ARCH). Selftest mk30 vert.
 - **Jamais testé sur matériel** : tout mk30 (liste dans `sepd_serve.md` §8). 1er run = go d'Albert.
+
+## 2026-12-20 03:42 — mk30 run n°1 (logs/20261220-033717_mk30-serve) — agent principal
+- VU : init OK en 4,76 s (2 passes capteur, catacombe ×2 ACK, 0x71 ACK), chaîne keybag 5/5 ACCEPTÉE, dmesg
+  `LOCKSTATE T3 … 0x0228`, 3 SAVE de login persistés dans /var/lib/sepd-epoch (store persistant : 1re utilisation réelle OK).
+- VU : 1er `sepctl verify` → `unavailable` : « lockState uid 0x1f5 = 0x0011 » côté sepd. Aucun mot SEP envoyé, rien compté.
+- Cause (code) : sepd ne lisait /dev/sep_sbio que pendant une commande ; le 0x0228 (arrivé 0,4 s après la fin de l'init)
+  dormait dans la file du noyau. Fix : fil de lecture permanent dès la fin de l'init, les commandes lisent ce flux
+  (`read_evt` via le canal), `listen` suit le lockState, `serve::drain` en tête de chaque demande. Test de régression
+  `serve_reads_the_notifications_of_the_idle_time_before_judging_the_lockstate`. sepd 570e929d (.ko inchangé).
