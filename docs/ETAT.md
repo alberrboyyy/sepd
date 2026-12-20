@@ -1,29 +1,30 @@
-# ÉTAT ACTUEL — bit2 LEVÉ en natif ; dernier verrou = verdict 0x09 « code 1 » (2026-12-20)
+# ÉTAT ACTUEL — 🎯 PREMIER MATCH TOUCH ID NATIF obtenu (2026-12-20 01:41)
 
-Session fraîche : lire ceci + le tail de `docs/journal.md` (2026-12-19/20) + `docs/match_code1_diff.md` +
-`docs/match_relay_spec.md` §8 + `docs/bit2_lift_spec.md` §G. Ne pas re-dérouler l'historique.
+Session fraîche : lire ceci + le tail de `docs/journal.md` (2026-12-20) + `docs/xart_ack_match_plan.md`. Les sections
+plus bas sont l'historique de la nuit (elles restent vraies mais ne sont plus « à faire »).
 
-## Où on en est (VU sur matériel, ne pas refaire)
-```
-époque xART servie ........ ✅ 17/12
-catacombe .cat importée ... ✅ 17/12
-image du doigt exploitable  ✅ 17/12
-unwrap_media_key (0x32) ... ✅ 19/12 23:43  (PARAM 0 avec u64 @0x58 = 1 ; -11 = kIOReturnBadArgument, PAS le mur du master)
-bit2 uid 501 levé ......... ✅ 20/12 00:03  (catacombe → 0x32 → 0x71 biolockout → notif 0x11, comme macOS)
-verdict de match 0x09 ..... ❌ TAG 0xff, erreur GT code 1 — IDENTIQUE avec bit2 = 1 (17/12) et bit2 = 0 (20/12)
-```
-⇒ « code 1 = bit2 » est **RÉFUTÉ**. Le refus du match vient d'ailleurs.
+## Ce qui est acquis (VU sur matériel, n=1)
+`pending/mk27_save_ack_match_go.sh` (`.ko` 4f3ea8fa, `~/kbuild/mk27`) : catacombe 0x6d → 0x71 biolockout (bit2) → chaîne
+keybag de login rejouée (lockState 0x0228) → 3 SAVE xART acquittés → passe token-less avec doigt → **`0x09` = TAG 0xfc,
+match_info_t 0xca2, uid 0x1f5** → `0x70` → nouveau HRLB. 5 SAVE reçus/acquittés/persistés. **Pas de jeton ACM.**
+Le « code 1 » était : uid non déverrouillé depuis le boot (bit lockState 0x0200).
 
-## Données courantes (toutes du MÊME boot macOS B_hv, capture HV 2026-12-19 23:12)
-- Époque : `state/store-bhv` (os_uuid 375ac68e, masters 70e938bd/f6d6f5fd). Catacombe : `state/catacomb-bhv`
-  (uid_none d8403efc, uid_501 93004f60, biolockout 22b758ff). Source xART : `state/epoch-20261219-233838`.
-- Capture : `~/hv-capture-bit2/` (hors repo) : `sep.log`, `ool/*_12_A.bin` (requêtes EP 0x12), `ool08/*_08_A.bin`.
-  Jamais les buffers B EP 0x12 (clés en clair possibles).
-- Corps 0x32 : `~/apfs-keybag-20261218-153900/unwrap_media_key_0x32_body.bin` (blob a0ef2dcc = celui que macOS envoie).
-- Pilote : niveau `allow_sks=24`, `.ko` 70c8a2f3 dans `~/kbuild/mk24`, script `pending/mk24_bit2_match_go.sh`
-  (`BIT2_STEPS` : bit0 = 0x32, bit1 = 0x71 ; défaut 3). Éprouvé sur matériel (1 run propre, 0 SAVE, 0 Halt).
-- ⚠️ **Fraîcheur** : tout boot macOS périme époque + catacombe. Ne pas booter macOS sans refaire le trio.
-- m1n1 est boot object du volume macOS 13.5 (kmutil, Albert) ; ALARM se boote par les startup options.
+## L'époque a AVANCÉ — ne pas se tromper de store
+- **Store valable = `state/store-linux-20261220-014104`** (scellé, SHA256SUMS sha bd5508bc… ; contient `biolockout_after.bin`).
+  Copie sur le PC : `~/mac-dfu/alarm-extras-20261220/state/` (vérifiée). Ne pas l'éditer, ne pas le perdre.
+- `state/store-bhv` est intact mais **périmé**. Le script refuse de le resservir (sauf `FORCE_FROM_BHV=1`).
+- **macOS et l'hyperviseur sont probablement désynchronisés** (non testé). Les retrouver = DFU (`docs/dfu.md`).
+- Run suivant (après reboot) : `sudo env FROM_STORE=/home/albert/Desktop/sep-touchid/state/store-linux-20261220-014104 pending/mk27_save_ack_match_go.sh`
+
+## Prochaines expériences (ordre conseillé)
+1. **Reproductibilité au boot suivant** depuis le store de travail (`FROM_STORE=…`) : la chaîne keybag capturée et la
+   catacombe restent-elles acceptées après l'avance des masters ? le `biolockout_after.bin` passe-t-il au 0x71 ?
+   Script éprouvé → re-run autonome (root = Albert). Chaque run avance encore l'époque : enchaîner les stores.
+2. **Contre-épreuve mauvais doigt** : attendu uid 0xffffffff. Une ou deux poses au plus (5 refus ⇒ verrouillage bio 0x0045).
+3. Réduire la séquence au strict nécessaire (0x32 est facultatif ; tester sans), puis penser intégration (démon,
+   fprintd/PAM). L'enrôlement d'un doigt reste dépendant de macOS (mur 0x03/ACM).
+4. À faire par Albert : `sudo btrfs filesystem resize max /` (le btrfs est encore réduit à 50G) ; `sudo rm` des 2 fichiers
+   du run 23:43 (media-key en clair) ; image LUKS à froid si un DFU est envisagé.
 
 ## MAJ 2026-12-20 ~02:00 — mk27 PRÊT (SAVE acquittés) ; à faire avant de le lancer
 - **mk26 (01:04)** : SAVE différé → le SEP sert encore sbio ; à lockState 0x0228 le `0x09` ne rend plus code 1, il reste

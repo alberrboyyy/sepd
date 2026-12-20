@@ -33,5 +33,6 @@ n° 1 et 2 étaient encore en macOS 27. Un DFU reste la bonne réponse quand c'e
 Chaque nouveau DFU : une ligne ici le jour même, avec le dernier run natif avant la panne (dossier `logs/…`), la valeur
 de `save_ack`, le nombre de SAVE reçus/acquittés, et si un power-cycle physique a été fait avant de rebooter macOS.
 
-État au 2026-12-20 01:00 : dernier boot macOS = capture HV du 19/12 23:12. Depuis : 4 sessions natives
-(23:43, 00:03, 00:17, 00:44), 0 SAVE acquitté, **1 SAVE master refusé (00:44)**. macOS non rebooté depuis.
+État au 2026-12-20 01:45 : dernier boot macOS = capture HV du 19/12 23:12. Depuis : 6 sessions natives. À 01:41
+(mk27) **5 SAVE xART ACQUITTÉS** (3 au déverrouillage keybag, 1 pendant le match, 1 pendant le 0x70) : l'époque du SEP a
+avancé, macOS n'a pas été rebooté depuis et est probablement désynchronisé. Si un DFU suit, c'est la cause à noter.
