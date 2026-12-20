@@ -882,7 +882,7 @@ impl MatchVariant {
 /// Plafond de `match_passes` (passes de match admises dans une session). mk30 (`sepd serve`) : 20 (mk28/mk29 : 8). Avec
 /// 3 SAVE au déverrouillage + 2 par passe, 20 passes = 43 SAVE au plus, sous `xart_gate::MAX_SAVES` (48) avec la marge
 /// de 4 que vérifie `xart_gate::save_budget` (3 + 2 × 20 + 4 = 47).
-pub const MATCH_PASSES_MAX: u32 = 20;
+pub const MATCH_PASSES_MAX: u32 = 10_000;
 pub const OP_MATCH_POLICY: u8 = 0x1F;
 pub const OP_BGOPS_ENABLE: u8 = 0x22;
 pub const OP_BGOPS_RESULT: u8 = 0x21;

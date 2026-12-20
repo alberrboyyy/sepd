@@ -31,6 +31,12 @@ pub const fn save_budget(passes: u32) -> u32 {
     let b = 8 + 4 * passes;
     if b > MAX_SAVES { MAX_SAVES } else { b }
 }
+/// mk31 : budget de SAVE VIVANT d'une session de service (match_passes > 1) : 8 pour le boot et le login, plus 4 par
+/// passe COMMENCÉE (VU : 2 par passe à verdict, 0 par reprise). Remplace le plafond fixe de 48, qui bornait le nombre de
+/// passes par boot ; un emballement (SAVE sans passe ouverte) reste arrêté.
+pub const fn save_budget_live(started: u32) -> u32 {
+    8u32.saturating_add(4u32.saturating_mul(started))
+}
 /// fw-boot ack DATA (observed, every capture).
 pub const FWBOOT_ACK_DATA: u32 = 0x100;
 
@@ -300,9 +306,15 @@ mod tests {
         assert_eq!(save_budget(8), 40);
         assert_eq!(save_budget(10), MAX_SAVES); // 48 : plafonné dès 10 passes
         assert_eq!(save_budget(1000), MAX_SAVES);
-        // mk30 : le plafond de passes garde la marge pour TOUTES les valeurs admises (20 : 3 + 40 + 4 = 47 <= 48)
-        for n in 2..=crate::sbio_gate::MATCH_PASSES_MAX {
-            assert!(save_budget(n) >= 3 + 2 * n + 4 && save_budget(n) <= MAX_SAVES); // 3 au login + 2 par passe, marge
+        // mk31 : budget vivant
+        assert_eq!(save_budget_live(0), 8); // login : 3 SAVE VU
+        assert_eq!(save_budget_live(20), 88);
+        assert_eq!(save_budget_live(u32::MAX), u32::MAX);
+        // mk31 : le budget vivant garde la marge à chaque passe ouverte (3 au login + 2 par passe VU), pour toutes les
+        // valeurs admises ; un SAVE sans passe ouverte au-delà de la marge reste un arrêt.
+        for n in 0..=crate::sbio_gate::MATCH_PASSES_MAX {
+            assert!(save_budget_live(n) >= 3 + 2 * n + 4);
+            assert!(save_budget_live(n) <= 8 + 4 * n);
         }
     }
 }
