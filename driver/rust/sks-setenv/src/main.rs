@@ -223,8 +223,8 @@ struct Opts {
     /// mk25 (allow_sks=25, match_variant bit4): the 5 captured request bodies of the macOS login keybag chain, IN ORDER
     /// (load_keybag 0x03, make_system_keybag 0x0d, unload_keybag 0x05, change_lock_state 0x04, device_state_transition
     /// 0x18), each as (path of the captured OOL A buffer, exact frame length = DATA >> 16). `--chain-frame PATH:LEN`,
-    /// exactly `KBC_STEPS` times, only with --mediakey-file. Bodies are replayed verbatim (header rebuilt); nothing is
-    /// committed, printed or saved.
+    /// exactly `KBC_STEPS` times, with --mediakey-file (mk25..mk28) or ALONE (mk29: no 0x32, the kernel runs with
+    /// bit2_steps=2). Bodies are replayed verbatim (header rebuilt); nothing is committed, printed or saved.
     chain: Vec<(PathBuf, usize)>,
     /// mk25: override of the u64 @0x58 put in the 5 chain frames. Default (None) = the value macOS had in the capture
     /// (must be the same in the 5 bodies). `--chain-y N`.
@@ -791,8 +791,10 @@ fn write_request(
 
 /// `run`: returns the exit code.
 fn run(o: &Opts) -> Result<i32, String> {
-    let n_modes = [o.keybag, o.nulldkey, o.mskb, o.loadkeybag, o.sweep, o.identity, o.unlock, o.unlock_secret, o.acm_context, o.enroll, o.enroll_nocs, o.enroll_kcwrap, o.enroll_roundtrip, o.enroll_probe, o.enroll_setpass, o.enroll_import].iter().filter(|x| **x).count()
-        + usize::from(o.mediakey_file.is_some());
+    let n_other = [o.keybag, o.nulldkey, o.mskb, o.loadkeybag, o.sweep, o.identity, o.unlock, o.unlock_secret, o.acm_context, o.enroll, o.enroll_nocs, o.enroll_kcwrap, o.enroll_roundtrip, o.enroll_probe, o.enroll_setpass, o.enroll_import].iter().filter(|x| **x).count();
+    let n_modes = n_other + usize::from(o.mediakey_file.is_some());
+    // allow_sks=23..25 : media-key (avec ou sans le 0x32) et/ou chaîne keybag → même disposition des enregistrements.
+    let mk_level = o.mediakey_file.is_some() || !o.chain.is_empty();
     if n_modes > 1 {
         return Err("--keybag, --nulldkey, --mskb, --loadkeybag, --sweep, --identity, --unlock, --unlock-secret, --acm-context, --enroll, --enroll-nocs, --enroll-kcwrap, --enroll-roundtrip, --enroll-probe, --enroll-setpass, --enroll-import et --mediakey-file sont exclusifs".into());
     }
@@ -850,8 +852,12 @@ fn run(o: &Opts) -> Result<i32, String> {
     // mk25 (--chain-frame ×5): validate the 5 replay bodies offline (capture files, rebuilt header, kernel gate) so a
     // missing/short/foreign body fails BEFORE touching the device.
     if !o.chain.is_empty() {
+        // mk29 : la chaîne peut venir SANS --mediakey-file (0x32 retiré, noyau bit2_steps=2), mais jamais avec un autre mode.
+        if n_other != 0 {
+            return Err("--chain-frame n'est admis que seul (mk29, sans 0x32) ou avec --mediakey-file (niveau allow_sks=25)".into());
+        }
         if o.mediakey_file.is_none() {
-            return Err("--chain-frame n'est admis qu'avec --mediakey-file (niveau allow_sks=25)".into());
+            log("chaîne keybag SANS unwrap_media_key (0x32 retiré, mk29) : getcap, set_env, puis les 5 trames après le 0x71");
         }
         if o.chain.len() != proto_kb::KBC_STEPS {
             return Err(format!("--chain-frame : {} trame(s), {} attendues dans l'ordre 0x03 0x0d 0x05 0x04 0x18", o.chain.len(), proto_kb::KBC_STEPS));
@@ -1188,8 +1194,8 @@ fn run(o: &Opts) -> Result<i32, String> {
     } else if o.keybag || o.loadkeybag || o.enroll_import {
         // J29: getcap, set_env, load_keybag (import), fv_unwrap_vek = 4 records.
         4
-    } else if o.mediakey_file.is_some() && !o.chain.is_empty() {
-        // mk25 with the keybag chain: getcap, set_env, unwrap_media_key + 5 chain frames = 8 records.
+    } else if !o.chain.is_empty() {
+        // mk25 with the keybag chain: getcap, set_env, unwrap_media_key (NON ENVOYÉ en mk29) + 5 chain frames = 8 records.
         3 + proto_kb::KBC_STEPS
     } else if o.nulldkey || o.mskb || o.mediakey_file.is_some() {
         // allow_sks=23 (--mediakey-file): getcap, set_env, unwrap_media_key = 3 records.
@@ -1204,7 +1210,7 @@ fn run(o: &Opts) -> Result<i32, String> {
         "sks_setpass_outcome.bin"
     } else if o.enroll_import {
         "sks_import_outcome.bin"
-    } else if o.mediakey_file.is_some() {
+    } else if mk_level {
         "sks_unwrap_media_key_outcome.bin"
     } else if o.enroll || o.enroll_nocs {
         "sks_verify_secret_outcome.bin"
@@ -1231,12 +1237,12 @@ fn run(o: &Opts) -> Result<i32, String> {
     };
     // LIGNE ROUGE SECRET : l'enregistrement unwrap_media_key (3e) ne doit porter QUE le résumé caviardé (jamais les octets
     // de la réponse, qui contient la media-key en clair si PARAM 0). Assaini AVANT l'écriture disque et l'affichage.
-    if o.mediakey_file.is_some() && n >= sks_ipc::OUT_SIZE * 3 {
+    if mk_level && n >= sks_ipc::OUT_SIZE * 3 {
         sks_setenv::sanitize_media_record(&mut rec[sks_ipc::OUT_SIZE * 2..sks_ipc::OUT_SIZE * 3]);
     }
     // Idem pour TOUTE réponse EP 0x12 pouvant porter une clé : les 5 enregistrements de la chaîne keybag (mk25) et les
     // 2 de l'import (load_keybag / fv_unwrap_vek, niveaux 19/22). Un instantané non caviardé (ancien .ko) est mis à zéro.
-    if o.mediakey_file.is_some() && !o.chain.is_empty() {
+    if !o.chain.is_empty() {
         for i in 3..3 + proto_kb::KBC_STEPS {
             if n >= sks_ipc::OUT_SIZE * (i + 1) {
                 sks_setenv::sanitize_media_record(&mut rec[sks_ipc::OUT_SIZE * i..sks_ipc::OUT_SIZE * (i + 1)]);
@@ -1260,7 +1266,7 @@ fn run(o: &Opts) -> Result<i32, String> {
     }
     save(&o.out_dir, outname, &rec[..n]);
     if n < need {
-        let mode = if o.enroll_import { 19 } else if o.mediakey_file.is_some() { 23 } else if o.enroll_setpass { 18 } else if o.enroll { 13 } else if o.enroll_nocs { 14 } else if o.enroll_kcwrap { 15 } else if o.enroll_roundtrip { 16 } else if o.enroll_probe { 17 } else if o.acm_context { 12 } else if o.unlock_secret { 11 } else if o.unlock { 10 } else if o.identity { 9 } else if o.keybag { 5 } else if o.loadkeybag { 7 } else if o.nulldkey { 4 } else if o.mskb { 6 } else { 3 };
+        let mode = if o.enroll_import { 19 } else if mk_level { 23 } else if o.enroll_setpass { 18 } else if o.enroll { 13 } else if o.enroll_nocs { 14 } else if o.enroll_kcwrap { 15 } else if o.enroll_roundtrip { 16 } else if o.enroll_probe { 17 } else if o.acm_context { 12 } else if o.unlock_secret { 11 } else if o.unlock { 10 } else if o.identity { 9 } else if o.keybag { 5 } else if o.loadkeybag { 7 } else if o.nulldkey { 4 } else if o.mskb { 6 } else { 3 };
         return Err(format!("enregistrement trop court ({n} o < {need} o) : /dev/sep_sks n'est pas dans le bon mode (allow_sks={mode})"));
     }
     let (gcv, gcraw) = getcap_verdict(&rec[..sks_ipc::OUT_SIZE])?;
@@ -1321,11 +1327,18 @@ fn run(o: &Opts) -> Result<i32, String> {
     // allow_sks=23 (--mediakey-file): record 2 = unwrap_media_key (TYPE 3). Le SIGNAL de bit2 est la notif lockState uid
     // 501 EP 0x08 (T0/T1, dans dmesg), PAS ce PARAM. rc 0 = un mot a été LU (le SEP a répondu) → lire dmesg pour bit2 ;
     // rc 1 = SILENCE/NON ENVOYÉ. La sonde ne fait qu'OBSERVER : pas d'autre op, pas de catacombe/match/doigt.
-    if o.mediakey_file.is_some() {
+    if mk_level {
         let (mkv, mkraw, mksnap) = media_unwrap_verdict(&rec[sks_ipc::OUT_SIZE * 2..sks_ipc::OUT_SIZE * 3])?;
         print!("{}", describe_media_unwrap_verdict(&mkv, mkraw, &mksnap));
         let read = matches!(mkv, MediaUnwrapVerdict::Unwrapped | MediaUnwrapVerdict::Refus(_));
-        if matches!(mkv, MediaUnwrapVerdict::Unwrapped) {
+        if o.mediakey_file.is_none() {
+            // mk29 : aucun corps 0x32 fourni ; le noyau (bit2_steps=2) ne l'a pas envoyé. Tout autre verdict = incohérence.
+            if matches!(mkv, MediaUnwrapVerdict::NotSent) {
+                log("unwrap_media_key : NON ENVOYÉ, comme attendu (0x32 retiré, mk29)");
+            } else {
+                log("!!! unwrap_media_key : verdict présent alors qu'aucun corps 0x32 n'a été fourni (noyau pas en bit2_steps=2 ?)");
+            }
+        } else if matches!(mkv, MediaUnwrapVerdict::Unwrapped) {
             log("media-key VERDICT : unwrap_media_key DÉSENVELOPPÉ (PARAM 0) — lire la notif lockState uid 501 EP 0x08 à T1 dans dmesg : bit2 0x15/0x55 → 0x11 = LEVÉ (le verdict bit2 est là, PAS dans ce PARAM)");
         } else if read {
             log("media-key VERDICT : unwrap_media_key a RÉPONDU (PARAM ≠ 0) — lecture obtenue ; comparer lockState uid 501 EP 0x08 T0/T1 dans dmesg");
