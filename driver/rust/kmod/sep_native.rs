@@ -160,6 +160,16 @@
 //! `~/hv-capture-bit2/ool08/000640_08_A.bin`) admis après le « VERDICT 0x09 » ; réponse attendue 0x69 o `HRLB`, 60 s par
 //! mot ; `TAG 0xff` toléré (journalisé), silence → `Halted` ; rien de tout cela ne touche au verdict déjà journalisé.
 //!
+//! mk28 (`pending/mk28_multipass_go.sh`, `docs/multipass_plan.md`) : `match_passes=N` (défaut 1 = comportement mk27 exact,
+//! plafond `sbio_gate::MATCH_PASSES_MAX` ; N > 1 seulement avec allow_sks=25 + xart_save_policy=2) admet jusqu'à N passes
+//! de match dans la session. `match_variant` bit6 (policy 2) = fin de passe macOS après chaque verdict (`0x1f`, `0x22`,
+//! [`0x0b`], `0x70`, et `0x21` seulement après une notification `< TAG 0x03` : le noyau l'attend `BGOPS_WAIT_MS`, sinon
+//! EAGAIN sans rien envoyer) ; sans bit6 la fin de passe reste `0x0b 0x70`. Chaque passe repasse par la même porte
+//! (`check_match_v`, 0x06 token-less exact). Le `0x23` d'une passe suivante est REFUSÉ sans rien envoyer et sans Halted
+//! (EPERM, ligne « PASSE k/N REFUSÉE », refus définitif) si : N atteint, fin de passe incomplète, ou lockState uid 501
+//! hors 0x02xx / avec un bit de verrouillage biométrique (0x0045 sous macOS). Budget de SAVE = `save_budget(N)`.
+//! Une passe sans verdict ne peut pas être suivie d'une autre. Rien de ceci n'est `vérifié`.
+//!
 //! allow_sks=24 (bit2 puis match, `pending/mk24_bit2_match_go.sh`, `docs/hv_bit2_capture_analyse.md` §6.2) : la combinaison
 //! de 21/22 (relais capteur + 2 imports `0x6d` + passe de match, SANS 0x03), mais la chaîne EP 0x12 DIFFÉRÉE est celle de
 //! 23 (getcap, set_env, `unwrap_media_key` 0x32 avec u64 @0x58 = 1 imposé par `check_media_frame`). Jalons journalisés
@@ -292,9 +302,13 @@ kernel::module_platform_driver! {
             default: 0,
             description: "allow_sks=24 only (bit2 then match): bitmask of the two candidate bit2-lifting steps. bit0 = send ONE unwrap_media_key 0x32 on EP 0x12 after getcap/set_env (deferred chain, after the two 0x6d imports); bit1 = admit ONE 0x71 LoadBioLockoutRecord on EP 0x08 (HRLB blob, 0x69 bytes, single gt_packet) after that chain and before the MATCH_SEQUENCE pass. 0 (default) = neither (getcap/set_env only, no 0x71). Values above 3 refused at probe",
         },
+        match_passes: u32 {
+            default: 1,
+            description: "mk28: number of match passes admitted in the session. 1 (default) = exactly the mk27 behaviour (one pass). 2..8 = only with allow_sks=25 and xart_save_policy=2: after the 0x09 verdict of a pass and its post-verdict words (match_variant bit6: 0x1f 0x22 [0x0b] 0x70 [0x21 after a TAG 0x03 notification]; else 0x0b 0x70), a new 0x23 opens the next pass through the same gate. A further pass is refused (nothing sent, no halt) once N is reached, if the post-verdict words are missing, or if the lockState of uid 501 left 0x02xx or shows biometric lockout bits. SAVE budget = 8 + 4 per pass",
+        },
         match_variant: u32 {
             default: 0,
-            description: "allow_sks=25 only (mk25 match variants, one at a time; 0 = exactly the allow_sks=24 behaviour): bit0 = the 0x06 carries +0x04 postponeMatchProcessing = 1; bit1 = the 0x06 carries uid 0xffffffff at +0x67; bit2 = the 0x06 carries matchFlags 0x01 (ForUnlock; refused together with bit0); bit3 = the match pass has NO 0x28; bit4 = after the 0x71 and before the match pass, replay the five-frame macOS login keybag chain on EP 0x12 (0x03 0x0d 0x05 0x04 0x18, bodies written by userspace, handle of the 0x03 reply plugged by the kernel, stop at the first PARAM != 0 and then refuse the match pass). The 0x06 gate admits ONLY the declared form, always token-less (0x97 bytes, no ACM bit, ACM length 0). Requires allow_xart_save_ack=0 unless xart_save_policy=2. bit5 (mk27, needs xart_save_policy=2) = ONE 0x70 SaveBioLockoutRecord (empty request) is admitted after the 0x09 reply has been summarised in the log; its failure never changes the verdict.",
+            description: "allow_sks=25 only (mk25 match variants, one at a time; 0 = exactly the allow_sks=24 behaviour): bit0 = the 0x06 carries +0x04 postponeMatchProcessing = 1; bit1 = the 0x06 carries uid 0xffffffff at +0x67; bit2 = the 0x06 carries matchFlags 0x01 (ForUnlock; refused together with bit0); bit6 (xart_save_policy=2 only, mk28) = macOS post-verdict tail 0x1f 0x22 [0x0b] 0x70 [0x21]; bit3 = the match pass has NO 0x28; bit4 = after the 0x71 and before the match pass, replay the five-frame macOS login keybag chain on EP 0x12 (0x03 0x0d 0x05 0x04 0x18, bodies written by userspace, handle of the 0x03 reply plugged by the kernel, stop at the first PARAM != 0 and then refuse the match pass). The 0x06 gate admits ONLY the declared form, always token-less (0x97 bytes, no ACM bit, ACM length 0). Requires allow_xart_save_ack=0 unless xart_save_policy=2. bit5 (mk27, needs xart_save_policy=2) = ONE 0x70 SaveBioLockoutRecord (empty request) is admitted after the 0x09 reply has been summarised in the log; its failure never changes the verdict.",
         },
     },
 }
@@ -316,7 +330,7 @@ mod drv {
     use crate::xart::{is_save, selector, EP_XART, OP_EP_ANNOUNCE, OP_FWBOOT, OP_SAVE_XART};
     use crate::xart_gate::{
         check_reply, declen, request_b_len, save_action, save_policy_ok, save_window_ok, sks25_save_ack_ok, AWrite, RecHdr, SaveAction,
-        MAX_DEFERRED_SAVES, MAX_SAVES, OOL_SIZE, REC_HDR, REC_MAX, SAVE_POLICY_ACK_LINUX,
+        save_budget, MAX_DEFERRED_SAVES, OOL_SIZE, REC_HDR, REC_MAX, SAVE_POLICY_ACK_LINUX,
     };
     use kernel::time::{Instant, Monotonic};
     use kernel::{
@@ -720,6 +734,18 @@ mod drv {
             sbio_gate::MatchVariant::default()
         }
     }
+    /// mk28 : nombre de passes de match admises dans la session (1 = mk27 exact).
+    fn param_match_passes() -> u32 {
+        *crate::module_parameters::match_passes.value_ref()
+    }
+    /// mk28 : la fin de passe et la passe suivante sont gérées par `sbio_gate::check_pass_tail` / `check_next_pass`.
+    /// Faux avec match_passes=1 sans bit6 : le chemin mk27 (0x0b par la porte de match, UN 0x70) reste inchangé.
+    fn multi_pass() -> bool {
+        mk25_level() && ack_epoch() && (param_match_passes() > 1 || match_variant().tail_macos)
+    }
+    /// mk28 : attente maximale de la notification `< TAG 0x03` avant de renoncer au `0x21` (macOS : +50 à 670 ms après
+    /// le verdict, `docs/multipass_plan.md` §1).
+    const BGOPS_WAIT_MS: i64 = 2000;
     /// allow_sks=25, `match_variant` bit4 : chaîne keybag de login (EP 0x12) entre le 0x71 et la passe de match.
     fn kbchain_enabled() -> bool {
         mk25_level() && param_match_variant() & sbio_gate::MV_KEYBAG_CHAIN != 0
@@ -1090,6 +1116,18 @@ mod drv {
         unlocked501: bool,
         /// mk27 : le 0x70 SaveBioLockoutRecord d'après verdict a été envoyé (un seul).
         sb_done: bool,
+        /// mk28 : passes de match commencées (un `0x23` admis par la porte de match).
+        pass_no: u32,
+        /// mk28 : la passe courante a rendu sa réponse au `0x09` (« VERDICT 0x09 » journalisé) → fin de passe ouverte.
+        pass_verdict: bool,
+        /// mk28 : mots de fin de passe déjà envoyés pour la passe courante (`sbio_gate::TAIL_*`).
+        tail: u8,
+        /// mk28 : une notification `< TAG 0x03` est arrivée depuis le `0x23` de la passe courante (autorise UN `0x21`).
+        tag03: bool,
+        /// mk28 : plus aucune passe ne sera admise (raison déjà journalisée).
+        passes_closed: bool,
+        /// mk28 : compteurs de SAVE (reçus, acquittés) au début de la passe courante, pour le bilan par passe.
+        pass_save0: (u32, u32),
         /// allow_sks=24/25 (et journal T0/T1/T2/T3) : mot lockState 16 bits COMPLET (`PARAM << 8 | TYPE`) de la dernière
         /// notification `< EP 0x08 TAG 0x01` dont DATA = uid 501 (0x1f5) ; None tant qu'aucune n'est arrivée.
         /// bit2 = TYPE & 0x04 ; bit « keybag ouvert » attendu sous macOS avant tout 0x09 = 0x0200 (PARAM 0x02).
@@ -1639,6 +1677,12 @@ mod drv {
                     bl_done: false,
                     unlocked501: false,
                     sb_done: false,
+                    pass_no: 0,
+                    pass_verdict: false,
+                    tail: 0,
+                    tag03: false,
+                    passes_closed: false,
+                    pass_save0: (0, 0),
                     lock501: None,
                     lock501_n: 0,
                     txn: None,
@@ -2347,6 +2391,17 @@ mod drv {
                             dev_warn!(self.dev, "FENÊTRE D'ACK OUVERTE : lockState uid 501 = {:#06x} (PARAM 0x02 vu) ; les SAVE xART seront désormais remis au démon et acquittés (xart_save_policy=2)\n", u16::from(w.param) << 8 | u16::from(w.ty));
                         }
                     }
+                    // mk28 : une fois la 1re passe commencée, un lockState qui quitte 0x02xx ou porte un bit de
+                    // verrouillage biométrique ferme définitivement les passes suivantes (rien n'est envoyé pour cela).
+                    if multi_pass() && r.pass_no >= 1 && !r.passes_closed {
+                        if let Err(why) = sbio_gate::pass_lock_ok(r.lock501) {
+                            r.passes_closed = true;
+                            dev_warn!(self.dev, "PASSES FERMÉES : notification lockState uid 501 = {:#06x} après {} passe(s) : {} ; plus aucune passe de match ne sera admise dans cette session\n", u16::from(w.param) << 8 | u16::from(w.ty), r.pass_no, why);
+                        }
+                    }
+                }
+                if w.tag == 0x03 {
+                    r.tag03 = true;
                 }
                 if r.n_notes < NOTE_LEN {
                     r.notes[r.n_notes] = w;
@@ -2371,7 +2426,7 @@ mod drv {
             // porte normale ci-dessous (Halt si inattendue).
             if core.relay.txn.as_ref().is_some_and(|t| {
                 t.sent && !t.done && !t.want_more && !t.want_next && w.tag == gt::TAG_FF && w.ty == t.step.op
-                    && (sbio_gate::is_match_step(t.step) || core::ptr::eq(t.step, &sbio_gate::SAVE_BIOLOCKOUT))
+                    && (sbio_gate::is_match_step(t.step) || core::ptr::eq(t.step, &sbio_gate::SAVE_BIOLOCKOUT) || sbio_gate::is_tail_step(t.step))
             }) {
                 if let Err(f) = core.relay.counter.check(&Msg::new(0, Dir::ToAp, w)) {
                     dev_warn!(self.dev, "sbio match : réponse 0xff viole le compteur GT ({:?}) : journalisé, pas de Halted\n", f);
@@ -2741,6 +2796,9 @@ mod drv {
         #[inline(never)]
         fn log_match_verdict(&self, core: &mut Core, w: Word, n: usize, code: Option<u32>) {
             core.verdict_logged = core.verdict_logged.saturating_add(1);
+            if multi_pass() {
+                self.pass_after_verdict(core);
+            }
             let lock = core.relay.lock501;
             if let Some(c) = code {
                 dev_warn!(
@@ -2767,6 +2825,26 @@ mod drv {
                     "VERDICT 0x09 : TAG {:#04x} longueur {} o (PAS un match_info_t 0xca2) ; contenu {} o sha256[0..8] {:02x?} ; lockState uid 501 {:04x?} ; {} SAVE reçu(s), {} acquitté(s)\n",
                     w.tag, sm.len, sm.rest_len, &sm.rest_sha8, lock, core.save_seen, core.nsave
                 ),
+            }
+        }
+
+        /// mk28 : la passe courante a rendu sa réponse au `0x09` → la fin de passe s'ouvre. Journalise le rang de la passe
+        /// et les SAVE reçus / acquittés depuis son `0x23` ; ferme les passes suivantes si le lockState ne les permet plus.
+        #[inline(never)]
+        fn pass_after_verdict(&self, core: &mut Core) {
+            let (rx0, ack0) = core.relay.pass_save0;
+            core.relay.pass_verdict = true;
+            core.relay.tail = 0;
+            dev_warn!(
+                self.dev,
+                "PASSE {}/{} : réponse au 0x09 reçue (ligne VERDICT 0x09 suivante) ; depuis le 0x23 de cette passe : {} SAVE reçu(s), {} acquitté(s) ; lockState uid 501 {:04x?}\n",
+                core.relay.pass_no, param_match_passes(), core.save_seen.saturating_sub(rx0), core.nsave.saturating_sub(ack0), core.relay.lock501
+            );
+            if !core.relay.passes_closed {
+                if let Err(why) = sbio_gate::pass_lock_ok(core.relay.lock501) {
+                    core.relay.passes_closed = true;
+                    dev_warn!(self.dev, "PASSES FERMÉES au verdict de la passe {} : {} ; plus aucune passe de match ne sera admise dans cette session\n", core.relay.pass_no, why);
+                }
             }
         }
 
@@ -6944,15 +7022,61 @@ mod drv {
                 self.halt(&mut core, "0x71 non autorisé par bit2_steps", None);
                 return Err(EPERM);
             }
+            // mk28 (`multi_pass`) : une fois le verdict de la passe courante journalisé, on est en FIN DE PASSE. Un 0x23
+            // y demande la passe SUIVANTE : admis seulement si `check_next_pass` l'accepte (plafond match_passes, fin de
+            // passe complète, lockState uid 501 en 0x02xx sans bit de verrouillage bio), sinon REFUSÉ sans rien envoyer
+            // et sans Halted (refus définitif). Tout autre mot passe par `check_pass_tail`.
+            let multi = multi_pass() && param_allow_sbio_match() != 0 && core.relay.cat_done >= sbio_gate::CATACOMB_IMPORTS;
+            let mut tail_cmd = multi && core.relay.pass_verdict;
+            if tail_cmd && op == sbio_gate::OP_ASYNC_CAPTURE {
+                let asked = core.relay.pass_no + 1;
+                let refused = if core.relay.passes_closed {
+                    Some("passes déjà fermées (raison journalisée plus haut)")
+                } else {
+                    sbio_gate::check_next_pass(&match_variant(), param_match_passes(), core.relay.pass_no, core.relay.tail, core.relay.lock501).err()
+                };
+                if let Some(why) = refused {
+                    core.relay.passes_closed = true;
+                    dev_err!(self.dev, "PASSE {}/{} REFUSÉE, rien envoyé (pas de Halted) : {} ; lockState uid 501 {:04x?} ; plus aucune passe de match dans cette session\n", asked, param_match_passes(), why, core.relay.lock501);
+                    return Err(EPERM);
+                }
+                // Passe suivante admise : la porte de match repart du rang 0, la fin de passe est refermée.
+                // Les trois verrous « une passe » redeviennent des drapeaux PAR PASSE : rang de la porte de match, fenêtre
+                // du verdict (pass_verdict remplace verdict_logged ici), 0x70 (bit TAIL_70 de `tail` ; sb_done suit).
+                core.relay.match_next = 0;
+                core.relay.pass_verdict = false;
+                core.relay.sb_done = false;
+                core.relay.tail = 0;
+                core.relay.tag03 = false;
+                tail_cmd = false;
+            }
+            // Fin de passe macOS : le 0x21 ne part qu'après la notification < TAG 0x03 (résultat des bg ops ouvertes par
+            // le 0x22). On l'attend ici, verrou relâché ; sans elle : EAGAIN, rien envoyé, pas de Halted.
+            if tail_cmd && op == sbio_gate::OP_BGOPS_RESULT && match_variant().tail_macos && core.relay.tail & sbio_gate::TAIL_22 != 0 && !core.relay.tag03 {
+                let t0 = Instant::<Monotonic>::now();
+                while !core.relay.tag03 && t0.elapsed().as_millis() < BGOPS_WAIT_MS {
+                    if core.state != State::Running {
+                        return Err(EIO);
+                    }
+                    if let CondVarTimeoutResult::Signal { .. } = self.cv.wait_interruptible_timeout(&mut core, msecs_to_jiffies(SBIO_POLL_MS)) {
+                        return Err(EINTR);
+                    }
+                }
+                if !core.relay.tag03 {
+                    dev_warn!(self.dev, "PASSE {}/{} : 0x21 NON émis : aucune notification < TAG 0x03 en {} ms après le 0x22 (rien envoyé, pas de Halted)\n", core.relay.pass_no, param_match_passes(), BGOPS_WAIT_MS);
+                    return Err(EAGAIN);
+                }
+            }
             // mk27 (xart_save_policy=2 + match_variant bit5) : UN 0x70 SaveBioLockoutRecord, seulement APRÈS qu'une
             // réponse au 0x09 a été résumée dans dmesg (« VERDICT 0x09 »). Hors de cette fenêtre, un 0x70 tombe dans la
             // porte de match, qui le refuse (Halted).
-            let sb_window = ack_epoch()
+            let sb_window = !multi
+                && ack_epoch()
                 && match_variant().play_70
                 && param_allow_sbio_match() != 0
                 && core.verdict_logged != 0
                 && op == sbio_gate::OP_SAVE_BIOLOCKOUT;
-            let match_mode = !bl_window && !sb_window && param_allow_sbio_match() != 0 && core.relay.cat_done >= sbio_gate::CATACOMB_IMPORTS;
+            let match_mode = !bl_window && !sb_window && !tail_cmd && param_allow_sbio_match() != 0 && core.relay.cat_done >= sbio_gate::CATACOMB_IMPORTS;
             // allow_sks=25 (match_variant bit4) : la passe de match ne démarre qu'une fois la chaîne keybag close, et
             // SEULEMENT si ses 5 trames ont été ACCEPTÉES. Sinon la commande est REFUSÉE sans rien envoyer (fail-closed ;
             // pas de Halted : les verdicts de la chaîne restent lisibles sur /dev/sep_sks).
@@ -6976,8 +7100,14 @@ mod drv {
                     return Err(EPERM);
                 }
             }
-            let catacomb = !bl_window && !match_mode && param_allow_catacomb() != 0 && core.relay.next >= sbio_gate::LIMIT_PASS2;
-            let gated = if sb_window {
+            let catacomb = !bl_window && !match_mode && !tail_cmd && param_allow_catacomb() != 0 && core.relay.next >= sbio_gate::LIMIT_PASS2;
+            let mut tail_bit = 0u8;
+            let gated = if tail_cmd {
+                sbio_gate::check_pass_tail(&match_variant(), core.relay.tail, core.relay.tag03, op, payload).map(|(s, bit)| {
+                    tail_bit = bit;
+                    s
+                })
+            } else if sb_window {
                 sbio_gate::check_save_biolockout(core.relay.sb_done, op, payload)
             } else if bl_window {
                 sbio_gate::check_biolockout(core.relay.bl_done, op, payload)
@@ -7002,6 +7132,13 @@ mod drv {
             let frags_in = sbio_gate::cmd_frags(step, payload.len());
             if self.write_a8(&mut core, step, payload, 0).is_err() {
                 return Err(EIO);
+            }
+            // mk28 : un 0x23 admis par la porte de match ouvre une passe (rang journalisé, compteurs de SAVE relevés).
+            if multi && match_mode && op == sbio_gate::OP_ASYNC_CAPTURE {
+                core.relay.pass_no += 1;
+                core.relay.pass_save0 = (core.save_seen, core.nsave);
+                core.relay.tag03 = false;
+                dev_warn!(self.dev, "PASSE {}/{} : 0x23 admis ; lockState uid 501 {:04x?} ; {} SAVE reçu(s), {} acquitté(s) jusqu'ici (budget {})\n", core.relay.pass_no, param_match_passes(), core.relay.lock501, core.save_seen, core.nsave, save_budget(param_match_passes()));
             }
             let w = Word::new(EP_SBIO, GT_TAG_CMD, op, 0, 0);
             if core.relay.counter.check(&Msg::new(0, Dir::ToSep, w)).is_err() {
@@ -7031,6 +7168,15 @@ mod drv {
             // xart_save_policy=2 : le 0x09 attend un SAVE USER-xART acquitté par le démon avant de rendre son verdict.
             let verdict_wait = ack_epoch() && match_mode && op == sbio_gate::OP_HANDLE_MATCH;
             // Le 0x70 d'après verdict : envoyé une seule fois, et lui aussi rendu sous macOS après l'ACK d'un SAVE USER.
+            // mk28 : mot de fin de passe envoyé (au plus une fois par passe) ; le 0x21 consomme la notification TAG 0x03.
+            if tail_cmd {
+                core.relay.tail |= tail_bit;
+                if tail_bit == sbio_gate::TAIL_21 {
+                    core.relay.tag03 = false;
+                }
+                dev_info!(self.dev, "PASSE {}/{} fin de passe : {:#04x} envoyé (mots déjà envoyés : masque {:#04x})\n", core.relay.pass_no, param_match_passes(), op, core.relay.tail);
+            }
+            let sb_window = sb_window || (tail_cmd && tail_bit == sbio_gate::TAIL_70);
             if sb_window {
                 core.relay.sb_done = true;
                 dev_warn!(self.dev, "sbio relais : 0x70 SaveBioLockoutRecord APRÈS le verdict (déjà journalisé) ; un échec ici ne change pas le verdict\n");
@@ -7309,7 +7455,8 @@ mod drv {
             }
             if is_save(req.ty) {
                 core.nsave += 1;
-                dev_warn!(self.dev, "SAVE acquitté #{}/{} (compteur scellé avancé)\n", core.nsave, MAX_SAVES);
+                let budget = save_budget(param_match_passes());
+                dev_warn!(self.dev, "SAVE acquitté #{}/{} (compteur scellé avancé)\n", core.nsave, budget);
                 let (blen, s8) = match core.save_sum {
                     Some((sq, n, s8)) if sq == h.seq => (n, s8),
                     _ => (0, [0u8; 8]),
@@ -7319,8 +7466,8 @@ mod drv {
                     "SAVE acquitté #{} détail : seq {} requête {:#018x} = TAG {:#04x} TYPE {:#04x} sélecteur {:#04x} longueur {} o ; B13 {} o sha256[0..8] {:02x?} ; ACK envoyé {:#018x} (persisté par le démon AVANT l'ACK)\n",
                     core.nsave, h.seq, req.encode(), req.tag, req.ty, selector(req.data), declen(&req), blen, &s8, h.w.encode()
                 );
-                if core.nsave >= MAX_SAVES {
-                    self.halt(&mut core, "budget de SAVE atteint (MAX_SAVES) sans stabilisation", None);
+                if core.nsave >= budget {
+                    self.halt(&mut core, "budget de SAVE atteint (MAX_SAVES, ou 8 + 4 par passe si match_passes > 1) sans stabilisation", None);
                 }
             }
             Ok(())
@@ -8403,8 +8550,26 @@ mod drv {
                 || param_match_variant() & !sbio_gate::MV_ALL != 0
                 || sbio_gate::MatchVariant::from_bits(param_match_variant()).is_none()
             {
-                dev_err!(pdev, "match_variant : bits 0..5 seulement, bit0 et bit2 exclusifs, et admis seulement avec allow_sks=25 : refus\n");
+                dev_err!(pdev, "match_variant : bits 0..6 seulement, bit0 et bit2 exclusifs, et admis seulement avec allow_sks=25 : refus\n");
                 return Err(EINVAL);
+            }
+            if param_match_variant() & sbio_gate::MV_TAIL_MACOS != 0 && !ack_epoch() {
+                dev_err!(pdev, "match_variant bit6 (fin de passe macOS 0x1f 0x22 [0x0b] 0x70 [0x21]) n'est admis qu'avec xart_save_policy=2 : refus\n");
+                return Err(EINVAL);
+            }
+            // mk28 : match_passes = 1 (défaut, mk27 exact) à MATCH_PASSES_MAX ; > 1 seulement avec allow_sks=25 et
+            // xart_save_policy=2 (SAVE acquittés : sans eux aucun verdict, donc aucune 2e passe possible).
+            if param_match_passes() == 0
+                || param_match_passes() > sbio_gate::MATCH_PASSES_MAX
+                || (param_match_passes() > 1 && !(param_allow_sks() == 25 && ack_epoch()))
+            {
+                dev_err!(pdev, "match_passes vaut 1..{} ; plus de 1 n'est admis qu'avec allow_sks=25 et xart_save_policy=2 : refus\n", sbio_gate::MATCH_PASSES_MAX);
+                return Err(EINVAL);
+            }
+            if param_match_passes() > 1 || param_match_variant() & sbio_gate::MV_TAIL_MACOS != 0 {
+                let tail_txt = if param_match_variant() & sbio_gate::MV_TAIL_MACOS != 0 { "macOS (0x1f 0x22 [0x0b] 0x70 [0x21 après TAG 0x03])" } else { "mk27 (0x0b 0x70)" };
+                dev_warn!(pdev, "mk28 MULTI-PASSES : match_passes={} ; fin de passe {} ; budget de SAVE {} ; une passe de plus exige lockState uid 501 en 0x02xx sans bit de verrouillage biométrique\n",
+                          param_match_passes(), tail_txt, save_budget(param_match_passes()));
             }
             if param_match_variant() & sbio_gate::MV_PLAY_70 != 0 && !ack_epoch() {
                 dev_err!(pdev, "match_variant bit5 (0x70 après le verdict) n'est admis qu'avec xart_save_policy=2 : refus\n");

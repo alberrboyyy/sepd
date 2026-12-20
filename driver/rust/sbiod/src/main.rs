@@ -11,7 +11,7 @@
 //! Exit code: 0 = the verdict aimed at (`success`), 1 = any other verdict, 2 = preflight / device / file error
 //! (nothing sent).
 use sbiod::hw::{self, HwSensor, Line, SepDev, Spi};
-use sbiod::{calib_from_c12, check_calib, run_v, success, Mesa, Upto};
+use sbiod::{calib_from_c12, check_calib, success, Mesa, Upto};
 use std::cell::RefCell;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -106,9 +106,12 @@ fn main() {
     let mut biolockout_outf: Option<PathBuf> = None;
     // mk25 (allow_sks=25) : variante de la passe de match, à zéro par défaut (= mk24). Bits = sbio_gate::MV_*.
     let mut mv_bits: u32 = 0;
+    // mk28 : boucle de passes (absente = la passe unique mk27, inchangée).
+    let (mut passes, mut max_refus, mut interpass, mut sensor_stop, mut pass_window_s) =
+        (None::<u32>, None::<u32>, None::<String>, None::<String>, None::<u64>);
     let usage = || -> ! {
         eprintln!(
-            "usage: sbiod preflight|run|power-off [--dev /dev/sep_sbio] [--log FILE] [--upto patch|params|calib|pass2|enroll-start|enroll-probe|import-catacomb|match-probe|bit2-match] [--uid N] [--calib FILE] [--catacomb DIR] [--biolockout FILE] [--m06-postpone 0|1] [--m06-uid 1f5|ffffffff] [--m06-flags 0|1] [--skip-28 0|1] [--biolockout-out FILE]\n       sbiod calib-prepare --from DIR --out FILE"
+            "usage: sbiod preflight|run|power-off [--dev /dev/sep_sbio] [--log FILE] [--upto patch|params|calib|pass2|enroll-start|enroll-probe|import-catacomb|match-probe|bit2-match] [--uid N] [--calib FILE] [--catacomb DIR] [--biolockout FILE] [--m06-postpone 0|1] [--m06-uid 1f5|ffffffff] [--m06-flags 0|1] [--skip-28 0|1] [--biolockout-out FILE] [--passes 1..8 [--max-refus 1..4] [--interpass macos|mk27] [--sensor-stop 41|30] [--pass-window 10..120]]\n       sbiod calib-prepare --from DIR --out FILE"
         );
         exit(64)
     };
@@ -148,6 +151,12 @@ fn main() {
                 mv_bits |= sep_proto::sbio_gate::MV_PLAY_70;
                 biolockout_outf = Some(v.into());
             }
+            // mk28 : plusieurs passes dans la même session (noyau : match_passes >= N ; --interpass macos = match_variant bit6).
+            ("--passes", Some(v)) => passes = Some(v.parse().unwrap_or_else(|_| usage())),
+            ("--max-refus", Some(v)) => max_refus = Some(v.parse().unwrap_or_else(|_| usage())),
+            ("--interpass", Some(v)) => interpass = Some(v),
+            ("--sensor-stop", Some(v)) => sensor_stop = Some(v),
+            ("--pass-window", Some(v)) => pass_window_s = Some(v.parse().unwrap_or_else(|_| usage())),
             ("--upto", Some(v)) => {
                 upto = match v.as_str() {
                     "patch" => Upto::Patch,
@@ -228,6 +237,43 @@ fn main() {
             } else {
                 Vec::new()
             };
+            // mk28 : réglages de la boucle de passes, validés AVANT toute ouverture.
+            let cfg = match passes {
+                None => {
+                    if max_refus.is_some() || interpass.is_some() || sensor_stop.is_some() || pass_window_s.is_some() {
+                        die(2, "--max-refus / --interpass / --sensor-stop / --pass-window exigent --passes N");
+                    }
+                    None
+                }
+                Some(n) => {
+                    if upto != Upto::Bit2Match {
+                        die(2, "--passes n'est admis qu'avec --upto bit2-match");
+                    }
+                    if !(1..=sep_proto::sbio_gate::MATCH_PASSES_MAX).contains(&n) {
+                        die(2, &format!("--passes {n} : 1..{} attendu", sep_proto::sbio_gate::MATCH_PASSES_MAX));
+                    }
+                    let mr = max_refus.unwrap_or(1);
+                    if !(1..=sbiod::MAX_REFUS_CEIL).contains(&mr) {
+                        die(2, &format!("--max-refus {mr} : 1..{} attendu (5 refus verrouillent la biométrie)", sbiod::MAX_REFUS_CEIL));
+                    }
+                    match interpass.as_deref().unwrap_or("macos") {
+                        "macos" => mv_bits |= sep_proto::sbio_gate::MV_TAIL_MACOS,
+                        "mk27" => {}
+                        o => die(2, &format!("--interpass {o} : macos ou mk27")),
+                    }
+                    let stop = match sensor_stop.as_deref().unwrap_or("41") {
+                        "41" | "0x41" => sbiod::SensorStop::EndCapture41,
+                        "30" | "0x30" => sbiod::SensorStop::Stop30,
+                        o => die(2, &format!("--sensor-stop {o} : 41 ou 30")),
+                    };
+                    let w = pass_window_s.unwrap_or(60);
+                    if !(10..=120).contains(&w) {
+                        die(2, &format!("--pass-window {w} : 10..120 s attendu"));
+                    }
+                    log.line(&format!("boucle de passes : --passes {n} --max-refus {mr} --interpass {} --sensor-stop {} --pass-window {w}", interpass.as_deref().unwrap_or("macos"), sensor_stop.as_deref().unwrap_or("41")));
+                    Some(sbiod::PassCfg { passes: n, max_refus: mr, stop, window_ms: w * 1000 })
+                }
+            };
             // mk25 : variante de passe, validée AVANT toute ouverture (combinaison impossible côté macOS → refus).
             let variant = sep_proto::sbio_gate::MatchVariant::from_bits(mv_bits)
                 .unwrap_or_else(|| die(2, "variante de passe refusée : --m06-postpone 1 et --m06-flags 1 sont exclusifs (le kext ne pose +0x04 que si matchFlags & 0x109 == 0)"));
@@ -244,8 +290,8 @@ fn main() {
                 log.line(&format!("0x70 après le verdict : ACTIVÉ, enregistrement HRLB → {} (noyau : match_variant bit5 + xart_save_policy=2 requis)", p.display()));
             }
             log.line(&format!(
-                "variante de passe : match_variant {:#04x} (postpone={} uid_any={} for_unlock={} skip_28={} play_70={}){}",
-                variant.bits(), variant.postpone, variant.uid_any, variant.for_unlock, variant.skip_28, variant.play_70,
+                "variante de passe : match_variant {:#04x} (postpone={} uid_any={} for_unlock={} skip_28={} play_70={} tail_macos={}){}",
+                variant.bits(), variant.postpone, variant.uid_any, variant.for_unlock, variant.skip_28, variant.play_70, variant.tail_macos,
                 if mv_bits == 0 { " = mk24 exact" } else { "" }
             ));
             // allow_sks=24 : enregistrement HRLB (0x71) optionnel, structure vérifiée AVANT toute ouverture.
@@ -299,12 +345,14 @@ fn main() {
                 log: &mut l1,
                 rx: None,
                 biolockout_out: biolockout_outf.clone(),
+                biolockout_written: 0,
+                lock501: None,
             };
             let mut m = Mesa {
                 s: &mut sensor,
                 log: &mut l2,
             };
-            let v = run_v(&mut sep, &mut m, upto, calib.as_deref(), &imports, biolockout.as_deref(), &variant);
+            let v = sbiod::run_p(&mut sep, &mut m, upto, calib.as_deref(), &imports, biolockout.as_deref(), &variant, cfg.as_ref());
             drop(sensor);
             drop(power);
             log.line(&v.line());

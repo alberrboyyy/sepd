@@ -25,6 +25,13 @@ Le « code 1 » était : uid non déverrouillé depuis le boot (bit lockState 0x
 La catacombe macOS, les corps keybag capturés et le HRLB rendu par 0x70 tiennent d'un boot à l'autre. Compteur
 d'échecs : 1 refus à 01:54, puis un match (remise à zéro non vérifiable : HRLB opaque). Éviter les mauvais doigts.
 
+## MAJ 2026-12-20 — mk28 PRÊT (plusieurs passes par session), jamais joué
+- `pending/mk28_multipass_go.sh`, `.ko` 5c3a0d0b + sbiod da43cc9a dans `~/kbuild/mk28`, plan `docs/multipass_plan.md`.
+  Fin de passe macOS après chaque verdict (`0x1f 0x22 [0x0b] 0x70 [0x21]`), capteur `0x41` → repos → `0x40`.
+- 1er run = go Albert, après reboot, depuis le DERNIER store :
+  `sudo env FROM_STORE=/home/albert/Desktop/sep-touchid/state/store-linux-20261220-020333 pending/mk28_multipass_go.sh`
+  (défauts PASSES=3 MAX_REFUS=1 INTERPASS=macos SENSOR_STOP=41). Doigt enrôlé à chaque « PASSE k/3 : pose le doigt ».
+
 ## Prochaines expériences (ordre conseillé)
 1. FAIT (02:03) : match positif reproduit depuis un store Linux. Version à marquer : v0.1.0 (proposée).
 2. **Contre-épreuve mauvais doigt** : attendu uid 0xffffffff. Une ou deux poses au plus (5 refus ⇒ verrouillage bio 0x0045).

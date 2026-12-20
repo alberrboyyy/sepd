@@ -154,6 +154,24 @@ pub trait Sep {
     fn listen(&mut self, _ms: u64) -> Result<Option<SepEvent>, String> {
         Err("écoute non prise en charge".into())
     }
+    /// mk28: like `cmd`, but tells a command the kernel gate REFUSED WITHOUT SENDING and without halting (EPERM = no
+    /// further pass, EAGAIN = no TAG 0x03 notification for the 0x21) from a fatal error (Halted, I/O).
+    fn cmd_x(&mut self, op: u8, payload: &[u8]) -> Result<Vec<u8>, CmdErr> {
+        self.cmd(op, payload).map_err(CmdErr::Fatal)
+    }
+    /// mk28: lockState word (`PARAM << 8 | TYPE`) of the last `TAG 0x01` notification seen for uid `MATCH_UID`.
+    fn last_lock(&self) -> Option<u16> {
+        None
+    }
+}
+
+/// mk28: why a command did not complete.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CmdErr {
+    /// Refused by the kernel gate: nothing was sent to the SEP, the kernel is still running.
+    NotSent(String),
+    /// Halted / device error: nothing more can be sent.
+    Fatal(String),
 }
 
 /// The sensor side. `xfer` = one SPI message of one transfer (tx; full duplex read of `tx.len()` if `rx`).
@@ -247,6 +265,9 @@ pub enum Verdict {
     /// the live image relayed in 0x65, `img_result` = the 0x07 reading (image usable?), `verdict` = the decoded
     /// `match_info_t` (MATCH uid=… / NO MATCH / NON CONFORME). The run then closed with 0x0b.
     MatchProbe { imported: usize, image_bytes: usize, img_result: String, verdict: String },
+    /// mk28 (`--passes N` / `--interpass macos`): `done` passes reached a 0x09 reply out of `asked`; `lines` = one
+    /// line per pass; `stop` = why the series ended.
+    MatchPasses { imported: usize, asked: u32, done: u32, lines: Vec<String>, stop: String },
     /// Stopped (fail-closed) before or during the push, with the reason.
     Stopped(String),
 }
@@ -287,6 +308,10 @@ impl Verdict {
             Verdict::MatchProbe { imported, image_bytes, img_result, verdict } => format!(
                 "VERDICT MATCH (étape 2) : catacombe importée ({imported} blob(s)), image relayée {image_bytes:#x} o, \
                  0x07 = {img_result} ; {verdict}"
+            ),
+            Verdict::MatchPasses { imported, asked, done, lines, stop } => format!(
+                "VERDICT MULTI-PASSES : catacombe importée ({imported} blob(s)) ; {done}/{asked} passe(s) avec réponse au 0x09 ; fin : {stop} || {}",
+                lines.join(" || ")
             ),
             Verdict::Stopped(why) => format!("VERDICT : arrêt (fail-closed) : {why}"),
         }
@@ -587,6 +612,63 @@ impl<S: Sensor> Mesa<'_, S> {
         Ok(false)
     }
 
+    /// mk28 — between two poses (`docs/multipass_plan.md` §4, VU C20): sends the end-of-capture control frame (`0x41`:
+    /// the sensor waits for the finger to lift; or `0x30`: idle at once), then polls until the sensor is back at rest
+    /// (state 0x00), which is the state macOS re-arms from with `0x40`. Images still pending (state 0x07) are read and
+    /// DROPPED (macOS reads 27 images for 7 sent to the SEP). Sensor-layer clear frames only, nothing goes to the SEP.
+    pub fn rest_after_pose(&mut self, stop: SensorStop, timeout_ms: u64) -> Result<(), String> {
+        let frame = match stop {
+            SensorStop::EndCapture41 => sensor::CMD_END_CAPTURE,
+            SensorStop::Stop30 => sensor::CMD_STOP_SCAN,
+        };
+        (self.log)(&format!("capteur : trame de fin de capture {} (jamais émise en natif avant mk28) — RETIRE LE DOIGT", hex(&frame)));
+        self.s.xfer(&frame, false).map_err(|e| format!("SPI fin de capture : {e}"))?;
+        let t0 = self.s.now_ms();
+        let mut last: Option<u8> = None;
+        let mut dropped = 0usize;
+        loop {
+            let t = self.s.now_ms() - t0;
+            if t >= timeout_ms {
+                return Err(format!(
+                    "capteur pas revenu au repos (0x00) en {} s après la trame de fin de capture (dernier état {})",
+                    timeout_ms / 1000,
+                    last.map_or("??".into(), |s| format!("{s:#04x}"))
+                ));
+            }
+            let st = self.status_quiet()?;
+            let state = st.map(|b| b[7]);
+            let len = Self::pending(&st);
+            if state != last {
+                (self.log)(&format!(
+                    "capteur après fin de capture : état {} (longueur en attente {:#x}){}",
+                    state.map_or("??".into(), |s| format!("{s:#04x}")),
+                    len,
+                    if state == Some(sensor::ST_WAIT_LIFT) { " — doigt encore posé : RETIRE LE DOIGT" } else { "" }
+                ));
+                last = state;
+            }
+            if state == Some(sensor::ST_ANSWER_READY) && len >= MATCH_IMAGE_MIN {
+                if dropped >= REST_MAX_DROPPED {
+                    return Err(format!("capteur : plus de {REST_MAX_DROPPED} images en attente après la trame de fin de capture"));
+                }
+                let l = len.min(sbio_gate::MATCH_IMAGE_TOTAL);
+                let req = sensor::build_read_request(l as u32);
+                let mut tx = vec![0u8; req.len() + l];
+                tx[..req.len()].copy_from_slice(&req);
+                let n = self.s.xfer(&tx, true).map_err(|e| format!("SPI lecture d'image surnuméraire : {e}"))?.len();
+                dropped += 1;
+                (self.log)(&format!("capteur : image surnuméraire n°{dropped} lue et JETÉE ({n} o de transfert, jamais relayée ni journalisée)"));
+                last = None;
+                continue;
+            }
+            if state == Some(sensor::ST_IDLE) {
+                (self.log)(&format!("capteur au repos (0x00) {t} ms après la trame de fin de capture ; {dropped} image(s) jetée(s)"));
+                return Ok(());
+            }
+            self.s.sleep_ms(20);
+        }
+    }
+
     /// Reads `len` bytes of the pending image: ONE full-duplex transfer of the 0x13 read request (11 bytes) followed
     /// by `len` zero bytes; the image is the reply after the request header. `len` is the sensor-announced length
     /// (bounded to sbio_gate::MATCH_IMAGE_TOTAL = 0x7200 by the kernel gate on 0x65).
@@ -639,6 +721,15 @@ fn sep_cmd(sep: &mut dyn Sep, log: &mut dyn FnMut(&str), op: u8, payload: &[u8])
     log(&format!("SEP> {op:#04x} {name} {}", short(payload)));
     let r = sep.cmd(op, payload).map_err(|e| format!("sbio {op:#04x} : {e}"))?;
     log(&format!("SEP< {op:#04x} {name} {}", short(&r)));
+    Ok(r)
+}
+
+/// `sep_cmd` for replies that must not appear in the log, even partially (mk28: match_info_t, HRLB): the reply is
+/// logged as length + sha256/8 only.
+fn sep_cmd_redacted(sep: &mut dyn Sep, log: &mut dyn FnMut(&str), op: u8, payload: &[u8]) -> Result<Vec<u8>, String> {
+    log(&format!("SEP> {op:#04x} ? {}", short(payload)));
+    let r = sep.cmd(op, payload).map_err(|e| format!("sbio {op:#04x} : {e}"))?;
+    log(&format!("SEP< {op:#04x} ? {} o : contenu NON journalisé, sha256/8 {}", r.len(), hex(&sha256::sha256(&r)[..8])));
     Ok(r)
 }
 
@@ -1221,6 +1312,18 @@ pub fn bit2_match_v<S: Sensor>(
     biolockout: Option<&[u8]>,
     v: &sbio_gate::MatchVariant,
 ) -> Verdict {
+    bit2_match_p(sep, m, imports, biolockout, v, None)
+}
+
+/// mk28 — `bit2_match_v`, then either the single mk27 pass (`cfg` None) or the pass loop of `match_passes`.
+pub fn bit2_match_p<S: Sensor>(
+    sep: &mut dyn Sep,
+    m: &mut Mesa<'_, S>,
+    imports: &[Vec<u8>],
+    biolockout: Option<&[u8]>,
+    v: &sbio_gate::MatchVariant,
+    cfg: Option<&PassCfg>,
+) -> Verdict {
     if let Some(rec) = biolockout {
         if let Err(e) = sbio_gate::check_biolockout_record(rec) {
             return Verdict::Stopped(format!("biolockout : enregistrement HRLB refusé avant envoi ({e})"));
@@ -1247,7 +1350,219 @@ pub fn bit2_match_v<S: Sensor>(
         }
         None => (m.log)("bit2 : 0x71 NON émis (pas de --biolockout) — run de contrôle"),
     }
-    match_pass(sep, m, imported, v)
+    match cfg {
+        Some(c) => match_passes(sep, m, imported, v, c),
+        None => match_pass(sep, m, imported, v),
+    }
+}
+
+/// mk28 — which clear control frame ends a capture before the sensor is re-armed (`docs/multipass_plan.md` §4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SensorStop {
+    /// `0x41` (VU C20 ×4): the sensor waits for the finger to lift (state 0x10), then idles.
+    EndCapture41,
+    /// `0x30` (VU C20 ×4): idle at once.
+    Stop30,
+}
+
+/// mk28 — the pass loop settings. The post-verdict tail is chosen by `MatchVariant::tail_macos`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PassCfg {
+    /// Passes asked (1..=`sbio_gate::MATCH_PASSES_MAX`); the kernel `match_passes` must be at least this.
+    pub passes: u32,
+    /// Stop the series after this many refusals (uid 0xffffffff). 5 refusals lock biometrics under macOS.
+    pub max_refus: u32,
+    pub stop: SensorStop,
+    /// Finger window of passes 2.. (the 1st keeps `MATCH_FINGER_TIMEOUT_MS`).
+    pub window_ms: u64,
+}
+/// Hard ceiling of `--max-refus` (5 refusals = biometric lockout, lockState 0x0045 under macOS).
+pub const MAX_REFUS_CEIL: u32 = 4;
+/// How long the sensor may take to idle after the end-of-capture frame (macOS: up to 3.2 s with the finger still on).
+pub const REST_TIMEOUT_MS: u64 = 20_000;
+/// Pending images read and dropped at most while waiting for the sensor to idle (macOS: up to 10 per pose).
+pub const REST_MAX_DROPPED: usize = 16;
+
+/// What one pass of the loop gave.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PassVerdict {
+    Match(u32),
+    NoMatch,
+    /// 0x09 reply that is not a match_info_t (TAG 0xff error = empty, or non-conforming), or 0x09 not sent.
+    NoVerdict(String),
+}
+
+/// One post-verdict word (empty request). Its reply is logged as length + sha256/8 only. Ok(false) = the kernel
+/// refused it without sending (EAGAIN: no TAG 0x03 notification for the 0x21).
+fn tail_word(sep: &mut dyn Sep, log: &mut dyn FnMut(&str), op: u8, out: &mut Vec<String>) -> Result<bool, String> {
+    log(&format!("SEP> {op:#04x} (fin de passe) vide"));
+    match sep.cmd_x(op, &[]) {
+        Ok(r) => {
+            let sha = hex(&sha256::sha256(&r)[..8]);
+            log(&format!("SEP< {op:#04x} (fin de passe) {} o sha256/8 {sha}", r.len()));
+            out.push(format!("{op:#04x}→{}o", r.len()));
+            Ok(true)
+        }
+        Err(CmdErr::NotSent(e)) => {
+            log(&format!("{op:#04x} NON émis par le noyau ({e})"));
+            out.push(format!("{op:#04x} non émis"));
+            Ok(false)
+        }
+        Err(CmdErr::Fatal(e)) => Err(format!("fin de passe {op:#04x} : {e}")),
+    }
+}
+
+/// mk28 — the words after a verdict (`docs/multipass_plan.md` §5). macOS tail (`v.tail_macos`): `0x1f`, `0x22`, `0x0b`
+/// only after a match, `0x70` (HRLB kept, replaces the previous pass's), `0x21` only if the kernel saw the TAG 0x03
+/// notification. mk27 tail: `0x0b`, `0x70`. Returns (log summary, 0x0b sent) or the word that failed fatally.
+pub fn pass_tail(sep: &mut dyn Sep, log: &mut dyn FnMut(&str), v: &sbio_gate::MatchVariant, matched: bool, empty_verdict: bool) -> Result<(String, bool), String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut cancel_sent = false;
+    if v.tail_macos {
+        tail_word(sep, log, sbio_gate::OP_MATCH_POLICY, &mut out)?;
+        tail_word(sep, log, sbio_gate::OP_BGOPS_ENABLE, &mut out)?;
+    }
+    if matched || !v.tail_macos {
+        tail_word(sep, log, sbio_gate::OP_CANCEL, &mut out)?;
+        cancel_sent = true;
+    }
+    if v.play_70 {
+        let l70 = save_biolockout_after(sep, log, empty_verdict);
+        log(&l70);
+        if l70.contains("ÉCHEC") {
+            return Err(l70);
+        }
+        out.push(if l70.contains("ÉCRIT") { "0x70→HRLB écrit".into() } else { "0x70 sans HRLB".into() });
+    }
+    if v.tail_macos {
+        tail_word(sep, log, sbio_gate::OP_BGOPS_RESULT, &mut out)?;
+    }
+    Ok((out.join(" "), cancel_sent))
+}
+
+/// mk28 — up to `cfg.passes` match passes in ONE SEP session. Each pass: finger prompt, live image, the same gated
+/// pass as mk27 up to the 0x09 reply, verdict line (uid + sha256/8 only), post-verdict tail, then (if another pass
+/// follows) end-of-capture frame + wait for the sensor to idle. The series stops at once on: `cfg.max_refus`
+/// refusals, a reply that is not a verdict, a kernel refusal (lockState / limit), no finger, or any fatal error.
+pub fn match_passes<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>, imported: usize, v: &sbio_gate::MatchVariant, cfg: &PassCfg) -> Verdict {
+    let n = cfg.passes;
+    (m.log)(&format!(
+        "MULTI-PASSES : {n} passe(s) demandée(s), arrêt après {} refus ; fin de passe {} ; trame capteur de fin de capture {} ; match_variant {:#04x}",
+        cfg.max_refus,
+        if v.tail_macos { "macOS (0x1f 0x22 [0x0b si match] 0x70 [0x21 si notif TAG 0x03])" } else { "mk27 (0x0b 0x70)" },
+        match cfg.stop {
+            SensorStop::EndCapture41 => "0x41 (attend le lever du doigt)",
+            SensorStop::Stop30 => "0x30 (repos immédiat)",
+        },
+        v.bits()
+    ));
+    let mut lines: Vec<String> = Vec::new();
+    let (mut done, mut refus) = (0u32, 0u32);
+    let mut last_refus_open = false; // dernier verdict = refus sans 0x0b (opération encore ouverte, fin macOS)
+    let mut stop = String::new();
+    for k in 1..=n {
+        // Avant de demander un doigt : le lockState vu par sbiod permet-il encore une passe ? (le noyau revérifie)
+        if k > 1 {
+            if let Some(ls) = sep.last_lock() {
+                if let Err(why) = sbio_gate::pass_lock_ok(Some(ls)) {
+                    stop = format!("PASSE {k}/{n} non tentée : lockState uid {MATCH_UID:#x} = {ls:#06x} ({why})");
+                    break;
+                }
+            }
+        }
+        let window = if k == 1 { MATCH_FINGER_TIMEOUT_MS } else { cfg.window_ms };
+        (m.log)(&format!(">>>>>>>>>> PASSE {k}/{n} : pose le doigt (fenêtre {} s) <<<<<<<<<<", window / 1000));
+        let t0 = m.s.now_ms();
+        let image = match m.read_finger_image(window) {
+            Ok(i) => i,
+            Err(e) => {
+                lines.push(format!("PASSE {k}/{n} : doigt NON détecté ({e})"));
+                stop = format!("PASSE {k}/{n} : pas d'image du capteur");
+                break;
+            }
+        };
+        let t_img = m.s.now_ms() - t0;
+        let read = match pass_to_verdict(sep, m.log, &image, v, true) {
+            Ok(r) => r,
+            Err(e) => {
+                lines.push(format!("PASSE {k}/{n} : doigt détecté ({t_img} ms) ; ARRÊT avant verdict : {e}"));
+                (m.log)(lines.last().map_or("", |l| l.as_str()));
+                stop = format!("PASSE {k}/{n} : {e}");
+                return Verdict::MatchPasses { imported, asked: n, done, lines, stop };
+            }
+        };
+        let pv = match &read.info {
+            None => PassVerdict::NoVerdict("0x09 NON émis (0x07 : image non exploitable ; 0x0b envoyé)".into()),
+            Some(info) => {
+                // uid + longueur + sha256/8 du reste : jamais le contenu du match_info_t.
+                (m.log)(&format!("PASSE {k}/{n} {}", verdict_line(info)));
+                done += 1;
+                match sbio_gate::decode_match_info(info) {
+                    sbio_gate::MatchVerdict::Match { uid } => PassVerdict::Match(uid),
+                    sbio_gate::MatchVerdict::NoMatch => PassVerdict::NoMatch,
+                    sbio_gate::MatchVerdict::NonConforming(w) => PassVerdict::NoVerdict(format!("réponse 0x09 de {} o non conforme ({w})", info.len())),
+                }
+            }
+        };
+        let what = match &pv {
+            PassVerdict::Match(uid) => format!("MATCH uid {uid:#x}"),
+            PassVerdict::NoMatch => "REFUS (uid 0xffffffff)".to_string(),
+            PassVerdict::NoVerdict(w) => format!("PAS DE VERDICT : {w}"),
+        };
+        // Fin de passe (seulement si un 0x09 a été envoyé : sinon la passe est déjà close par 0x0b).
+        let tail = if let Some(info) = &read.info {
+            match pass_tail(sep, m.log, v, matches!(pv, PassVerdict::Match(_)), info.is_empty()) {
+                Ok((t, cancel)) => {
+                    last_refus_open = !cancel;
+                    t
+                }
+                Err(e) => {
+                    let dur = m.s.now_ms() - t0;
+                    lines.push(format!("PASSE {k}/{n} : doigt détecté ({t_img} ms) ; {what} ; {} ; fin de passe INTERROMPUE ({e}) ; durée {dur} ms", read.img_result));
+                    (m.log)(lines.last().map_or("", |l| l.as_str()));
+                    stop = format!("PASSE {k}/{n} : fin de passe interrompue ({e}) — noter le mot");
+                    return Verdict::MatchPasses { imported, asked: n, done, lines, stop };
+                }
+            }
+        } else {
+            "aucune (0x0b déjà envoyé)".to_string()
+        };
+        let dur = m.s.now_ms() - t0;
+        lines.push(format!("PASSE {k}/{n} : doigt détecté ({t_img} ms) ; {what} ; {} ; fin de passe : {tail} ; durée {dur} ms", read.img_result));
+        (m.log)(lines.last().map_or("", |l| l.as_str()));
+        match pv {
+            PassVerdict::Match(_) => {}
+            PassVerdict::NoMatch => {
+                refus += 1;
+                if refus >= cfg.max_refus {
+                    stop = format!("GARDE-FOU : {refus} refus (--max-refus {}) → arrêt des passes après la passe {k}/{n} (5 refus verrouillent la biométrie)", cfg.max_refus);
+                    break;
+                }
+            }
+            PassVerdict::NoVerdict(w) => {
+                stop = format!("PASSE {k}/{n} sans verdict ({w}) → arrêt des passes");
+                break;
+            }
+        }
+        if k == n {
+            stop = format!("{n} passe(s) jouée(s)");
+            break;
+        }
+        // Réarmement : fin de capture, repos, puis le 0x40 de la passe suivante (dans read_finger_image).
+        if let Err(e) = m.rest_after_pose(cfg.stop, REST_TIMEOUT_MS) {
+            stop = format!("après la passe {k}/{n} : {e} → arrêt des passes");
+            break;
+        }
+    }
+    // Clôture d'opération comme macOS : un 0x0b après le dernier refus (fin macOS seulement ; la fin mk27 l'a déjà envoyé).
+    if last_refus_open && v.tail_macos {
+        match sep.cmd_x(sbio_gate::OP_CANCEL, &[]) {
+            Ok(_) => (m.log)("fin de série : 0x0b (clôture d'opération après un refus) ACQUITTÉ"),
+            Err(CmdErr::NotSent(e)) | Err(CmdErr::Fatal(e)) => (m.log)(&format!("fin de série : 0x0b de clôture non abouti ({e}) — les verdicts déjà lus restent valables")),
+        }
+    }
+    (m.log)(&format!("MULTI-PASSES fin : {stop} ; {done} réponse(s) au 0x09, {refus} refus"));
+    Verdict::MatchPasses { imported, asked: n, done, lines, stop }
 }
 
 /// The token-less match pass proper (after the catacomb import, and for Bit2Match after the optional 0x71).
@@ -1280,63 +1595,17 @@ fn match_pass<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>, imported: usize
 /// 0x07, [0x28 unless `v.skip_28`], 0x09, 0x0b. Split from `match_pass` so the emitted frames can be tested without a sensor.
 pub fn match_emit(sep: &mut dyn Sep, log: &mut dyn FnMut(&str), imported: usize, image: &[u8], v: &sbio_gate::MatchVariant) -> Verdict {
     let image_bytes = image.len();
-    // 0x23 asyncCapture (empty) — begin the attempt.
-    if let Err(e) = sep_cmd(sep, log, sbio_gate::OP_ASYNC_CAPTURE, &[]) {
-        return Verdict::Stopped(format!("match 0x23 : {e}"));
-    }
-    // 0x06 _lastImageProcessingParams — TOKEN-LESS mais PEUPLÉ du contexte de session (matchFlags 0, firstImage 1,
-    // lastImageMatch 1, handle de session, userID 501) ; aucun bit ACM, total 0x97. `handle` = corrélation de session
-    // (le SEP le recopie dans la réponse 0x07 +0x44) : valeur vivante non secrète, ici fixée (à affiner si 0x07 échoue).
-    let handle: u64 = MATCH_SESSION_HANDLE;
-    let probe = sbio_gate::build_match_params_v(MATCH_UID, handle, v);
-    // Même porte que le noyau, avant toute écriture : la trame est EXACTEMENT celle de la variante déclarée, token-less.
-    if let Err(e) = sbio_gate::check_match_params_exact(&probe, MATCH_UID, v) {
-        return Verdict::Stopped(format!("match 0x06 : trame refusée avant envoi ({e})"));
-    }
-    if let Err(e) = sep_cmd(sep, log, sbio_gate::OP_IMG_PARAMS, &probe) {
-        return Verdict::Stopped(format!("match 0x06 (token-less peuplé) : {e}"));
-    }
-    // 0x65 — the LIVE finger image, relayed verbatim.
-    if let Err(e) = sep_cmd(sep, log, sbio_gate::OP_IMAGE, image) {
-        return Verdict::Stopped(format!("match 0x65 (relais image {image_bytes:#x} o) : {e}"));
-    }
-    // 0x07 image_processing_result_full — image traitée ? macOS GATE 0x09 sur ce résultat : +0x02 == 2 (imageForMatching)
-    // et +0x06/+0x07 == 01 01 (docs/match_0x191.md §4). Un 0x07 en erreur (réponse vide via tolérance 0xff) = NON
-    // exploitable → on N'ÉMET PAS 0x09 (macOS ne le ferait pas ; le forcer donne le faux 0x191).
-    let r07 = match sep_cmd(sep, log, sbio_gate::OP_IMG_RESULT, &[]) {
+    let PassRead { img_result, info } = match pass_to_verdict(sep, log, image, v, false) {
         Ok(r) => r,
-        Err(e) => return Verdict::Stopped(format!("match 0x07 : {e}")),
+        Err(e) => return Verdict::Stopped(e),
     };
-    let mode2 = r07.get(2) == Some(&2);
-    let usable_flag = r07.get(6..8) == Some(&[1, 1][..]);
-    let img_result = if r07.is_empty() {
-        "0x07 ERREUR (réponse vide / TAG 0xff) — image NON traitée par le SEP".to_string()
-    } else if mode2 || usable_flag {
-        format!("image EXPLOITABLE (0x07 {} o, +0x02={:?}, +0x06..={:02x?})", r07.len(), r07.get(2), r07.get(6..8))
-    } else {
-        format!("image NON exploitable (0x07 {} o, +0x02={:?}, +0x06..={:02x?})", r07.len(), r07.get(2), r07.get(6..8))
-    };
-    log(&format!("0x07 : {img_result}"));
-    if !(mode2 || usable_flag) {
-        // Ne PAS forcer 0x09 sur une image non exploitable (évite le faux verdict 0x191). On clôt proprement.
-        let _ = sep_cmd(sep, log, sbio_gate::OP_CANCEL, &[]);
+    let Some(info) = info else {
         return Verdict::MatchProbe {
             imported,
             image_bytes,
             img_result,
             verdict: "0x09 NON émis : le 0x07 n'a pas donné d'image exploitable (0x06 à peupler davantage, cf. match_0x191.md §5)".to_string(),
         };
-    }
-    // 0x28 cacheCaptureData (mk24 : dans la passe ; variante skip_28 : jamais émis, comme macOS 13.5).
-    if v.skip_28 {
-        log("0x28 : NON émis (variante skip_28)");
-    } else if let Err(e) = sep_cmd(sep, log, sbio_gate::OP_CACHE_CAPTURE, &[]) {
-        return Verdict::Stopped(format!("match 0x28 : {e}"));
-    }
-    // 0x09 handleMatch — THE VERDICT (match_info_t), émis SEULEMENT après un 0x07 exploitable.
-    let info = match sep_cmd(sep, log, sbio_gate::OP_HANDLE_MATCH, &[]) {
-        Ok(r) => r,
-        Err(e) => return Verdict::Stopped(format!("match 0x09 (verdict) : {e}")),
     };
     // Journal du verdict AVANT toute autre commande : longueur, uid à +0x00 seulement si match_info_t (0xca2 o), le
     // reste en longueur + sha256/8 (jamais le contenu). Le TAG du mot final est dans la ligne « SEP< mot final » ; une
@@ -1367,6 +1636,75 @@ pub fn match_emit(sep: &mut dyn Sep, log: &mut dyn FnMut(&str), imported: usize,
     Verdict::MatchProbe { imported, image_bytes, img_result, verdict }
 }
 
+/// Result of the SEP side of one pass up to the 0x09 reply. `info` = the raw 0x09 reply (None: the 0x07 gave no usable
+/// image, 0x09 was NOT sent and the pass was closed with 0x0b).
+pub struct PassRead {
+    pub img_result: String,
+    pub info: Option<Vec<u8>>,
+}
+
+/// 0x23, 0x06 (variant `v`), 0x65, 0x07, [0x28 unless `v.skip_28`], 0x09 — shared by the single pass (`match_emit`) and
+/// the mk28 pass loop. Err = fail-closed stop reason.
+fn pass_to_verdict(sep: &mut dyn Sep, log: &mut dyn FnMut(&str), image: &[u8], v: &sbio_gate::MatchVariant, redact09: bool) -> Result<PassRead, String> {
+    let image_bytes = image.len();
+    // 0x23 asyncCapture (empty) — begin the attempt.
+    if let Err(e) = sep_cmd(sep, log, sbio_gate::OP_ASYNC_CAPTURE, &[]) {
+        return Err(format!("match 0x23 : {e}"));
+    }
+    // 0x06 _lastImageProcessingParams — TOKEN-LESS mais PEUPLÉ du contexte de session (matchFlags 0, firstImage 1,
+    // lastImageMatch 1, handle de session, userID 501) ; aucun bit ACM, total 0x97. `handle` = corrélation de session
+    // (le SEP le recopie dans la réponse 0x07 +0x44) : valeur vivante non secrète, ici fixée (à affiner si 0x07 échoue).
+    let handle: u64 = MATCH_SESSION_HANDLE;
+    let probe = sbio_gate::build_match_params_v(MATCH_UID, handle, v);
+    // Même porte que le noyau, avant toute écriture : la trame est EXACTEMENT celle de la variante déclarée, token-less.
+    if let Err(e) = sbio_gate::check_match_params_exact(&probe, MATCH_UID, v) {
+        return Err(format!("match 0x06 : trame refusée avant envoi ({e})"));
+    }
+    if let Err(e) = sep_cmd(sep, log, sbio_gate::OP_IMG_PARAMS, &probe) {
+        return Err(format!("match 0x06 (token-less peuplé) : {e}"));
+    }
+    // 0x65 — the LIVE finger image, relayed verbatim.
+    if let Err(e) = sep_cmd(sep, log, sbio_gate::OP_IMAGE, image) {
+        return Err(format!("match 0x65 (relais image {image_bytes:#x} o) : {e}"));
+    }
+    // 0x07 image_processing_result_full — image traitée ? macOS GATE 0x09 sur ce résultat : +0x02 == 2 (imageForMatching)
+    // et +0x06/+0x07 == 01 01 (docs/match_0x191.md §4). Un 0x07 en erreur (réponse vide via tolérance 0xff) = NON
+    // exploitable → on N'ÉMET PAS 0x09 (macOS ne le ferait pas ; le forcer donne le faux 0x191).
+    let r07 = match sep_cmd(sep, log, sbio_gate::OP_IMG_RESULT, &[]) {
+        Ok(r) => r,
+        Err(e) => return Err(format!("match 0x07 : {e}")),
+    };
+    let mode2 = r07.get(2) == Some(&2);
+    let usable_flag = r07.get(6..8) == Some(&[1, 1][..]);
+    let img_result = if r07.is_empty() {
+        "0x07 ERREUR (réponse vide / TAG 0xff) — image NON traitée par le SEP".to_string()
+    } else if mode2 || usable_flag {
+        format!("image EXPLOITABLE (0x07 {} o, +0x02={:?}, +0x06..={:02x?})", r07.len(), r07.get(2), r07.get(6..8))
+    } else {
+        format!("image NON exploitable (0x07 {} o, +0x02={:?}, +0x06..={:02x?})", r07.len(), r07.get(2), r07.get(6..8))
+    };
+    log(&format!("0x07 : {img_result}"));
+    if !(mode2 || usable_flag) {
+        // Ne PAS forcer 0x09 sur une image non exploitable (évite le faux verdict 0x191). On clôt proprement.
+        let _ = sep_cmd(sep, log, sbio_gate::OP_CANCEL, &[]);
+        return Ok(PassRead { img_result, info: None });
+    }
+    // 0x28 cacheCaptureData (mk24 : dans la passe ; variante skip_28 : jamais émis, comme macOS 13.5).
+    if v.skip_28 {
+        log("0x28 : NON émis (variante skip_28)");
+    } else if let Err(e) = sep_cmd(sep, log, sbio_gate::OP_CACHE_CAPTURE, &[]) {
+        return Err(format!("match 0x28 : {e}"));
+    }
+    // 0x09 handleMatch — THE VERDICT (match_info_t), émis SEULEMENT après un 0x07 exploitable.
+    // mk28 (`redact09`) : la réponse n'apparaît dans le journal qu'en uid + longueur + sha256/8 (pas ses 16 premiers octets).
+    let r09 = if redact09 { sep_cmd_redacted(sep, log, sbio_gate::OP_HANDLE_MATCH, &[]) } else { sep_cmd(sep, log, sbio_gate::OP_HANDLE_MATCH, &[]) };
+    let info = match r09 {
+        Ok(r) => r,
+        Err(e) => return Err(format!("match 0x09 (verdict) : {e}")),
+    };
+    Ok(PassRead { img_result, info: Some(info) })
+}
+
 /// mk27: the optional 0x70 after the verdict. Asks the SEP for the current HRLB record (empty request), checks it
 /// (0x69 bytes, `HRLB`, version 1 = what the next boot's 0x71 accepts) and hands it to `Sep::keep_biolockout`. Returns
 /// ONE log line; never fails the run. The record is never printed (length + sha256 only).
@@ -1374,7 +1712,7 @@ pub fn save_biolockout_after(sep: &mut dyn Sep, log: &mut dyn FnMut(&str), verdi
     if verdict_was_error {
         log("0x70 : envoyé bien que le 0x09 ait rendu une erreur (TAG 0xff) — l'enregistrement HRLB courant reste utile au boot suivant");
     }
-    let rec = match sep_cmd(sep, log, sbio_gate::OP_SAVE_BIOLOCKOUT, &[]) {
+    let rec = match sep_cmd_redacted(sep, log, sbio_gate::OP_SAVE_BIOLOCKOUT, &[]) {
         Ok(r) => r,
         Err(e) => return format!("0x70 SaveBioLockoutRecord : ÉCHEC ({e}) — verdict 0x09 INCHANGÉ ; pas de biolockout_after"),
     };
@@ -1438,6 +1776,32 @@ pub fn run_v<S: Sensor>(
     biolockout: Option<&[u8]>,
     mv: &sbio_gate::MatchVariant,
 ) -> Verdict {
+    run_p(sep, m, upto, calib, imports, biolockout, mv, None)
+}
+
+/// mk28 — `run_v` plus the pass loop settings for `Upto::Bit2Match` (None = the single mk27 pass, unchanged).
+#[allow(clippy::too_many_arguments)]
+pub fn run_p<S: Sensor>(
+    sep: &mut dyn Sep,
+    m: &mut Mesa<'_, S>,
+    upto: Upto,
+    calib: Option<&[u8]>,
+    imports: &[Vec<u8>],
+    biolockout: Option<&[u8]>,
+    mv: &sbio_gate::MatchVariant,
+    cfg: Option<&PassCfg>,
+) -> Verdict {
+    if cfg.is_some() && upto != Upto::Bit2Match {
+        return Verdict::Stopped("--passes / --interpass : admis seulement avec --upto bit2-match".into());
+    }
+    if let Some(c) = cfg {
+        if c.passes == 0 || c.passes > sbio_gate::MATCH_PASSES_MAX || c.max_refus == 0 || c.max_refus > MAX_REFUS_CEIL {
+            return Verdict::Stopped(format!("--passes 1..{} et --max-refus 1..{MAX_REFUS_CEIL} attendus", sbio_gate::MATCH_PASSES_MAX));
+        }
+    }
+    if cfg.is_none() && mv.tail_macos {
+        return Verdict::Stopped("fin de passe macOS (bit6) sans boucle de passes".into());
+    }
     if upto != Upto::Bit2Match && *mv != sbio_gate::MatchVariant::default() {
         return Verdict::Stopped("variante de passe de match : admise seulement avec --upto bit2-match".into());
     }
@@ -1486,7 +1850,7 @@ pub fn run_v<S: Sensor>(
         return match_probe(sep, m, imports);
     }
     if upto == Upto::Bit2Match {
-        return bit2_match_v(sep, m, imports, biolockout, mv);
+        return bit2_match_p(sep, m, imports, biolockout, mv, cfg);
     }
     if let Upto::EnrollProbe(uid) = upto {
         return enroll_probe(sep, m, uid);
@@ -1508,7 +1872,9 @@ pub fn success(upto: Upto, v: &Verdict) -> bool {
         // Both catacomb blobs pushed and acked.
         Upto::ImportCatacomb => matches!(v, Verdict::CatacombImported { n } if *n == sbio_gate::CATACOMB_IMPORTS),
         // The match pass ran to the verdict (whatever it is: match, no-match — both are a successful measurement).
-        Upto::MatchProbe | Upto::Bit2Match => matches!(v, Verdict::MatchProbe { .. }),
+        Upto::MatchProbe => matches!(v, Verdict::MatchProbe { .. }),
+        // mk28: at least one pass reached a 0x09 reply.
+        Upto::Bit2Match => matches!(v, Verdict::MatchProbe { .. }) || matches!(v, Verdict::MatchPasses { done, .. } if *done >= 1),
     }
 }
 
@@ -1810,5 +2176,292 @@ mod catacomb_tests {
         assert_eq!(sbio_gate::catacomb_uid(&imports[0]).unwrap(), sbio_gate::CATACOMB_UID_NONE);
         assert_eq!(sbio_gate::catacomb_uid(&imports[1]).unwrap(), 0x1f5);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod multipass_tests {
+    use super::*;
+
+    /// Sensor model of `docs/multipass_plan.md` §4: idle → `0x40` → scanning (one poll) → image ready 0x7200 → read →
+    /// scanning again ; `0x41` → 0x10 for two polls then idle ; `0x30` → idle at once.
+    struct PoseSensor {
+        state: u8,
+        polls: u32,
+        t: u64,
+        frames: Vec<u8>,
+        stuck: bool,
+    }
+    impl PoseSensor {
+        fn new() -> Self {
+            PoseSensor { state: 0x00, polls: 0, t: 0, frames: Vec::new(), stuck: false }
+        }
+    }
+    impl Sensor for PoseSensor {
+        fn xfer(&mut self, tx: &[u8], rx: bool) -> Result<Vec<u8>, String> {
+            match tx[1] {
+                0x10 => {
+                    self.polls += 1;
+                    match self.state {
+                        0x11 if self.polls >= 2 => self.state = 0x07,
+                        0x10 if self.polls >= 3 && !self.stuck => self.state = 0x00,
+                        _ => {}
+                    }
+                    let mut r = vec![0u8; tx.len()];
+                    r[7..11].copy_from_slice(&[0x80, 0x20, 0x00, 0x10]);
+                    r[7 + 7] = self.state;
+                    if self.state == 0x07 {
+                        r[7 + 12] = 0x00;
+                        r[7 + 13] = 0x72;
+                    }
+                    Ok(r)
+                }
+                0x13 => {
+                    self.frames.push(0x13);
+                    self.state = 0x11;
+                    self.polls = 0;
+                    Ok(vec![0xa5; tx.len()])
+                }
+                op @ (0x40 | 0x41 | 0x30) => {
+                    self.frames.push(op);
+                    self.polls = 0;
+                    self.state = match op {
+                        0x40 => 0x11,
+                        0x41 => 0x10,
+                        _ => 0x00,
+                    };
+                    Ok(if rx { vec![0; tx.len()] } else { Vec::new() })
+                }
+                op => Err(format!("trame capteur inattendue {op:#04x}")),
+            }
+        }
+        fn power(&mut self, _on: bool) -> Result<(), String> {
+            Ok(())
+        }
+        fn ready(&mut self) -> Option<bool> {
+            None
+        }
+        fn sleep_ms(&mut self, ms: u64) {
+            self.t += ms;
+        }
+        fn now_ms(&mut self) -> u64 {
+            self.t += 1;
+            self.t
+        }
+    }
+
+    /// SEP model: one scripted verdict per 0x09 (Some(uid) = match_info_t, None = empty reply as after a TAG 0xff).
+    struct PassSep {
+        sent: Vec<u8>,
+        verdicts: Vec<Option<u32>>,
+        n09: usize,
+        n23: usize,
+        refuse_23_at: Option<usize>,
+        no_tag03: bool,
+        kept: u32,
+        lock: Option<u16>,
+    }
+    impl PassSep {
+        fn new(verdicts: Vec<Option<u32>>) -> Self {
+            PassSep { sent: Vec::new(), verdicts, n09: 0, n23: 0, refuse_23_at: None, no_tag03: false, kept: 0, lock: Some(0x0228) }
+        }
+    }
+    impl Sep for PassSep {
+        fn cmd(&mut self, op: u8, p: &[u8]) -> Result<Vec<u8>, String> {
+            self.cmd_x(op, p).map_err(|e| match e {
+                CmdErr::NotSent(e) | CmdErr::Fatal(e) => e,
+            })
+        }
+        fn cmd_x(&mut self, op: u8, _p: &[u8]) -> Result<Vec<u8>, CmdErr> {
+            if op == 0x23 {
+                self.n23 += 1;
+                if self.refuse_23_at == Some(self.n23) {
+                    return Err(CmdErr::NotSent("write : EPERM".into()));
+                }
+            }
+            if op == 0x21 && self.no_tag03 {
+                return Err(CmdErr::NotSent("write : EAGAIN".into()));
+            }
+            self.sent.push(op);
+            Ok(match op {
+                0x07 => {
+                    let mut r = vec![0u8; sbio_gate::IMG_RESULT_LEN];
+                    r[6] = 1;
+                    r[7] = 1;
+                    r
+                }
+                0x09 => {
+                    let v = self.verdicts[self.n09];
+                    self.n09 += 1;
+                    match v {
+                        None => Vec::new(),
+                        Some(uid) => {
+                            let mut r = vec![0u8; sbio_gate::MATCH_INFO_LEN];
+                            r[..4].copy_from_slice(&uid.to_le_bytes());
+                            if uid != sbio_gate::MATCH_NO_MATCH_UID {
+                                r[4..0x14].fill(0xc7);
+                                r[0x14..].fill(0x3d);
+                            }
+                            r
+                        }
+                    }
+                }
+                0x1f => vec![5, 5],
+                0x21 => vec![0x9e; 0xc8e],
+                0x70 => {
+                    let mut r = vec![0x77u8; sbio_gate::BIOLOCKOUT_LEN];
+                    r[..4].copy_from_slice(b"HRLB");
+                    r[4..8].copy_from_slice(&1u32.to_le_bytes());
+                    r
+                }
+                _ => Vec::new(),
+            })
+        }
+        fn keep_biolockout(&mut self, _rec: &[u8]) -> Result<String, String> {
+            self.kept += 1;
+            Ok("biolockout_after.bin".into())
+        }
+        fn last_lock(&self) -> Option<u16> {
+            self.lock
+        }
+    }
+
+    const PASS: [u8; 6] = [0x23, 0x06, 0x65, 0x07, 0x28, 0x09];
+
+    fn go(sep: &mut PassSep, sensor: &mut PoseSensor, bits: u32, cfg: &PassCfg) -> (Verdict, Vec<String>) {
+        let v = sbio_gate::MatchVariant::from_bits(bits).unwrap();
+        let mut lines: Vec<String> = Vec::new();
+        let verdict = {
+            let mut log = |s: &str| lines.push(s.to_string());
+            let mut m = Mesa { s: sensor, log: &mut log };
+            match_passes(sep, &mut m, 2, &v, cfg)
+        };
+        (verdict, lines)
+    }
+
+    fn cfg(passes: u32, max_refus: u32, stop: SensorStop) -> PassCfg {
+        PassCfg { passes, max_refus, stop, window_ms: 60_000 }
+    }
+
+    #[test]
+    fn three_matches_play_the_macos_tail_after_each_verdict_and_rearm_the_sensor() {
+        let mut sep = PassSep::new(vec![Some(MATCH_UID); 3]);
+        let mut sensor = PoseSensor::new();
+        let mac = sbio_gate::MV_PLAY_70 | sbio_gate::MV_TAIL_MACOS;
+        let (v, lines) = go(&mut sep, &mut sensor, mac, &cfg(3, 1, SensorStop::EndCapture41));
+        let one: Vec<u8> = PASS.iter().copied().chain([0x1f, 0x22, 0x0b, 0x70, 0x21]).collect();
+        assert_eq!(sep.sent, [one.clone(), one.clone(), one].concat());
+        // capteur : 0x40 + lecture par pose ; 0x41 entre deux poses seulement (pas après la dernière)
+        assert_eq!(sensor.frames, vec![0x40, 0x13, 0x41, 0x40, 0x13, 0x41, 0x40, 0x13]);
+        assert_eq!(sep.kept, 3); // un HRLB par passe, le dernier remplace
+        let Verdict::MatchPasses { asked: 3, done: 3, lines: pl, stop, .. } = &v else { panic!("{v:?}") };
+        assert_eq!(pl.len(), 3);
+        assert!(pl.iter().enumerate().all(|(i, l)| l.starts_with(&format!("PASSE {}/3 : doigt détecté", i + 1)) && l.contains("MATCH uid 0x1f5")));
+        assert!(stop.contains("3 passe(s) jouée(s)"));
+        assert!(success(Upto::Bit2Match, &v));
+        // ligne rouge : ni le match_info_t (c7…, 3d…), ni le HRLB (77…), ni la réponse du 0x21 (9e…) dans le journal
+        let all = lines.join("\n") + &v.line();
+        for secret in ["c7c7", "3d3d", "7777", "9e9e"] {
+            assert!(!all.contains(secret), "{secret} dans le journal");
+        }
+        assert_eq!(lines.iter().filter(|l| l.contains("pose le doigt")).count(), 3);
+        assert!(lines.iter().any(|l| l.starts_with("PASSE 2/3 0x09 réponse : 3234 o") && l.contains("sha256/8")));
+    }
+
+    #[test]
+    fn one_refusal_stops_the_series_and_closes_the_operation() {
+        let mut sep = PassSep::new(vec![Some(sbio_gate::MATCH_NO_MATCH_UID), Some(MATCH_UID)]);
+        let mut sensor = PoseSensor::new();
+        let mac = sbio_gate::MV_PLAY_70 | sbio_gate::MV_TAIL_MACOS;
+        let (v, _) = go(&mut sep, &mut sensor, mac, &cfg(3, 1, SensorStop::EndCapture41));
+        // refus : pas de 0x0b dans la fin de passe ; il clôt l'opération à la fin de la série
+        let want: Vec<u8> = PASS.iter().copied().chain([0x1f, 0x22, 0x70, 0x21, 0x0b]).collect();
+        assert_eq!(sep.sent, want);
+        assert_eq!(sensor.frames, vec![0x40, 0x13]); // aucun réarmement après le garde-fou
+        let Verdict::MatchPasses { done: 1, stop, lines, .. } = &v else { panic!("{v:?}") };
+        assert!(stop.contains("GARDE-FOU") && lines[0].contains("REFUS (uid 0xffffffff)"));
+    }
+
+    #[test]
+    fn two_refusals_allowed_retry_without_cancel_like_macos() {
+        let mut sep = PassSep::new(vec![Some(sbio_gate::MATCH_NO_MATCH_UID), Some(MATCH_UID)]);
+        let mut sensor = PoseSensor::new();
+        let mac = sbio_gate::MV_PLAY_70 | sbio_gate::MV_TAIL_MACOS;
+        let (v, _) = go(&mut sep, &mut sensor, mac, &cfg(2, 2, SensorStop::EndCapture41));
+        let want: Vec<u8> = PASS.iter().copied().chain([0x1f, 0x22, 0x70, 0x21]).chain(PASS).chain([0x1f, 0x22, 0x0b, 0x70, 0x21]).collect();
+        assert_eq!(sep.sent, want);
+        assert!(matches!(&v, Verdict::MatchPasses { done: 2, .. }));
+    }
+
+    #[test]
+    fn mk27_tail_and_stop_frame_0x30() {
+        let mut sep = PassSep::new(vec![Some(MATCH_UID); 2]);
+        let mut sensor = PoseSensor::new();
+        let (v, _) = go(&mut sep, &mut sensor, sbio_gate::MV_PLAY_70, &cfg(2, 1, SensorStop::Stop30));
+        let one: Vec<u8> = PASS.iter().copied().chain([0x0b, 0x70]).collect();
+        assert_eq!(sep.sent, [one.clone(), one].concat());
+        assert_eq!(sensor.frames, vec![0x40, 0x13, 0x30, 0x40, 0x13]);
+        assert!(matches!(&v, Verdict::MatchPasses { done: 2, .. }));
+    }
+
+    #[test]
+    fn no_tag03_skips_0x21_and_a_kernel_refusal_ends_the_series() {
+        let mut sep = PassSep::new(vec![Some(MATCH_UID); 3]);
+        sep.no_tag03 = true;
+        sep.refuse_23_at = Some(2);
+        let mut sensor = PoseSensor::new();
+        let mac = sbio_gate::MV_PLAY_70 | sbio_gate::MV_TAIL_MACOS;
+        let (v, lines) = go(&mut sep, &mut sensor, mac, &cfg(3, 1, SensorStop::EndCapture41));
+        let want: Vec<u8> = PASS.iter().copied().chain([0x1f, 0x22, 0x0b, 0x70]).collect();
+        assert_eq!(sep.sent, want); // ni 0x21 (pas de notif), ni rien après le refus du 2e 0x23
+        assert!(lines.iter().any(|l| l.starts_with("0x21 NON émis par le noyau")));
+        let Verdict::MatchPasses { done: 1, lines: pl, .. } = &v else { panic!("{v:?}") };
+        assert!(pl[1].contains("ARRÊT avant verdict") && pl[1].contains("0x23"));
+    }
+
+    #[test]
+    fn biolockout_lockstate_or_error_reply_or_stuck_sensor_stop_before_the_next_pose() {
+        let mac = sbio_gate::MV_PLAY_70 | sbio_gate::MV_TAIL_MACOS;
+        // lockState 0x0045 vu par sbiod : la passe 2 n'est pas tentée (aucun doigt demandé)
+        let mut sep = PassSep::new(vec![Some(MATCH_UID); 2]);
+        let mut sensor = PoseSensor::new();
+        sep.lock = Some(0x0045);
+        let (v, lines) = go(&mut sep, &mut sensor, mac, &cfg(2, 1, SensorStop::EndCapture41));
+        assert_eq!(lines.iter().filter(|l| l.contains("pose le doigt")).count(), 1);
+        assert!(matches!(&v, Verdict::MatchPasses { done: 1, stop, .. } if stop.contains("0x0045")));
+        // réponse vide au 0x09 (TAG 0xff) : fin de passe jouée, puis arrêt
+        let mut sep = PassSep::new(vec![None, Some(MATCH_UID)]);
+        let mut sensor = PoseSensor::new();
+        let (v, _) = go(&mut sep, &mut sensor, mac, &cfg(2, 1, SensorStop::EndCapture41));
+        assert_eq!(sep.n09, 1);
+        assert!(matches!(&v, Verdict::MatchPasses { stop, .. } if stop.contains("sans verdict")));
+        // capteur qui ne revient pas au repos : arrêt des passes, verdict de la passe 1 gardé
+        let mut sep = PassSep::new(vec![Some(MATCH_UID); 2]);
+        let mut sensor = PoseSensor::new();
+        sensor.stuck = true;
+        let (v, _) = go(&mut sep, &mut sensor, mac, &cfg(2, 1, SensorStop::EndCapture41));
+        assert_eq!(sep.n09, 1);
+        assert!(matches!(&v, Verdict::MatchPasses { done: 1, stop, .. } if stop.contains("pas revenu au repos")));
+    }
+
+    #[test]
+    fn run_p_refuses_bad_settings_before_anything_is_sent() {
+        let mut sep = PassSep::new(vec![]);
+        let mut sensor = PoseSensor::new();
+        let mut log = |_: &str| {};
+        let mut m = Mesa { s: &mut sensor, log: &mut log };
+        let mac = sbio_gate::MatchVariant::from_bits(sbio_gate::MV_TAIL_MACOS).unwrap();
+        for (upto, c, v) in [
+            (Upto::Bit2Match, Some(cfg(0, 1, SensorStop::Stop30)), mac),
+            (Upto::Bit2Match, Some(cfg(9, 1, SensorStop::Stop30)), mac),
+            (Upto::Bit2Match, Some(cfg(2, 0, SensorStop::Stop30)), mac),
+            (Upto::Bit2Match, Some(cfg(2, 5, SensorStop::Stop30)), mac),
+            (Upto::MatchProbe, Some(cfg(2, 1, SensorStop::Stop30)), sbio_gate::MatchVariant::default()),
+            (Upto::Bit2Match, None, mac),
+        ] {
+            let r = run_p(&mut sep, &mut m, upto, None, &[], None, &v, c.as_ref());
+            assert!(matches!(r, Verdict::Stopped(_)), "{r:?}");
+        }
+        assert!(sep.sent.is_empty());
     }
 }
