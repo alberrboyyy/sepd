@@ -1245,6 +1245,77 @@ pub fn sanitize_media_record(rec: &mut [u8]) {
     }
 }
 
+// --- J35 (allow_sks=26) : keybag natif créé AVEC le passcode de test, puis verify_secret 0x7c — verdicts -------------
+
+/// Noms des enregistrements 2..7 de J35 (après getcap et set_env), dans l'ordre du noyau.
+pub const J35_STEPS: [&str; 5] = ["create_keybag", "copy_keybag", "make_system_keybag", "change_lock_state", "verify_secret"];
+
+/// Lecture d'un enregistrement J35. Seuls le mot réponse (PARAM, TAG, TYPE) et le résumé caviardé du noyau sont lus ;
+/// jamais un octet de réponse. Rend (ligne, réponse appariée lue ?, PARAM 0 ou notif de déverrouillage ?).
+pub fn j35_step(idx: usize, rec: &[u8]) -> Result<(String, bool, bool), String> {
+    let name = J35_STEPS.get(idx).ok_or("rang J35 hors bornes")?;
+    let (kind, raw, snap) = sks_ipc::decode_outcome(rec).map_err(|e| format!("{name} : enregistrement illisible ({e:?})"))?;
+    let red = match sks_keybag::RedactedReply::decode(snap) {
+        Some(r) => format!(
+            " ; B12 CAVIARDÉE : longueur déclarée {:#x}, {:#x} o lus, {} non nuls, sha256[0..8] {}{}",
+            r.declared,
+            r.len,
+            r.nonzero,
+            hex(&r.sha8),
+            r.handle.map(|h| format!(", handle {h:#010x}")).unwrap_or_default()
+        ),
+        None if kind == sks_ipc::OUT_REPLIED => " ; B12 NON affichée (instantané non caviardé : pas un .ko J35 — octets ignorés)".into(),
+        None => String::new(),
+    };
+    Ok(match kind {
+        sks_ipc::OUT_NOT_SENT => (format!("J35 {name} : NON ENVOYÉ"), false, false),
+        sks_ipc::OUT_SILENCE => (format!("J35 {name} : SILENCE"), false, false),
+        sks_ipc::OUT_REPLIED => {
+            let w = Word::decode(raw);
+            if idx == 3 && sks_keybag::is_unlock_notif(&w) {
+                (format!("J35 {name} : DÉVERROUILLÉ (NOTIF < TAG 0x00, DATA {:#010x}){red}", w.data), true, true)
+            } else {
+                let rw = sks_keybag::reply_word(&w);
+                (format!("J35 {name} : TAG {:#04x} TYPE {:#04x} PARAM {} ({:#04x}){red}", w.tag, w.ty, rw.status, w.param), true, rw.status == 0 && w.tag & 0x80 != 0)
+            }
+        }
+        k => return Err(format!("{name} : type d'enregistrement inconnu {k}")),
+    })
+}
+
+/// Verdict J35 sur les 5 enregistrements keybag (create, copy, make_system, change_lock_state, verify_secret).
+/// rc 0 = le verify_secret a une réponse appariée LUE (quel que soit son PARAM : c'est la mesure) après une chaîne
+/// complète ; rc 1 = chaîne incomplète, silence ou non envoyé (incohérence → fail-closed, rien à conclure).
+pub fn j35_verdict(recs: &[u8]) -> Result<(String, i32), String> {
+    let mut s = String::new();
+    let mut ok = [false; 5];
+    let mut read = [false; 5];
+    for (i, okv) in ok.iter_mut().enumerate() {
+        let r = recs.get(sks_ipc::OUT_SIZE * i..sks_ipc::OUT_SIZE * (i + 1)).ok_or("enregistrements J35 trop courts")?;
+        let (line, rd, good) = j35_step(i, r)?;
+        let _ = writeln!(s, "{line}");
+        *okv = good;
+        read[i] = rd;
+    }
+    let chain_ok = ok[..4].iter().all(|&x| x);
+    let vs_word = recs.get(sks_ipc::OUT_SIZE * 4..sks_ipc::OUT_SIZE * 5).and_then(|r| sks_ipc::decode_outcome(r).ok()).map(|(_, raw, _)| raw);
+    let rc = if chain_ok && read[4] {
+        let st = vs_word.map(|r| i32::from(sks_keybag::reply_word(&Word::decode(r)).status));
+        let lecture = match st {
+            Some(0) => "PARAM 0 : le SEP RECONNAÎT le passcode donné au create_keybag (J21/J22 : secret ≠ blob1 → −5). Suite possible : 2e temps (verify_secret à credential puis 0x03), go Albert",
+            Some(-5) => "PARAM −5 : même refus que J21/J22 alors que secret = blob1 du create → le blob1 n'est pas (ou pas seul) le passcode vérifié ; voie « passcode à la création » close sur cette forme",
+            Some(-1) => "PARAM −1 : keybag introuvable pour verify_secret (macOS : −1 avant chargement du keybag) → handle/neg_uid à revoir, rien conclu sur le passcode",
+            _ => "PARAM inédit : à analyser (docs/native_keybag_passcode.md §5)",
+        };
+        let _ = writeln!(s, "J35 VERDICT : chaîne complète, verify_secret lu — {lecture}");
+        0
+    } else {
+        let _ = writeln!(s, "J35 VERDICT : chaîne INCOMPLÈTE ou verify_secret non lu (fail-closed) — rien à conclure sur le passcode");
+        1
+    };
+    Ok((s, rc))
+}
+
 // --- mk25 (allow_sks=25, match_variant bit4) : chaîne keybag de login rejouée — verdicts -----------------------------
 
 /// Verdict d'une trame de la chaîne keybag (`sks_keybag::KBC_*`). La réponse n'est jamais lue ici : PARAM + résumé.
@@ -1637,5 +1708,43 @@ mod tests {
         assert!(matches!(scrd_context_verdict(&encode_outcome(OUT_REPLIED, not_reply, &snap)).unwrap().0, ScrdContextVerdict::Error(_)));
         assert_eq!(scrd_context_verdict(&encode_outcome(OUT_SILENCE, 0, &[0; OUT_SNAP])).unwrap().0, ScrdContextVerdict::Silence);
         assert_eq!(scrd_context_verdict(&encode_outcome(OUT_NOT_SENT, 0, &[0; OUT_SNAP])).unwrap().0, ScrdContextVerdict::NotSent);
+    }
+
+    #[test]
+    fn j35_verdict_reads_word_and_redacted_summary_only() {
+        let mut body = [0u8; OUT_SNAP];
+        for (i, x) in body.iter_mut().enumerate() {
+            *x = 0xc3 ^ (i as u8).wrapping_mul(5); // stand-in reply bytes, NOT a key
+        }
+        body[0x58..0x5c].copy_from_slice(&1u32.to_le_bytes());
+        let red = |wh: bool| if wh { sks_keybag::redact_reply_with_handle(&body, 0x5c).encode() } else { sks_keybag::redact_reply(&body, 0x58).encode() };
+        let ckb = encode_outcome(OUT_REPLIED, Word::new(0x12, 0x81, 3, 0, 0x005c_0000).encode(), &red(true));
+        let copy = encode_outcome(OUT_REPLIED, Word::new(0x12, 0x82, 4, 0, 0x05dc_0000).encode(), &red(false));
+        let mskb = encode_outcome(OUT_REPLIED, Word::new(0x12, 0x8d, 5, 0, 0x0058_0001).encode(), &red(false));
+        let cls = encode_outcome(OUT_REPLIED, Word::new(0x12, 0x00, 1, 0, 0xffff_fc18).encode(), &red(false));
+        let chain = |vs: [u8; sks_ipc::OUT_SIZE]| [ckb, copy, mskb, cls, vs].concat();
+        // verify_secret PARAM 0 → rc 0, lecture « RECONNAÎT ».
+        let vs0 = encode_outcome(OUT_REPLIED, Word::new(0x12, 0xa1, 7, 0, 0x0060_0000).encode(), &red(false));
+        let (t, rc) = j35_verdict(&chain(vs0)).unwrap();
+        assert_eq!(rc, 0);
+        assert!(t.contains("RECONNAÎT") && t.contains("DÉVERROUILLÉ") && t.contains("handle 0x00000001"));
+        assert!(!t.contains(&hex(&body[..8])));
+        // −5 → rc 0 (mesure lue), lecture « même refus ».
+        let vs5 = encode_outcome(OUT_REPLIED, Word::new(0x12, 0xa1, 7, 0xfb, 0).encode(), &red(false));
+        let (t, rc) = j35_verdict(&chain(vs5)).unwrap();
+        assert_eq!(rc, 0);
+        assert!(t.contains("PARAM −5"));
+        // silence du verify_secret → rc 1.
+        let (t, rc) = j35_verdict(&chain(encode_outcome(OUT_SILENCE, 0, &[0; OUT_SNAP]))).unwrap();
+        assert_eq!(rc, 1);
+        assert!(t.contains("INCOMPLÈTE"));
+        // unlock non obtenu (réponse 0x84 PARAM ≠ 0 au lieu de la notif) → rc 1 même si verify_secret répond.
+        let cls_ko = encode_outcome(OUT_REPLIED, Word::new(0x12, 0x84, 6, 0xfb, 0).encode(), &red(false));
+        let (_, rc) = j35_verdict(&[ckb, copy, mskb, cls_ko, vs0].concat()).unwrap();
+        assert_eq!(rc, 1);
+        // instantané brut (mauvais .ko) : jamais affiché.
+        let raw_vs = encode_outcome(OUT_REPLIED, Word::new(0x12, 0xa1, 7, 0, 0x0060_0000).encode(), &body);
+        let (t, _) = j35_verdict(&chain(raw_vs)).unwrap();
+        assert!(t.contains("NON affichée") && !t.contains(&hex(&body[..8])));
     }
 }

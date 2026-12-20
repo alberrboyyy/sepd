@@ -54,6 +54,10 @@
 //!       kernel plugs it, re-digests). NO copy_keybag, NO make_system_keybag, NO change_lock_state, NO sensor/0x08.
 //!       --secret (exactly 6 bytes), --cred16 / --token (16 bytes). 5 records. exit 0 iff BOTH verdicts were READ
 //!       (a change_secret −13 skips verify_secret and is a coherent stop); exit 1 on an incoherent/silent/not-sent word.
+//!   sks_setenv run … --passcode-probe (J35, allow_sks=26) = the --enroll-nocs chain with create_keybag blob1 =
+//!       change_lock_state blob = verify_secret secret = the 6-byte TEST passcode J35PRB (fixed, kernel-pinned) and a
+//!       verify_secret WITHOUT credential (0x7c). [--uid N] [--handle-y N] only. 7 records, EP 0x12 replies redacted.
+//!       exit 0 iff the chain completed and the verify_secret reply was READ (its PARAM is the measurement); else 1.
 //! LKB (the J12 load_keybag userland values): REQUIRED --uuid HEX32 and --uid N. NOTE: the real load_keybag blob is a
 //!     serialized keybag (~0x678 bytes, reverse 2026-12-06), not a 16-byte uuid — this J12 frame is the old skeleton.
 //! CHAMPS: --clock monotonic|boottime|realtime (default monotonic) | --ts-us N ; --uniqueid N (default 0) ;
@@ -197,6 +201,11 @@ struct Opts {
     /// HANDLE create_keybag returned (the kernel plugs it, re-digests). exit 0 iff BOTH verdicts were READ (a −13 on
     /// change_secret skips verify_secret and is a coherent stop); exit 1 on an incoherent/silent/not-sent word.
     enroll_setpass: bool,
+    /// J35 (allow_sks=26, docs/native_keybag_passcode.md): EXACTLY the --enroll-nocs chain (identity + change_lock_state
+    /// unlock, NO change_secret), with the create_keybag blob1, the change_lock_state blob AND the verify_secret secret all
+    /// = the 6-byte TEST passcode `J35_PROBE_PASS` (pinned by the kernel; --account/--secret/--token/--unlock-handle are
+    /// refused), and the verify_secret WITHOUT credential (0x7c, VU 001179). 7 records, EP 0x12 replies redacted.
+    passcode_probe: bool,
     /// J29 (allow_sks=19): the native IMPORT of the REAL macOS keybag/escrow (sks_keybag_unlock.md §15). REPLAYS the
     /// captured body of `load_keybag` (0x03) then `fv_unwrap_vek` (0x41) read from `traces/` at RUNTIME (never embedded),
     /// rebuilding the IPC header and plugging the native handle. KEYSTORE ONLY (EP 0x12): NO sensor, NO 0x03, NO finger.
@@ -321,6 +330,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         enroll_roundtrip: false,
         enroll_probe: false,
         enroll_setpass: false,
+        passcode_probe: false,
         enroll_import: false,
         old_secret: None,
         gen_opt: 0,
@@ -383,6 +393,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--enroll-roundtrip" => o.enroll_roundtrip = true,
             "--enroll-probe" => o.enroll_probe = true,
             "--enroll-setpass" => o.enroll_setpass = true,
+            "--passcode-probe" => o.passcode_probe = true,
             "--enroll-import" => o.enroll_import = true,
             "--old-secret" => o.old_secret = Some(parse_hex(&val()?)?),
             "--gen-opt" => o.gen_opt = u32::try_from(num(&val()?)?).map_err(|_| "gen-opt > u32".to_string())?,
@@ -520,7 +531,23 @@ const IDENTITY_ACCOUNT: &[u8] = b"albert";
 const IDENTITY_UID: u32 = 1000;
 
 fn identity_account(o: &Opts) -> Vec<u8> {
+    // J35 : blob1 du create_keybag = blob du change_lock_state = le passcode de TEST (épinglé par le noyau au niveau 26).
+    if o.passcode_probe {
+        return proto_kb::J35_PROBE_PASS.to_vec();
+    }
     o.account.clone().unwrap_or_else(|| IDENTITY_ACCOUNT.to_vec())
+}
+/// J35: verify_secret WITHOUT credential (0x7c, VU 000576/001179/001723): secret = the test passcode (= create blob1),
+/// handle_y = the identity session (same as change_lock_state), neg_uid = the keybag handle.
+fn build_verify_secret_j35(o: &Opts) -> Result<Vec<u8>, String> {
+    let b = proto_kb::encode_verify_secret_nocred(
+        &keybag_fields(ts_us(o)?, o.uniqueid, identity_uid(o), o.cdhash),
+        identity_handle_y(o),
+        proto_kb::neg_uid(identity_uid(o)),
+        &proto_kb::J35_PROBE_PASS,
+    )
+    .map_err(|e| format!("verify_secret (J35, 0x7c) : {e}"))?;
+    Ok(b.to_vec())
 }
 /// uid → make_system neg_uid. Default 1000 (Albert's ALARM uid); `--uid` overrides.
 fn identity_uid(o: &Opts) -> u32 {
@@ -791,12 +818,16 @@ fn write_request(
 
 /// `run`: returns the exit code.
 fn run(o: &Opts) -> Result<i32, String> {
-    let n_other = [o.keybag, o.nulldkey, o.mskb, o.loadkeybag, o.sweep, o.identity, o.unlock, o.unlock_secret, o.acm_context, o.enroll, o.enroll_nocs, o.enroll_kcwrap, o.enroll_roundtrip, o.enroll_probe, o.enroll_setpass, o.enroll_import].iter().filter(|x| **x).count();
+    let n_other = [o.keybag, o.nulldkey, o.mskb, o.loadkeybag, o.sweep, o.identity, o.unlock, o.unlock_secret, o.acm_context, o.enroll, o.enroll_nocs, o.enroll_kcwrap, o.enroll_roundtrip, o.enroll_probe, o.enroll_setpass, o.enroll_import, o.passcode_probe].iter().filter(|x| **x).count();
     let n_modes = n_other + usize::from(o.mediakey_file.is_some());
     // allow_sks=23..25 : media-key (avec ou sans le 0x32) et/ou chaîne keybag → même disposition des enregistrements.
     let mk_level = o.mediakey_file.is_some() || !o.chain.is_empty();
     if n_modes > 1 {
         return Err("--keybag, --nulldkey, --mskb, --loadkeybag, --sweep, --identity, --unlock, --unlock-secret, --acm-context, --enroll, --enroll-nocs, --enroll-kcwrap, --enroll-roundtrip, --enroll-probe, --enroll-setpass, --enroll-import et --mediakey-file sont exclusifs".into());
+    }
+    // J35 (--passcode-probe): the test passcode is FIXED (kernel pin) — no value may be overridden.
+    if o.passcode_probe && (o.account.is_some() || o.secret.is_some() || o.token.is_some() || o.unlock_handle.is_some() || o.old_secret.is_some()) {
+        return Err("--passcode-probe : --account/--secret/--token/--unlock-handle/--old-secret interdits (passcode de test épinglé J35PRB, jamais un vrai mot de passe)".into());
     }
     // J21 (--enroll) / J22 (--enroll-nocs) / J27 (--enroll-setpass) present a FIXED 6-byte secret in verify_secret, so a supplied --secret must be exactly 6 bytes.
     if o.enroll || o.enroll_nocs || o.enroll_setpass {
@@ -809,7 +840,7 @@ fn run(o: &Opts) -> Result<i32, String> {
     // J19 (--unlock A1, --unlock-secret A2), J20-A (--acm-context), J21 (--enroll) and J22 (--enroll-nocs) all run the
     // SAME identity chain as --identity first; then add change_lock_state (A1) / change_secret+A1 (A2) / A2+scrd (J20-A) /
     // A2+verify_secret (J21) / A1+verify_secret (J22, NO change_secret).
-    let do_identity = o.identity || o.unlock || o.unlock_secret || o.acm_context || o.enroll || o.enroll_nocs || o.enroll_kcwrap || o.enroll_roundtrip || o.enroll_probe;
+    let do_identity = o.identity || o.unlock || o.unlock_secret || o.acm_context || o.enroll || o.enroll_nocs || o.enroll_kcwrap || o.enroll_roundtrip || o.enroll_probe || o.passcode_probe;
     // Fail fast: the required userland values must all be present BEFORE touching the device.
     if o.keybag {
         keybag_userland(o)?;
@@ -823,8 +854,11 @@ fn run(o: &Opts) -> Result<i32, String> {
         if o.unlock_secret {
             build_change_secret(o)?;
         }
-        if o.unlock || o.unlock_secret || o.acm_context {
+        if o.unlock || o.unlock_secret || o.acm_context || o.passcode_probe {
             build_change_lock_state(o)?;
+        }
+        if o.passcode_probe {
+            build_verify_secret_j35(o)?;
         }
     }
     // J27 (--enroll-setpass): minimal set-pass chain (create_keybag type=0 → change_secret → verify_secret). NOT part of
@@ -1133,12 +1167,12 @@ fn run(o: &Opts) -> Result<i32, String> {
     // 3sexies) J19 native unlock (--unlock A1, --unlock-secret A2): after the identity chain (only if make_system was
     //       marqué system, which the kernel enforces). A2 first posts a secret S (change_secret), then both A1/A2 emit a
     //       change_lock_state(target 0 = UNLOCK). Variable-length bodies written on the same /dev/sep_sks, lockstep.
-    if (o.unlock || o.unlock_secret || o.acm_context || o.enroll || o.enroll_nocs || o.enroll_kcwrap || o.enroll_roundtrip || o.enroll_probe) && se_accepted {
+    if (o.unlock || o.unlock_secret || o.acm_context || o.enroll || o.enroll_nocs || o.enroll_kcwrap || o.enroll_roundtrip || o.enroll_probe || o.passcode_probe) && se_accepted {
         log(&format!(
             "déverrouillage natif : keybag neg_uid {:#010x}, handle_y {:#018x}{}",
             proto_kb::neg_uid(identity_uid(o)),
             o.unlock_handle.unwrap_or_else(|| identity_handle_y(o)),
-            if o.enroll { format!(" ; J21 phase 1 : change_secret S {} o PUIS unlock PUIS verify_secret(token 16 o)", unlock_secret_bytes(o).len()) } else if o.enroll_nocs { " ; J22 : A1 unlock (SANS change_secret) PUIS verify_secret(token 16 o)".into() } else if o.enroll_kcwrap { " ; J24 : A1 unlock (SANS change_secret) PUIS kc_wrap(keyclass 7, bio 32 o constante)".into() } else if o.enroll_roundtrip { " ; J25 : A1 unlock (SANS change_secret) PUIS kc_wrap(keyclass 7, bio 32 o) PUIS kc_unwrap chaîné par le noyau".into() } else if o.unlock_secret { format!(" ; A2 : change_secret S {} o (blob#2) AVANT l'unlock", unlock_secret_bytes(o).len()) } else if o.acm_context { " ; J20-A : A1 (short name, sans secret) PUIS scrd ContextCreate".into() } else if o.enroll_probe { " ; J26 : A1 unlock (short name, SANS secret) — le 0x03 FIDÈLE est émis par sbiod sur EP 0x08 (moitié capteur)".into() } else { " ; A1 : short name seul, sans secret (replay VU 001769)".into() }
+            if o.passcode_probe { " ; J35 : create_keybag(blob1 = passcode de test) + A1 unlock (même 6 o) PUIS verify_secret 0x7c (même 6 o, SANS credential)".into() } else if o.enroll { format!(" ; J21 phase 1 : change_secret S {} o PUIS unlock PUIS verify_secret(token 16 o)", unlock_secret_bytes(o).len()) } else if o.enroll_nocs { " ; J22 : A1 unlock (SANS change_secret) PUIS verify_secret(token 16 o)".into() } else if o.enroll_kcwrap { " ; J24 : A1 unlock (SANS change_secret) PUIS kc_wrap(keyclass 7, bio 32 o constante)".into() } else if o.enroll_roundtrip { " ; J25 : A1 unlock (SANS change_secret) PUIS kc_wrap(keyclass 7, bio 32 o) PUIS kc_unwrap chaîné par le noyau".into() } else if o.unlock_secret { format!(" ; A2 : change_secret S {} o (blob#2) AVANT l'unlock", unlock_secret_bytes(o).len()) } else if o.acm_context { " ; J20-A : A1 (short name, sans secret) PUIS scrd ContextCreate".into() } else if o.enroll_probe { " ; J26 : A1 unlock (short name, SANS secret) — le 0x03 FIDÈLE est émis par sbiod sur EP 0x08 (moitié capteur)".into() } else { " ; A1 : short name seul, sans secret (replay VU 001769)".into() }
         ));
         // A2 and J21 post a secret S first (change_secret), so verify_secret can later present it. J22 (--enroll-nocs)
         // DELIBERATELY does NOT — it is level 13 minus change_secret, so the kernel never expects one.
@@ -1165,6 +1199,15 @@ fn run(o: &Opts) -> Result<i32, String> {
                 save(&o.out_dir, "sks_verify_secret_request.bin", &vs);
             }
         }
+        // J35: after the A1 unlock, ONE verify_secret WITHOUT credential whose secret = the create blob1 (test passcode).
+        if o.passcode_probe {
+            let vs_accepted = write_request(&mut f, &mut || build_verify_secret_j35(o), deadline, "verify_secret (J35)")?;
+            if vs_accepted {
+                let vs = build_verify_secret_j35(o)?;
+                log("verify_secret (J35) : 0x7c o, secret 6 o = passcode de test J35PRB (= blob1 du create_keybag), SANS credential");
+                save(&o.out_dir, "sks_j35_verify_secret_request.bin", &vs);
+            }
+        }
         // J24/J25: after the A1 unlock (NO change_secret), ONE kc_wrap sealing 32 constant bytes in keyclass 7. For J25
         // (--enroll-roundtrip) the kc_unwrap that follows is CHAINED BY THE KERNEL (no userland write), so the tool only
         // emits the kc_wrap here, exactly like J24.
@@ -1185,7 +1228,7 @@ fn run(o: &Opts) -> Result<i32, String> {
     // J20-A: --acm-context → 7 records (identity 5 + change_lock_state A1 + scrd ContextCreate).
     let records = if o.enroll || o.enroll_roundtrip {
         8
-    } else if o.unlock_secret || o.acm_context || o.enroll_nocs || o.enroll_kcwrap {
+    } else if o.unlock_secret || o.acm_context || o.enroll_nocs || o.enroll_kcwrap || o.passcode_probe {
         7
     } else if o.unlock || o.enroll_probe {
         6
@@ -1206,7 +1249,9 @@ fn run(o: &Opts) -> Result<i32, String> {
     let need = sks_ipc::OUT_SIZE * records;
     let mut rec = vec![0u8; need];
     let n = f.read(&mut rec).map_err(|e| format!("lecture du verdict : {e}"))?;
-    let outname = if o.enroll_setpass {
+    let outname = if o.passcode_probe {
+        "sks_j35_outcome.bin"
+    } else if o.enroll_setpass {
         "sks_setpass_outcome.bin"
     } else if o.enroll_import {
         "sks_import_outcome.bin"
@@ -1264,15 +1309,30 @@ fn run(o: &Opts) -> Result<i32, String> {
             }
         }
     }
+    // J35 : les 5 enregistrements keybag (create, copy, make_system, change_lock_state, verify_secret) ne gardent QUE le
+    // résumé caviardé du noyau (un instantané brut d'un mauvais .ko est mis à zéro) AVANT l'écriture disque.
+    if o.passcode_probe {
+        for i in 2..7 {
+            if n >= sks_ipc::OUT_SIZE * (i + 1) {
+                sks_setenv::sanitize_media_record(&mut rec[sks_ipc::OUT_SIZE * i..sks_ipc::OUT_SIZE * (i + 1)]);
+            }
+        }
+    }
     save(&o.out_dir, outname, &rec[..n]);
     if n < need {
-        let mode = if o.enroll_import { 19 } else if mk_level { 23 } else if o.enroll_setpass { 18 } else if o.enroll { 13 } else if o.enroll_nocs { 14 } else if o.enroll_kcwrap { 15 } else if o.enroll_roundtrip { 16 } else if o.enroll_probe { 17 } else if o.acm_context { 12 } else if o.unlock_secret { 11 } else if o.unlock { 10 } else if o.identity { 9 } else if o.keybag { 5 } else if o.loadkeybag { 7 } else if o.nulldkey { 4 } else if o.mskb { 6 } else { 3 };
+        let mode = if o.passcode_probe { 26 } else if o.enroll_import { 19 } else if mk_level { 23 } else if o.enroll_setpass { 18 } else if o.enroll { 13 } else if o.enroll_nocs { 14 } else if o.enroll_kcwrap { 15 } else if o.enroll_roundtrip { 16 } else if o.enroll_probe { 17 } else if o.acm_context { 12 } else if o.unlock_secret { 11 } else if o.unlock { 10 } else if o.identity { 9 } else if o.keybag { 5 } else if o.loadkeybag { 7 } else if o.nulldkey { 4 } else if o.mskb { 6 } else { 3 };
         return Err(format!("enregistrement trop court ({n} o < {need} o) : /dev/sep_sks n'est pas dans le bon mode (allow_sks={mode})"));
     }
     let (gcv, gcraw) = getcap_verdict(&rec[..sks_ipc::OUT_SIZE])?;
     let (sev, seraw, sesnap) = setenv_verdict(&rec[sks_ipc::OUT_SIZE..sks_ipc::OUT_SIZE * 2])?;
     print!("{}", describe_getcap_verdict(&gcv, gcraw));
     print!("{}", describe_setenv_verdict(&sev, seraw, &sesnap));
+    // J35 (--passcode-probe) : records 2..7 lus par `j35_verdict` (mot réponse + résumé caviardé seulement).
+    if o.passcode_probe {
+        let (txt, rc) = sks_setenv::j35_verdict(&rec[sks_ipc::OUT_SIZE * 2..sks_ipc::OUT_SIZE * 7])?;
+        print!("{txt}");
+        return Ok(rc);
+    }
     // J27 (--enroll-setpass): records 2..5 = create_keybag, change_secret (TYPE CS_TXN_J27=4), verify_secret (TYPE
     // VS_TXN_J27=5). exit 0 iff BOTH verdicts were READ (a −13 on change_secret skips verify_secret and is a coherent
     // stop: the create+change_secret verdicts are the decisive reading); exit 1 only on an incoherent/silent/not-sent word.
@@ -1611,6 +1671,29 @@ fn main() {
             }
             Ok(if matches!(sev, SetenvVerdict::Accepted(_)) { 0 } else { 1 })
         }),
+        // J35 : contrôle HORS LIGNE des trames que --passcode-probe écrira (create_keybag, change_lock_state,
+        // verify_secret 0x7c) à travers les MÊMES portes que le noyau au niveau 26 (forme + épinglage + cohérence).
+        // N'ouvre aucun périphérique, n'écrit rien.
+        "check-j35" => (|| -> Result<i32, String> {
+            if !o.passcode_probe || o.account.is_some() || o.secret.is_some() || o.token.is_some() || o.unlock_handle.is_some() {
+                return Err("check-j35 : --passcode-probe requis ; --account/--secret/--token/--unlock-handle interdits".into());
+            }
+            let p = &o;
+            let ckb = build_createkeybag_identity(p)?;
+            let c = proto_kb::check_createkeybag(&ckb).map_err(|e| format!("create_keybag : {e}"))?;
+            proto_kb::j35_pin("create_keybag blob1", &c.account[..c.account_len]).map_err(|e| e.to_string())?;
+            let cls = build_change_lock_state(p)?;
+            let l = proto_kb::check_change_lock_state(&cls).map_err(|e| format!("change_lock_state : {e}"))?;
+            proto_kb::j35_pin("change_lock_state blob", &l.account[..l.account_len]).map_err(|e| e.to_string())?;
+            let vs = build_verify_secret_j35(p)?;
+            let v = proto_kb::check_verify_secret_nocred(&vs).map_err(|e| format!("verify_secret 0x7c : {e}"))?;
+            proto_kb::check_j35_vs_against_cls(&l, &v).map_err(|e| e.to_string())?;
+            for (name, b) in [("create_keybag", &ckb[..]), ("change_lock_state", &cls[..]), ("verify_secret", &vs[..])] {
+                println!("J35 {name} : {:#x} o, porte noyau niveau 26 OK, sha256[0..8] du corps @0x54.. {}", b.len(), sks_setenv::hex(&sep_proto::hash::sha256(&b[0x54..])[..8]));
+            }
+            println!("J35 : uid {} (neg_uid {:#010x}), handle_y {:#x}, passcode de test {} o épinglé dans les 3 trames", identity_uid(p), proto_kb::neg_uid(identity_uid(p)), identity_handle_y(p), proto_kb::J35_PROBE_PASS.len());
+            Ok(0)
+        })(),
         "run" => run(&o),
         x => Err(format!("commande inconnue : {x}")),
     };

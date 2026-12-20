@@ -5230,3 +5230,25 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
   (match_passes > 1), par un budget VIVANT noyau = 8 + 4 × passes ouvertes (`xart_gate::save_budget_live`) ;
   MATCH_PASSES_MAX 20 → 10 000 ; sepd serve sans plafond propre (le noyau fait foi). .ko 73fe65bd, sepd c90577e9.
   JAMAIS VU : > 37 SAVE acquittés dans un même boot.
+
+## 2026-12-20 — keepass_sep_plan (analyste, lecture seule, Opus 5.5)
+- Traces : ENR `20261206-012002` L7583-8115, C11 `20261108-025802` L1496-2018 ; natif mk29 kernel.log l.582-776.
+- VU (2 captures) : verrouillage macOS = `0x18` len 0x74 (+0x64=1, +0x68=1) → `0x0209`, puis `0x2f handle_timer_fire`
+  → `< 0x12 TAG 0x01` ×3 ; doigt bon → `< 0x12 TAG 0x00` ×3 SANS requête AP 0x12, avant la réponse 0x09 → `0x0208`.
+- VU : classes kc_wrap/kc_unwrap macOS = {6,7,8,10,11} (+13 sur handle −1) ; kc_wrap −502 classes 7/10 → PARAM 0xfe
+  avant le 1er login du compte neuf (ENR L2986/L2990).
+- DÉDUIT : piste « classe évincée + unlock par match » murée tant que le keybag 501 s'ouvre sans secret au boot
+  (root reboote et rejoue la chaîne). Expérience qui tranche définitif/X1 : E1 (kc_wrap classe 6/7 sur −501). Détail :
+  `docs/keepass_sep_plan.md`.
+
+## 2026-12-20 — J35 préparé : keybag natif créé AVEC passcode de test + verify_secret (driver, hors matériel, Opus 5.5)
+- Trace ENR `20261206-012002` (OOL EP 0x12, égalités d'octets seulement, valeur jamais affichée) : le blob de 6 o est
+  IDENTIQUE dans create_keybag 001759 (blob1), change_lock_state 001769, device_state_transition 000600 (keybag −501)
+  et les 4 verify_secret (000576, 001179, 001723 = forme 0x7c SANS credential ; 003319 = 0x8c). 001179 → PARAM 0 ;
+  000576/001723 → −1, émis avant que le keybag visé existe. VU.
+- Nos runs (requêtes sauvegardées) : J22 create/unlock « albert » mais verify_secret secret ≠ blob1 → −5 ; J27/J28
+  change_secret ancien ≠ blob1 → −13. La forme « secret = blob1 du create » n'a JAMAIS été envoyée. VU.
+- DÉDUIT : le blob de 6 o n'est pas un short name (identique sur deux comptes) ; QUESTION ALBERT dans
+  `docs/native_keybag_passcode.md` §1.
+- Code : `allow_sks=26` (sep_native, .ko 05e93db5) + `sks_setenv run --passcode-probe` / `check-j35` (25643be5) ;
+  `pending/j35_native_keybag_passcode.sh` (selftest OK, store de production jamais servi : copie + save_ack=0). JAMAIS LANCÉ.
