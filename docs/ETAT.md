@@ -1,4 +1,4 @@
-# ÉTAT ACTUEL — 🎯 PREMIER MATCH TOUCH ID NATIF obtenu (2026-12-20 01:41)
+# ÉTAT ACTUEL — 🎯 MATCH TOUCH ID NATIF reproductible (2026-12-20 : 01:41 ✓, 01:54 autre doigt ✗, 02:03 ✓)
 
 Session fraîche : lire ceci + le tail de `docs/journal.md` (2026-12-20) + `docs/xart_ack_match_plan.md`. Les sections
 plus bas sont l'historique de la nuit (elles restent vraies mais ne sont plus « à faire »).
@@ -10,21 +10,23 @@ match_info_t 0xca2, uid 0x1f5** → `0x70` → nouveau HRLB. 5 SAVE reçus/acqui
 Le « code 1 » était : uid non déverrouillé depuis le boot (bit lockState 0x0200).
 
 ## L'époque a AVANCÉ — ne pas se tromper de store
-- **Store valable = `state/store-linux-20261220-015441`** (scellé, sha f5b8376c… ; contient `biolockout_after.bin` 6cbf26de).
-  Copie sur le PC : `~/mac-dfu/alarm-extras-20261220/state/` (vérifiée). Chaque run en crée un nouveau : toujours repartir
-  du DERNIER, et le copier sur le PC aussitôt. `store-linux-20261220-014104` et `state/store-bhv` sont périmés.
+- **Store valable = `state/store-linux-20261220-020333`** (scellé, sha aa1d3f9c… ; `biolockout_after.bin` 4f89df17).
+  Chaque run en crée un nouveau : toujours repartir du DERNIER et le copier aussitôt sur le PC
+  (`~/mac-dfu/alarm-extras-20261220/state/`). Les précédents (…-014104, …-015441) et `state/store-bhv` sont périmés.
 - **macOS et l'hyperviseur sont probablement désynchronisés** (non testé). Les retrouver = DFU (`docs/dfu.md`).
-- Run suivant (après reboot) : `sudo env FROM_STORE=/home/albert/Desktop/sep-touchid/state/store-linux-20261220-015441 pending/mk27_save_ack_match_go.sh`
+- Run suivant (après reboot) : `sudo env FROM_STORE=/home/albert/Desktop/sep-touchid/state/store-linux-20261220-020333 pending/mk27_save_ack_match_go.sh`
 
-## Run 2 (01:54, depuis le store Linux) : chaîne reproduite + contre-épreuve réussie
-Tout repasse sur l'époque avancée (0x71 avec le HRLB du 0x70 précédent, chaîne keybag capturée, 5 SAVE, verdict).
-Albert avait posé un AUTRE doigt : verdict `uid 0xffffffff` = attendu. Doigt enrôlé → 0x1f5, autre doigt → 0xffffffff.
-1 refus au compteur biométrique (5 refus consécutifs ⇒ verrouillage, non déverrouillable sans macOS à ce jour).
+## Bilan des 3 runs acquittés (3 boots consécutifs, époques chaînées)
+| Run | Source | Doigt | Verdict 0x09 |
+|---|---|---|---|
+| 01:41 | store-bhv (macOS) | enrôlé | uid 0x1f5 |
+| 01:54 | store-linux-014104 | autre doigt (exprès) | uid 0xffffffff |
+| 02:03 | store-linux-015441 | enrôlé | uid 0x1f5 |
+La catacombe macOS, les corps keybag capturés et le HRLB rendu par 0x70 tiennent d'un boot à l'autre. Compteur
+d'échecs : 1 refus à 01:54, puis un match (remise à zéro non vérifiable : HRLB opaque). Éviter les mauvais doigts.
 
 ## Prochaines expériences (ordre conseillé)
-1. **Refaire un match positif depuis le store Linux** : bon doigt, posé APRÈS le message « POSE LE DOIGT » (pas avant).
-   Si positif : la reproductibilité complète est acquise. Si négatif encore : suspecter la catacombe (gabarit mis à jour
-   après le 1er match → il faudrait SaveCatacomb 0x6c). Script éprouvé → re-run (root = Albert).
+1. FAIT (02:03) : match positif reproduit depuis un store Linux. Version à marquer : v0.1.0 (proposée).
 2. **Contre-épreuve mauvais doigt** : attendu uid 0xffffffff. Une ou deux poses au plus (5 refus ⇒ verrouillage bio 0x0045).
 3. Réduire la séquence au strict nécessaire (0x32 est facultatif ; tester sans), puis penser intégration (démon,
    fprintd/PAM). L'enrôlement d'un doigt reste dépendant de macOS (mur 0x03/ACM).
