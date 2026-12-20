@@ -7410,6 +7410,9 @@ mod drv {
             }
             core.relay.reply = Some(t.last);
             core.relay.reply_kind = if t.bio { KIND_BIO_REPLY } else { KIND_REPLY };
+            // mk30 : un lecteur peut déjà dormir dans read_iter (fil de lecture permanent de sepd serve) : le réveiller,
+            // sinon la réponse reste en attente (run 03:54, réponse du 0x65 jamais lue).
+            self.cv.notify_all();
             dev_info!(
                 self.dev,
                 "sbio relais : {} ({:#04x}) terminé, réponse {} o en {} fragment(s), tête {:02x?}\n",
