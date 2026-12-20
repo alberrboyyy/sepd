@@ -1193,6 +1193,118 @@ pub fn is_verify_secret_reply(w: &Word, txn: u8) -> bool {
     w.ep == EP_SKS && w.tag & 0x80 != 0 && w.ty == txn
 }
 
+// --- J35 (allow_sks=26) : verify_secret SANS credential (corps 0x7c), secret = blob1 du create_keybag -------------
+// Forme VU (`docs/native_keybag_passcode.md` §2) : trace 20261206-012002, requêtes 000576/001179 (keybag −501) et
+// 001723 (−502), DATA 0x007c0000 : op 1 @0x54, u64 @0x58, handle keybag u32 @0x60, {len 6, 6 o} @0x64/0x68 (bourrage
+// 2 o nul), {len 0} @0x70 (aucun credential), u64 nul @0x74 → 0x7c. Dans ces trois requêtes ET dans le 0x8c
+// d'enrôlement (003319), le blob#1 est OCTET POUR OCTET le blob1 du create_keybag (001759) et le blob du
+// change_lock_state (001769) : même valeur de 6 o. 001179 rend PARAM 0 ; 000576/001723, émises AVANT que le keybag
+// visé soit chargé/créé, rendent PARAM 0xff (−1). Nos runs J21/J22 ont envoyé un secret DIFFÉRENT du blob1 du
+// create (−5) : la forme « secret = blob1 du create » n'a JAMAIS été envoyée nativement.
+
+/// Passcode de TEST de J35, épinglé par le noyau : c'est la SEULE valeur que le niveau 26 laisse passer dans le blob1
+/// du create_keybag, le blob du change_lock_state et le secret du verify_secret. Jamais un vrai mot de passe.
+pub const J35_PROBE_PASS: [u8; VS_SECRET_LEN] = *b"J35PRB";
+/// Longueur du verify_secret sans credential (VU 000576/001179/001723) et son DATA.
+pub const VS_NC_LEN: usize = 0x7c;
+pub const VS_NC_DATA: u32 = (VS_NC_LEN as u32) << 16;
+/// u64 de queue (nul, VU) qui ferme la trame sans credential.
+pub const OFF_VS_NC_TAIL: usize = 0x74;
+
+const _: () = assert!(OFF_VS_B2LEN + 4 == OFF_VS_NC_TAIL);
+const _: () = assert!(OFF_VS_NC_TAIL + 8 == VS_NC_LEN);
+
+/// Mot de requête du verify_secret sans credential (DATA 0x007c0000) pour un compteur de transaction donné.
+pub const fn verify_secret_nc_word(txn: u8) -> Word {
+    Word::new(EP_SKS, OP_VERIFY_SECRET, txn, 0, VS_NC_DATA)
+}
+
+/// Construit le verify_secret 0x7c (aucun credential). `secret` = 6 o. Condensé v2 en dernier.
+pub fn encode_verify_secret_nocred(f: &KeybagFields, handle_y: u64, neg_uid: u32, secret: &[u8]) -> Result<[u8; VS_NC_LEN]> {
+    if secret.len() != VS_SECRET_LEN {
+        return Err(Error::OutOfRange("verify_secret (0x7c) secret length (want 6)", secret.len() as u64));
+    }
+    let mut b = [0u8; VS_NC_LEN];
+    write_header(&mut b, f);
+    b[OFF_VS_OP..OFF_VS_OP + 4].copy_from_slice(&VS_OP.to_le_bytes());
+    b[OFF_VS_HANDLE_Y..OFF_VS_HANDLE_Y + 8].copy_from_slice(&handle_y.to_le_bytes());
+    b[OFF_VS_NEGUID..OFF_VS_NEGUID + 4].copy_from_slice(&neg_uid.to_le_bytes());
+    b[OFF_VS_B1LEN..OFF_VS_B1LEN + 4].copy_from_slice(&(VS_SECRET_LEN as u32).to_le_bytes());
+    b[OFF_VS_SECRET..OFF_VS_SECRET + VS_SECRET_LEN].copy_from_slice(secret);
+    // bourrage 0x6e..0x70, blob#2 len @0x70 = 0, u64 @0x74 = 0 : laissés à zéro.
+    let d = frame_digest(&b, HDR_VERSION_V2, OFF_STATE, VS_NC_LEN).unwrap_or([0; DIGEST_LEN]);
+    b[OFF_DIGEST..OFF_DIGEST + DIGEST_LEN].copy_from_slice(&d);
+    Ok(b)
+}
+
+/// Ce que la porte relit d'un verify_secret 0x7c (journal + épinglage J35).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VerifySecretNcReq {
+    pub fields: KeybagFields,
+    pub handle_y: u64,
+    pub neg_uid: u32,
+    pub secret: [u8; VS_SECRET_LEN],
+}
+
+/// Porte sur les 0x7c o : longueur exacte, constantes d'en-tête, op 1, blob#1 len 6, bourrage nul, blob#2 len 0,
+/// u64 de queue nul, condensé v2, forme du cdhash. Libres ici : handle_y, neg_uid, octets du secret (le niveau 26
+/// épingle le secret à part, `j35_pin`).
+pub fn check_verify_secret_nocred(b: &[u8]) -> Result<VerifySecretNcReq> {
+    if b.len() != VS_NC_LEN {
+        return Err(Error::OutOfRange("verify_secret (0x7c) request length", b.len() as u64));
+    }
+    check_header_constants(b)?;
+    if le32(b, OFF_VS_OP)? != VS_OP {
+        return Err(Error::OutOfRange("verify_secret (0x7c) op field (0x54) != 1", u64::from(le32(b, OFF_VS_OP)?)));
+    }
+    if le32(b, OFF_VS_B1LEN)? != VS_SECRET_LEN as u32 {
+        return Err(Error::OutOfRange("verify_secret (0x7c) blob#1 len (0x64) != 6", u64::from(le32(b, OFF_VS_B1LEN)?)));
+    }
+    if b[OFF_VS_SECRET + VS_SECRET_LEN..OFF_VS_B2LEN].iter().any(|&x| x != 0) {
+        return Err(Error::Unexpected("verify_secret (0x7c) padding 0x6e..0x70 != 0"));
+    }
+    if le32(b, OFF_VS_B2LEN)? != 0 {
+        return Err(Error::OutOfRange("verify_secret (0x7c) blob#2 len (0x70) != 0 (no credential)", u64::from(le32(b, OFF_VS_B2LEN)?)));
+    }
+    if b[OFF_VS_NC_TAIL..VS_NC_LEN].iter().any(|&x| x != 0) {
+        return Err(Error::Unexpected("verify_secret (0x7c) tail u64 (0x74) != 0"));
+    }
+    let d = frame_digest(b, HDR_VERSION_V2, OFF_STATE, VS_NC_LEN)?;
+    if b[OFF_DIGEST..OFF_DIGEST + DIGEST_LEN] != d {
+        return Err(Error::Unexpected("verify_secret (0x7c) digest (0x04) != SHA-256/16 of the v2 base"));
+    }
+    let fields = KeybagFields { ts_us: le64(b, OFF_TS)?, uniqueid: le64(b, OFF_UNIQUEID)?, uid: le32(b, OFF_UID)?, cdhash: read_cdhash(b) };
+    if cdhash_kind(&fields.header()) == CdhashKind::Other {
+        return Err(Error::Unexpected("verify_secret (0x7c) cdhash (0x38) neither zeros nor SHA-1 of the unique id"));
+    }
+    let mut secret = [0u8; VS_SECRET_LEN];
+    secret.copy_from_slice(&b[OFF_VS_SECRET..OFF_VS_SECRET + VS_SECRET_LEN]);
+    Ok(VerifySecretNcReq { fields, handle_y: le64(b, OFF_VS_HANDLE_Y)?, neg_uid: le32(b, OFF_VS_NEGUID)?, secret })
+}
+
+/// Épinglage J35 : `bytes` doit être EXACTEMENT le passcode de test (`J35_PROBE_PASS`). Appliqué par le noyau au blob1
+/// du create_keybag, au blob du change_lock_state et au secret du verify_secret 0x7c.
+pub fn j35_pin(what: &'static str, bytes: &[u8]) -> Result<()> {
+    if bytes != J35_PROBE_PASS {
+        return Err(Error::Unexpected(what));
+    }
+    Ok(())
+}
+
+/// Porte de COHÉRENCE J35 (le verify_secret vise le keybag déverrouillé, même session) : neg_uid et handle_y du
+/// verify_secret = ceux du change_lock_state accepté, et le secret = le passcode de test.
+pub fn check_j35_vs_against_cls(cls: &ChangeLockStateReq, vs: &VerifySecretNcReq) -> Result<()> {
+    j35_pin("J35 : secret du verify_secret != passcode de test J35PRB", &vs.secret)?;
+    j35_pin("J35 : blob du change_lock_state != passcode de test J35PRB", &cls.account[..cls.account_len])?;
+    if vs.neg_uid != cls.neg_uid {
+        return Err(Error::OutOfRange("J35 : neg_uid du verify_secret != celui du change_lock_state", u64::from(vs.neg_uid)));
+    }
+    if vs.handle_y != cls.handle_y {
+        return Err(Error::OutOfRange("J35 : handle_y du verify_secret != celui du change_lock_state", vs.handle_y));
+    }
+    Ok(())
+}
+
 // --- kc_wrap (TAG fil 0x08) — J24 : scelle 32 o de matière bio en keyclass 7 sur NOTRE keybag natif déverrouillé ------
 // Grille VU trace enroll fen.04 (`sks_keybag_unlock.md` §10.2/§10.9, corps après l'en-tête IPC v2 0x54) : état/op u32
 // @0x54 = 0, session u64 @0x58, handle(keybag) u32 @0x60 = neg_uid, keyclass u32 @0x64 = 0x07 (constante sur les 27
@@ -2699,6 +2811,56 @@ mod tests {
         // secret/credential bytes are free: a different pair (re-digested) is accepted.
         let other = encode_verify_secret(&f, EX_HANDLE64, 0xffff_fc18, b"abcdef", &[0u8; 16]).unwrap();
         assert_eq!(&check_verify_secret(&other).unwrap().secret[..], b"abcdef");
+    }
+
+    #[test]
+    fn j35_verify_secret_nocred_layout_pin_and_coherence() {
+        // VU 000576/001179/001723 : DATA 0x007c0000, op 1, u64 @0x58, handle @0x60, {6, 6 o} @0x64, {0} @0x70, u64 0 @0x74.
+        assert_eq!(VS_NC_LEN, 0x7c);
+        assert_eq!(verify_secret_nc_word(VS_TXN_NO_CS), Word::new(0x12, 0x21, 7, 0x00, 0x007c_0000));
+        assert_eq!(&J35_PROBE_PASS, b"J35PRB");
+        let f = fields();
+        let b = encode_verify_secret_nocred(&f, 1, 0xffff_fc18, &J35_PROBE_PASS).unwrap();
+        assert_eq!(le32(&b, 0x54).unwrap(), 1);
+        assert_eq!(le64(&b, 0x58).unwrap(), 1);
+        assert_eq!(le32(&b, 0x60).unwrap(), 0xffff_fc18);
+        assert_eq!(le32(&b, 0x64).unwrap(), 6);
+        assert_eq!(&b[0x68..0x6e], &J35_PROBE_PASS);
+        assert_eq!(&b[0x6e..0x7c], &[0u8; 14]); // bourrage, blob#2 len 0, u64 de queue
+        assert_eq!(&b[0x04..0x14], &sha256(&b[0x14..0x7c])[..16]);
+        let r = check_verify_secret_nocred(&b).unwrap();
+        assert_eq!((r.handle_y, r.neg_uid, r.secret), (1, 0xffff_fc18, J35_PROBE_PASS));
+        // La porte 0x8c refuse la trame 0x7c et inversement.
+        assert!(check_verify_secret(&b).is_err());
+        let b8c = encode_verify_secret(&f, 1, 0xffff_fc18, &J35_PROBE_PASS, &[0u8; 16]).unwrap();
+        assert!(check_verify_secret_nocred(&b8c).is_err());
+        // Mutations refusées : en-tête, op, len blob#1, bourrage, len blob#2 (un credential), queue, condensé.
+        for &o in &[0x00usize, 0x14, 0x54, 0x64, 0x6e, 0x70, 0x74, 0x78, 0x04] {
+            let mut bad = b.to_vec();
+            bad[o] ^= 0x01;
+            assert!(check_verify_secret_nocred(&bad).is_err(), "vs7c offset {o:#x}");
+        }
+        assert!(encode_verify_secret_nocred(&f, 1, 0, b"J35PR").is_err());
+        // Épinglage : seule la valeur de test passe.
+        assert!(j35_pin("x", &J35_PROBE_PASS).is_ok());
+        assert!(j35_pin("x", b"J35PRC").is_err());
+        assert!(j35_pin("x", b"J35PRB\0").is_err());
+        assert!(j35_pin("x", b"albert").is_err());
+        // Cohérence avec le change_lock_state accepté (même neg_uid, même handle_y, blob = passcode de test).
+        let cls_b = encode_change_lock_state(&f, 1, 0xffff_fc18, &J35_PROBE_PASS).unwrap();
+        let cls = check_change_lock_state(&cls_b).unwrap();
+        assert!(check_j35_vs_against_cls(&cls, &r).is_ok());
+        let other_uid = check_verify_secret_nocred(&encode_verify_secret_nocred(&f, 1, 0xffff_fe0a, &J35_PROBE_PASS).unwrap()).unwrap();
+        assert!(check_j35_vs_against_cls(&cls, &other_uid).is_err());
+        let other_hy = check_verify_secret_nocred(&encode_verify_secret_nocred(&f, 2, 0xffff_fc18, &J35_PROBE_PASS).unwrap()).unwrap();
+        assert!(check_j35_vs_against_cls(&cls, &other_hy).is_err());
+        let wrong = check_verify_secret_nocred(&encode_verify_secret_nocred(&f, 1, 0xffff_fc18, b"j314S!").unwrap()).unwrap();
+        assert!(check_j35_vs_against_cls(&cls, &wrong).is_err());
+        let cls_alb = check_change_lock_state(&encode_change_lock_state(&f, 1, 0xffff_fc18, b"albert").unwrap()).unwrap();
+        assert!(check_j35_vs_against_cls(&cls_alb, &r).is_err());
+        // Le create_keybag porte la même valeur en blob1 (épinglée par le noyau au niveau 26).
+        let ckb = check_createkeybag(&encode_createkeybag(&f, 1, &J35_PROBE_PASS).unwrap()).unwrap();
+        assert!(j35_pin("x", &ckb.account[..ckb.account_len]).is_ok());
     }
 
     #[test]

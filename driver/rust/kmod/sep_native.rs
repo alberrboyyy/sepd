@@ -280,7 +280,7 @@ kernel::module_platform_driver! {
         },
         allow_sks: u32 {
             default: 0,
-            description: "J7a (needs allow_sbio=1, sbio_open=1, allow_sbio_relay=0): 0 (default) = nothing; 1 = after the early sbio open, CNTL-open skdl 0x17 (0x4000), sks 0x12 (0x8000) and scrd 0x0a (0x4000), each only once announced and acked, in that order, then listen passively 10 s, then the 0x73. NEVER any word to 0x17/0x12/0x0a (no skdl ping, no sks RPC); 2 (J9a) = as 1, then ONE sks get_capabilities (> 0x12 TAG 0x4d TYPE 0x01 DATA 0x00640000, 0x64-byte A12 written once by userspace to /dev/sep_sks, checked: constants, SHA-256/16 digest, cdhash form), listen 10 s, VERDICT, then the 0x73; 3 (J9b) = as 2, then once the getcap reply negotiated v2, ONE sks set_env (> 0x12 TAG 0x2a TYPE 0x02 DATA 0x04700000, 0x470-byte A12 written by userspace as a 2nd write, checked: header+blob constants, v2 digest, cdhash form), listen, VERDICT, then the 0x73; 4 (J9c) = as 3, then SKIPPING the two perform_operation, ONE sks null_d_key (> 0x12 TAG 0x0a TYPE 0x03 DATA 0x00600000, 0x60-byte A12 written by userspace as a 3rd write, checked: header constants, v2 digest, cdhash form; byte layout VU in the kernelcache: header+status(0)+u64(1), no blob), listen, VERDICT (RÉPONDU PARAM/état / ERREUR / SILENCE / NON ENVOYÉ), then the 0x73; 5 (J10, device-identity keybag) = as 3 (getcap+set_env), then SKIPPING perform_operation AND null_d_key, ONE sks create_keybag (> 0x12 TAG 0x01 TYPE 0x03 DATA 0x00780000, 0x78-byte A12, 4th write, REAL body VU trace 2026-12-06; checked: header constants, discriminant 1, word 0x60 = 0, word 0x64 = 0xffffffff (J15: these two were SWAPPED in J14 → -0xb), account blob 5..=8 bytes, empty blob2, v2 digest, cdhash form; the account short name and handle_y(u64 0x58) are FREE userland values, NOT checked), read back the SEP handle at OOL B +0x58, then ONE sks make_system_keybag (> 0x12 TAG 0x0d TYPE 0x04 DATA 0x006c0000, 0x6c-byte A12, 5th write; checked: header constants, state 0, blob length 0 (empty), v2 digest, cdhash form; handle_y/neg_uid FREE userland, loaded_handle plugged in by the kernel from the create_keybag reply then re-digested) [NOTE J14: the successful HV sequence inserts copy_keybag (TAG 0x02) between create and make_system; wiring it is pending], listen, VERDICTs (create_keybag handle/REFUS, make_system_keybag marqué system/REFUS), then the 0x73; 6 (J11 PIVOT, standalone make_system_keybag) = as 3 (getcap+set_env), then SKIPPING perform_operation, null_d_key AND create_keybag, ONE sks make_system_keybag STANDALONE (> 0x12 TAG 0x0d TYPE 0x03 DATA 0x006c0000, 0x6c-byte A12, 3rd transaction; same OOL body as allow_sks=5's make_system but loaded_handle (0x60) and handle_y (0x58) are USERLAND inputs — no create reply to plug in, UNKNOWN handle tested with 0 by default; checked: header constants, state 0, blob length 0 (empty), v2 digest, cdhash form; neg_uid/loaded_handle/handle_y FREE userland), listen, VERDICT (marqué system/REFUS/handle), then the 0x73; 7 (J12, load_keybag) = as 3 (getcap+set_env), then SKIPPING perform_operation, null_d_key AND create_keybag, ONE sks load_keybag (> 0x12 TAG 0x03 TYPE 0x03 DATA 0x00740000, 0x74-byte A12, 3rd transaction; checked: header constants, state 0, blob length 0x10 = uuid, v2 digest, cdhash form; handle_y (0x58) and uuid (0x64) FREE userland), read back the SEP handle at OOL B +0x58, then (only if load_keybag replied PARAM 0) ONE sks make_system_keybag CHAINED (> 0x12 TAG 0x0d TYPE 0x04 DATA 0x006c0000, 0x6c-byte A12; same gate as allow_sks=5, loaded_handle plugged in by the kernel from the load_keybag reply then re-digested), listen, VERDICTs (load_keybag handle/REFUS, make_system_keybag marqué system/REFUS), then the 0x73; 8 (J13 create_keybag SWEEP) = as 3 (getcap+set_env), then SKIPPING perform_operation, null_d_key AND load_keybag, a SWEEP of create_keybag: userspace writes create_keybag records ONE BY ONE (J15: account FIXED to 'albert', sweeping handle_y over {0, 1, -1}; 0x78-byte A12, same A12 content gate check_createkeybag as allow_sks=5), the kernel sends each with the INCREMENTING transaction counter as the mailbox TYPE (get_capabilities=1, set_env=2, swept creates=3,4,5,… modulo 256; the counter is NOT in the digested OOL body, no re-digest), reads the reply paired on that current counter, and on PARAM != 0 (e.g. -0xb) RE-ARMS for the NEXT record with the next counter (no SAVE; a failed create is benign, VU J9-J12), on PARAM == 0 STOPS the sweep (reads the handle at OOL B +0x58, never chains make_system, never creates more than ONE keybag); RUNNABLE with no secret userland value (the account short name is free, non-empty); allow_sks=6/7 need --uid (make_system neg_uid) resp. --uuid; 9 (J16, full device-identity chain) = as 5 (getcap+set_env then create_keybag with the J15 WINNING body: discriminant 1, 0x60=0, 0x64=0xffffffff, account 'albert', handle_y=1), but INSERTS copy_keybag (> 0x12 TAG 0x02 TYPE 0x04 DATA 0x00640000, 0x64-byte A12, VU trace 001763_12_A.bin: state 0, handle_y userland, loaded_handle = the CREATE handle plugged in by the kernel via finalize_copykeybag then re-digested) between create_keybag and make_system_keybag, and make_system then becomes the 5th transaction (> 0x12 TAG 0x0d TYPE 0x05 DATA 0x006c0000, same OOL body as allow_sks=5's but ring-word TYPE 0x05 — loaded_handle is STILL the create handle, not a copy handle, since copy's reply carries the serialized keybag, not a handle); 5 outcome records (getcap, set_env, create_keybag, copy_keybag, make_system_keybag); make_system may trigger SAVE xART (identity persistence, class handled by xart_gate); nothing else ever to 0x12/0x17/0x0a; 10 (J19-A1, native keybag UNLOCK) = exactly the full identity chain of 9 (getcap, set_env, create_keybag, copy_keybag, make_system_keybag), then — only if make_system was marqué system — ONE sks change_lock_state (> 0x12 TAG 0x04 TYPE 0x06 DATA 0x00740000, fixed 0x74-byte A12 written by userspace, 6th transaction, byte layout VU capture 001769; checked by check_change_lock_state: header constants, state 0 = unlock branch, TARGET 0 = UNLOCK, account blob length 5..=8, padding zero, v2 digest, cdhash form; handle_y (u64 @0x58, identity session) and neg_uid (u32 @0x60 = keybag handle) and the account short name are FREE userland; NO credential — A1 is a BYTE-EXACT replay of the captured macOS unlock), listen for the SEP→AP unlock NOTIFICATION < TAG 0x00 (success) or a paired 0x84 reply (PARAM != 0 = a secret is required → try A2), VERDICT (DÉVERROUILLÉ / secret requis / SILENCE / NON ENVOYÉ), then the 0x73; 11 (J19-A2) = as 10 but INSERTS ONE sks change_secret BEFORE the change_lock_state (> 0x12 TAG 0x07 TYPE 0x06 DATA len<<16, 6th transaction; checked by check_change_secret: header constants, discriminant 1, flag 0, 4 {len,data} blobs then generation_option 0, v2 digest, cdhash form; blob#1 old secret EMPTY, blob#2 = NEW secret S = FREE userland bytes transported RAW — the kext does not hash, blob#3/#4 EMPTY by default with role INCONNU, all FREE userland), making change_lock_state the 7th transaction (TYPE 0x07) with the SAME body as A1 (short name, NO credential — the posted secret S lives only in the preceding change_secret); 6 outcome records for 10, 7 for 11; J19 (10/11) is identity+keystore PURE and is NEVER admitted with allow_sbio_relay or allow_sbio_bio (fail-closed at probe); change_secret / change_lock_state may trigger SAVE xART; nothing else ever to 0x12/0x17/0x0a; 12 (J20-A, scrd ContextCreate probe) = EXACTLY the J19-A1 chain of 10 (getcap, set_env, create_keybag, copy_keybag, make_system_keybag, change_lock_state A1 unlock), then the scrd sequence on EP 0x0a (mailbox envelope VU acm_token.md §12, which refuted the earlier guess that got SILENCE): FIRST the mandatory scrd INIT (kernel writes the 8 VU bytes 44 52 43 53 0A 28 00 00 itself, word TAG 1, length 8 in bits 16-31, DATA 0 — fire-and-forget, no reply), THEN ONE ContextCreate (12 VU bytes 44 52 43 53 24 00 00 01 + session UID u32 LE, word TAG 3, length 12 in bits 16-31, DATA 0 — NO transaction counter; the OOL is the RAW SCRD frame, no IPC v2 header/digest. VU §13: CreateCredentialSet reads uid = *(u32 LE); the earlier 8-byte no-UID frame returned SEP error 94. The UID = the get_capabilities uid (our account, e.g. 1000) unless the scrd_acm_uid module param overrides it). The scrd send door admits EXACTLY those two armed words (init then create), once each, EP 0x0a hard-pinned, budget 2 max. It listens for the reply < EP 0x0a TAG 3 (echo, NOT |0x80) whose info field (DATA) is the SEP return code — info 0 = success (21 bytes in OOL B → 16-byte context handle at +0, status byte at +0x10), info != 0 = SEP error — VERDICT (scrd ContextCreate handle=… SUCCÈS / ERREUR SEP info=N / SILENCE / NON ENVOYÉ), then the 0x73; 7 outcome records for 12 (identity 5 + change_lock_state + scrd ContextCreate); J20-A (12) is identity+keystore+scrd PURE, NEVER admitted with allow_sbio_relay or allow_sbio_bio (fail-closed at probe), and EP 0x0a is the ONLY endpoint it writes to beyond 0x12 — the send door admits only those two armed scrd words and nothing else (every other level still sends nothing to 0x0a); 13 (J21 phase 1, native-enroll token probe) = the A2 chain of 11 (identity + change_secret(S) + change_lock_state unlock), then ONE sks verify_secret (> 0x12 TAG 0x21 TYPE 8 DATA 0x008c0000, fixed 0x8c-byte A12 written by userspace, 8th transaction; checked by check_verify_secret: header constants, op field 1, blob#1 secret len 6, blob#2 credential len 16, tail zeros, v2 digest, cdhash form; handle_y/neg_uid and the 6-byte secret S and the 16-byte credential = OUR token are FREE userland), VERDICT (verify_secret ACCEPTÉ PARAM 0 = token accepted WITHOUT ACM → the pose loop is worth building / REFUS PARAM != 0 = DO NOT read as the ACM §16 wall: first confirm change_secret succeeded (no -13) and the keybag class, cf. sks_keybag_unlock.md §9 — a -5 downstream of a failed change_secret means 'no secret posed', not an ACM-gated token / SILENCE / NON ENVOYÉ), then the 0x73; 8 outcome records for 13 (identity 5 + change_secret + change_lock_state + verify_secret); J21 phase 1 (13) is identity+keystore PURE (NO 0x03, NO poses, NO sbio enroll, NO finger — that is phase 2), NEVER admitted with allow_sbio_relay or allow_sbio_bio (fail-closed at probe); verify_secret/change_secret/change_lock_state may trigger SAVE xART; nothing else ever to 0x12/0x17/0x0a; 14 (J22, native-enroll raw-credential probe WITHOUT change_secret) = EXACTLY the J19-A1 chain of 10 (getcap, set_env, create_keybag, copy_keybag, make_system_keybag, change_lock_state A1 unlock — NO change_secret), then ONE sks verify_secret (> 0x12 TAG 0x21 TYPE 7 DATA 0x008c0000, fixed 0x8c-byte A12 written by userspace, 7th transaction — one less than level 13 because there is no change_secret; checked by check_verify_secret: header constants, op field 1, blob#1 secret len 6, blob#2 credential len 16, tail zeros, v2 digest, cdhash form; handle_y/neg_uid and the 6-byte secret and the 16-byte credential = OUR token are FREE userland), VERDICT (same as 13: ACCEPTÉ PARAM 0 = raw credential accepted WITHOUT ACM / REFUS PARAM != 0, NOT read as the ACM §16 wall / SILENCE / NON ENVOYÉ), then the 0x73; it is level 13 MINUS change_secret, isolating the single unknown (does the SEP accept our raw credential without ACM) without the change_secret −13 noise (an op macOS never plays); 7 outcome records for 14 (identity 5 + change_lock_state + verify_secret); J22 (14) is identity+keystore PURE (NO 0x03, NO poses, NO sbio enroll, NO finger), NEVER admitted with allow_sbio_relay or allow_sbio_bio (fail-closed at probe); verify_secret/change_lock_state may trigger SAVE xART; nothing else ever to 0x12/0x17/0x0a; 15 (J24, native kc_wrap keyclass-7 acceptance probe) = EXACTLY the J19-A1 chain of 10 (getcap, set_env, create_keybag, copy_keybag, make_system_keybag, change_lock_state A1 unlock — NO change_secret), then ONE sks kc_wrap (> 0x12 TAG 0x08 TYPE 7 DATA 0x00900000, fixed 0x90-byte A12 written by userspace, 7th transaction; checked by check_kc_wrap: header constants, state 0 @0x54, keyclass 7 @0x64, blob#1 len 0x20 @0x68, u32 tail 0 @0x8c, v2 digest, cdhash form (all VU §10.2/§10.9); handle_y/neg_uid and the 32-byte bio material @0x6c are FREE userland — the 32 bytes are a CONSTANT, NOT a real template, NO finger), VERDICT (kc_wrap ACCEPTÉ PARAM 0 = keyclass-7 wrap accepted on a passcode-less keybag → native keystore-direct path OPEN, §10 / REFUS PARAM != 0 = the SEP refuses keyclass-7 sealing without a passcode/ACM credential → ACM wall confirmed (attack verify_secret/PasscodeValidated, §10.7) / SILENCE / NON ENVOYÉ), then the 0x73; it models level 14 (J22) but swaps verify_secret for kc_wrap, isolating the ONE remaining unknown (sks_keybag_unlock.md §10.8): is a keyclass-7 kc_wrap accepted on OUR natively-unlocked keybag WITHOUT a passcode; 7 outcome records for 15 (identity 5 + change_lock_state + kc_wrap); J24 (15) is identity+keystore PURE (NO 0x03, NO poses, NO sbio enroll, NO finger), NEVER admitted with allow_sbio_relay or allow_sbio_bio (fail-closed at probe); kc_wrap/change_lock_state may trigger SAVE xART; nothing else ever to 0x12/0x17/0x0a. NOTE J24: the whole kc_wrap frame is now VU (§10.9, confirmed on binary+trace: DATA=0x00900000 on all 27 captured requests, state 0 @0x54, u32 tail 0 @0x8c closing the frame at 0x90); 16 (J25, native kc_wrap/kc_unwrap round-trip) = EXACTLY the level-15 chain (identity + change_lock_state A1 unlock + kc_wrap keyclass 7 of 32 constant bytes), then — only if kc_wrap replied PARAM 0 — the KERNEL chains ONE kc_unwrap (> 0x12 TAG 0x45 TYPE 8 DATA 0x00980000, fixed 0x98-byte A12 BUILT BY THE KERNEL, NOT written by userspace; checked by check_kc_unwrap: header constants, state 0 @0x54, keyclass 7 @0x64, blob#1 len 0x28=40 @0x68, u32 tail 0 @0x94, v2 digest, cdhash form — ALL VU trace 003710_12_A.bin; the 40-byte wrapped blob is the one kc_wrap returned (read directly from OOL B +0x5c, the AES-key-wrap output), the header fields/handle_y/neg_uid are reused from the validated kc_wrap request), then reads the 32-byte cleartext key the SEP returns (OOL B +0x5c, len @+0x58 = 0x20) and compares it BYTE-FOR-BYTE to the 32 bytes kc_wrap sealed, VERDICT (kc_unwrap ROUND-TRIP OK = PARAM 0 AND recovered key == our 32-byte input → the native keyclass-7 seal is READABLE back byte-exact, §10.2 / clé != entrée = PARAM 0 but recovered key differs / REFUS PARAM != 0 / SILENCE / NON ENVOYÉ if kc_wrap returned no blob), then the 0x73; 8 outcome records for 16 (identity 5 + change_lock_state + kc_wrap + kc_unwrap); J25 (16) is identity+keystore PURE (NO 0x03, NO poses, NO sbio enroll, NO finger), NEVER admitted with allow_sbio_relay or allow_sbio_bio (fail-closed at probe); kc_wrap/kc_unwrap/change_lock_state may trigger SAVE xART; nothing else ever to 0x12/0x17/0x0a. The ENTIRE kc_unwrap frame is VU on the wire (DATA=0x00980000 on all 20 captured kc_unwrap, state 0 @0x54, keyclass 7 @0x64, blob#1 len 0x28 @0x68, tail 0 @0x94); the round-trip itself (kc_wrap output feeding kc_unwrap input, key recovered == input) is proven byte-exact in the macOS capture (§10.2) and this probe reproduces it natively; 17 (J26, enroll-authorisation probe) = EXACTLY the level-10 J19-A1 keystore chain (identity + change_lock_state A1 unlock, NO change_secret) on EP 0x12 (6 outcome records like 10), and the ONLY identity level admitted WITH the sensor relay + bio (REQUIRES allow_sbio_relay=1, allow_sbio_params=3, allow_sbio_bio=2): after the 0x73 it brings the sensor up (like J17) and emits ONE FAITHFUL 0x03 commandStartEnroll (bio level 2, uid + a MARKED probe CredentialSet) to read whether the SEP enters enroll mode (ack 0xfc) or refuses (GT error 0xff + code at OOL +0x10) under the natively-unlocked keybag; NO change_secret, NO kc_wrap, NO scrd, NO finger; 18 (J27, native set-clear-passcode-on-fresh-keybag probe, sks_keybag_unlock.md §13.7) = as 3 (getcap+set_env), then the MINIMAL chain with NO copy_keybag, NO make_system_keybag, NO change_lock_state: ONE sks create_keybag (> 0x12 TAG 0x01 TYPE 0x03 DATA 0x00780000, type=0 @0x60, last=-1 @0x64, account blob, empty blob2 — the SAME body the identity chain uses) whose returned handle (OOL B +0x58) is read back, then ONE sks change_secret (> 0x12 TAG 0x07 TYPE 0x04 DATA len<<16 = 0x00800000 for a 6-byte new secret, 4th transaction; checked by check_change_secret; blob#1 old secret EMPTY, blob#2 = a 6-byte PROBE clear secret = FREE userland bytes transported RAW, blob#3/#4 EMPTY; the kernel plugs the CREATE handle into the handle field (0x58) via finalize_change_secret and re-digests — never invents it, §13.7 'SUR CE HANDLE'), reading its reply PARAM (0 = the SEP POSED our clear secret on a fresh type=0 keybag, 0xf3=-13 = refus de classe comme sur SYSTEM §9 — NOT a halt, the verdict is the point), then — ONLY if change_secret replied PARAM 0 — ONE sks verify_secret (> 0x12 TAG 0x21 TYPE 5 DATA 0x008c0000, 5th transaction; checked by check_verify_secret; blob#1 = the SAME 6-byte secret, blob#2 = a 16-byte PROBE credential = FREE userland; the kernel plugs the CREATE handle into handle_y (0x58) AND neg_uid (0x60) via finalize_verify_secret and re-digests), reading its reply PARAM (0 = the SEP RECONNAÎT the clear secret and records our credential → native clear-passcode path OPEN; 0xfb=-5 = refus); 5 outcome records (getcap, set_env, create_keybag, change_secret, verify_secret); J27 (18) is identity+keystore PURE (NO 0x03, NO sensor, NO 0x08, NO finger), NEVER admitted with allow_sbio_relay or allow_sbio_bio (fail-closed at probe); create_keybag/change_secret/verify_secret may trigger SAVE xART; nothing else ever to 0x12/0x17/0x0a. NOTE J27: change_secret 0x07 is NEVER captured on the wire → its layout (incl. which field is the keybag handle) is INTERPRÉTÉ (§7.2); the handle offset read back from create is DÉDUIT (§13.2 says +0x84, this driver reads +0x58 as the identity chain does); all to be settled on hardware, nothing vérifié; 20 (J-match, TODO.md P0 'unlock natif PUIS passe de match') = EXACTLY the level-10 J19-A1 keystore chain on EP 0x12 (identity + change_lock_state A1 unlock, NO change_secret, same 6 outcome records as 10/17), and — like 17 — admitted WITH the sensor relay, but WITHOUT the bio probe (REQUIRES allow_sbio_relay=1, allow_sbio_params=3, allow_sbio_bio=0, allow_catacomb=1, allow_sbio_match=1): after the 0x73 the relay runs the two macOS passes, then the two 0x6d LoadCatacomb imports (allow_catacomb), then the MATCH_SEQUENCE pass (allow_sbio_match) — EXACTLY the allow_sks=0 match run but preceded by the native keybag unlock, to test whether lifting the native bit2 unblocks the 0x09 match verdict (today SEP code 1). NO 0x03, NO change_secret, NO kc_wrap, NO scrd; the EP 0x12 chain is byte-for-byte level 10. change_lock_state may trigger SAVE xART (filet: save_ack=0 -> Halt on any SAVE; J24/J25 showed A1 unlock is SAVE-free). WRITE CLASS NEVER TESTED ON HARDWARE: 1st run = go Albert, finger = Albert, power-cycle = Albert; 21 (J32, docs/hypotheses.md sceptic review D2 bit2 vs template-binding) = the SAME combination as 20 (sensor relay + catacomb + match, NO 0x03), the SAME byte-for-byte EP 0x12 identity+unlock chain as 20/10, but in the REVERSE ORDER: after the 0x73 the relay runs the two macOS passes and the two 0x6d LoadCatacomb imports FIRST (revealing uid 501 bit2 = T0), THEN the deferred EP 0x12 identity+unlock chain runs (change_lock_state A1 UNLOCK = T1), THEN the MATCH_SEQUENCE pass. Unlike 20 the keystore is NOT run before the 0x73; run_keystore_deferred (probe thread) waits for cat_done >= CATACOMB_IMPORTS then runs it, and the match gate waits for sks_cls == Done. Lets the already-logged lockState uid 501 notifications be compared at T0 vs T1 to distinguish D2-bit2 from template-binding for the match 'code 1' wall. Same requires as 20 (allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=0 allow_catacomb=1 allow_sbio_match=1). change_lock_state may trigger SAVE xART (filet: save_ack=0 -> Halt). The late CNTL open of skdl/sks/scrd and the identity chain running mid-relay are UNKNOWN (never tested in this order), not protocol-forbidden. WRITE CLASS NEVER TESTED ON HARDWARE: 1st run = go Albert, finger = Albert, power-cycle = Albert; 22 (J34, native keybag IMPORT then match) = EXACTLY the combination of 21 (sensor relay + catacomb + match, NO 0x03, EP 0x12 chain DEFERRED after the two 0x6d catacomb imports), but the deferred EP 0x12 chain is the J29 native IMPORT instead of the create/copy/make_system/change_lock_state identity chain: getcap, set_env, load_keybag (REPLAY of the real macOS 13.5 device keybag ~0x630 read from traces/ at runtime by sks_setenv --enroll-import, header rebuilt, handle plugged, body verbatim), then (ONLY if load_keybag replied PARAM 0) fv_unwrap_vek (REPLAY of the VEK/KEK escrow ~0x1ec, the op that lifts bit2 in the macOS login capture). After the 0x73 the relay runs the two macOS passes and the two 0x6d LoadCatacomb imports FIRST (T0: uid 501 bit2), THEN run_keystore_deferred runs the import chain (T1), THEN the MATCH_SEQUENCE pass; the match gate waits for sks_fv == Done (NOT sks_cls — no change_lock_state is ever emitted). Tests whether importing the REAL macOS keybag+escrow, served under a FRESH macOS xART epoch (allow_boot=1 allow_xart=1 allow_xart_save_ack=0), clears bit2 and unblocks the 0x09 match verdict (today code 1). Requires allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=0 allow_catacomb=1 allow_sbio_match=1 and the served epoch. load_keybag/fv_unwrap may trigger SAVE xART (filet: save_ack=0 -> Halt). WRITE CLASS NEVER TESTED ON HARDWARE: 1st run = go Albert, finger = Albert, power-cycle = Albert",
+            description: "J7a (needs allow_sbio=1, sbio_open=1, allow_sbio_relay=0): 0 (default) = nothing; 1 = after the early sbio open, CNTL-open skdl 0x17 (0x4000), sks 0x12 (0x8000) and scrd 0x0a (0x4000), each only once announced and acked, in that order, then listen passively 10 s, then the 0x73. NEVER any word to 0x17/0x12/0x0a (no skdl ping, no sks RPC); 2 (J9a) = as 1, then ONE sks get_capabilities (> 0x12 TAG 0x4d TYPE 0x01 DATA 0x00640000, 0x64-byte A12 written once by userspace to /dev/sep_sks, checked: constants, SHA-256/16 digest, cdhash form), listen 10 s, VERDICT, then the 0x73; 3 (J9b) = as 2, then once the getcap reply negotiated v2, ONE sks set_env (> 0x12 TAG 0x2a TYPE 0x02 DATA 0x04700000, 0x470-byte A12 written by userspace as a 2nd write, checked: header+blob constants, v2 digest, cdhash form), listen, VERDICT, then the 0x73; 4 (J9c) = as 3, then SKIPPING the two perform_operation, ONE sks null_d_key (> 0x12 TAG 0x0a TYPE 0x03 DATA 0x00600000, 0x60-byte A12 written by userspace as a 3rd write, checked: header constants, v2 digest, cdhash form; byte layout VU in the kernelcache: header+status(0)+u64(1), no blob), listen, VERDICT (RÉPONDU PARAM/état / ERREUR / SILENCE / NON ENVOYÉ), then the 0x73; 5 (J10, device-identity keybag) = as 3 (getcap+set_env), then SKIPPING perform_operation AND null_d_key, ONE sks create_keybag (> 0x12 TAG 0x01 TYPE 0x03 DATA 0x00780000, 0x78-byte A12, 4th write, REAL body VU trace 2026-12-06; checked: header constants, discriminant 1, word 0x60 = 0, word 0x64 = 0xffffffff (J15: these two were SWAPPED in J14 → -0xb), account blob 5..=8 bytes, empty blob2, v2 digest, cdhash form; the account short name and handle_y(u64 0x58) are FREE userland values, NOT checked), read back the SEP handle at OOL B +0x58, then ONE sks make_system_keybag (> 0x12 TAG 0x0d TYPE 0x04 DATA 0x006c0000, 0x6c-byte A12, 5th write; checked: header constants, state 0, blob length 0 (empty), v2 digest, cdhash form; handle_y/neg_uid FREE userland, loaded_handle plugged in by the kernel from the create_keybag reply then re-digested) [NOTE J14: the successful HV sequence inserts copy_keybag (TAG 0x02) between create and make_system; wiring it is pending], listen, VERDICTs (create_keybag handle/REFUS, make_system_keybag marqué system/REFUS), then the 0x73; 6 (J11 PIVOT, standalone make_system_keybag) = as 3 (getcap+set_env), then SKIPPING perform_operation, null_d_key AND create_keybag, ONE sks make_system_keybag STANDALONE (> 0x12 TAG 0x0d TYPE 0x03 DATA 0x006c0000, 0x6c-byte A12, 3rd transaction; same OOL body as allow_sks=5's make_system but loaded_handle (0x60) and handle_y (0x58) are USERLAND inputs — no create reply to plug in, UNKNOWN handle tested with 0 by default; checked: header constants, state 0, blob length 0 (empty), v2 digest, cdhash form; neg_uid/loaded_handle/handle_y FREE userland), listen, VERDICT (marqué system/REFUS/handle), then the 0x73; 7 (J12, load_keybag) = as 3 (getcap+set_env), then SKIPPING perform_operation, null_d_key AND create_keybag, ONE sks load_keybag (> 0x12 TAG 0x03 TYPE 0x03 DATA 0x00740000, 0x74-byte A12, 3rd transaction; checked: header constants, state 0, blob length 0x10 = uuid, v2 digest, cdhash form; handle_y (0x58) and uuid (0x64) FREE userland), read back the SEP handle at OOL B +0x58, then (only if load_keybag replied PARAM 0) ONE sks make_system_keybag CHAINED (> 0x12 TAG 0x0d TYPE 0x04 DATA 0x006c0000, 0x6c-byte A12; same gate as allow_sks=5, loaded_handle plugged in by the kernel from the load_keybag reply then re-digested), listen, VERDICTs (load_keybag handle/REFUS, make_system_keybag marqué system/REFUS), then the 0x73; 8 (J13 create_keybag SWEEP) = as 3 (getcap+set_env), then SKIPPING perform_operation, null_d_key AND load_keybag, a SWEEP of create_keybag: userspace writes create_keybag records ONE BY ONE (J15: account FIXED to 'albert', sweeping handle_y over {0, 1, -1}; 0x78-byte A12, same A12 content gate check_createkeybag as allow_sks=5), the kernel sends each with the INCREMENTING transaction counter as the mailbox TYPE (get_capabilities=1, set_env=2, swept creates=3,4,5,… modulo 256; the counter is NOT in the digested OOL body, no re-digest), reads the reply paired on that current counter, and on PARAM != 0 (e.g. -0xb) RE-ARMS for the NEXT record with the next counter (no SAVE; a failed create is benign, VU J9-J12), on PARAM == 0 STOPS the sweep (reads the handle at OOL B +0x58, never chains make_system, never creates more than ONE keybag); RUNNABLE with no secret userland value (the account short name is free, non-empty); allow_sks=6/7 need --uid (make_system neg_uid) resp. --uuid; 9 (J16, full device-identity chain) = as 5 (getcap+set_env then create_keybag with the J15 WINNING body: discriminant 1, 0x60=0, 0x64=0xffffffff, account 'albert', handle_y=1), but INSERTS copy_keybag (> 0x12 TAG 0x02 TYPE 0x04 DATA 0x00640000, 0x64-byte A12, VU trace 001763_12_A.bin: state 0, handle_y userland, loaded_handle = the CREATE handle plugged in by the kernel via finalize_copykeybag then re-digested) between create_keybag and make_system_keybag, and make_system then becomes the 5th transaction (> 0x12 TAG 0x0d TYPE 0x05 DATA 0x006c0000, same OOL body as allow_sks=5's but ring-word TYPE 0x05 — loaded_handle is STILL the create handle, not a copy handle, since copy's reply carries the serialized keybag, not a handle); 5 outcome records (getcap, set_env, create_keybag, copy_keybag, make_system_keybag); make_system may trigger SAVE xART (identity persistence, class handled by xart_gate); nothing else ever to 0x12/0x17/0x0a; 10 (J19-A1, native keybag UNLOCK) = exactly the full identity chain of 9 (getcap, set_env, create_keybag, copy_keybag, make_system_keybag), then — only if make_system was marqué system — ONE sks change_lock_state (> 0x12 TAG 0x04 TYPE 0x06 DATA 0x00740000, fixed 0x74-byte A12 written by userspace, 6th transaction, byte layout VU capture 001769; checked by check_change_lock_state: header constants, state 0 = unlock branch, TARGET 0 = UNLOCK, account blob length 5..=8, padding zero, v2 digest, cdhash form; handle_y (u64 @0x58, identity session) and neg_uid (u32 @0x60 = keybag handle) and the account short name are FREE userland; NO credential — A1 is a BYTE-EXACT replay of the captured macOS unlock), listen for the SEP→AP unlock NOTIFICATION < TAG 0x00 (success) or a paired 0x84 reply (PARAM != 0 = a secret is required → try A2), VERDICT (DÉVERROUILLÉ / secret requis / SILENCE / NON ENVOYÉ), then the 0x73; 11 (J19-A2) = as 10 but INSERTS ONE sks change_secret BEFORE the change_lock_state (> 0x12 TAG 0x07 TYPE 0x06 DATA len<<16, 6th transaction; checked by check_change_secret: header constants, discriminant 1, flag 0, 4 {len,data} blobs then generation_option 0, v2 digest, cdhash form; blob#1 old secret EMPTY, blob#2 = NEW secret S = FREE userland bytes transported RAW — the kext does not hash, blob#3/#4 EMPTY by default with role INCONNU, all FREE userland), making change_lock_state the 7th transaction (TYPE 0x07) with the SAME body as A1 (short name, NO credential — the posted secret S lives only in the preceding change_secret); 6 outcome records for 10, 7 for 11; J19 (10/11) is identity+keystore PURE and is NEVER admitted with allow_sbio_relay or allow_sbio_bio (fail-closed at probe); change_secret / change_lock_state may trigger SAVE xART; nothing else ever to 0x12/0x17/0x0a; 12 (J20-A, scrd ContextCreate probe) = EXACTLY the J19-A1 chain of 10 (getcap, set_env, create_keybag, copy_keybag, make_system_keybag, change_lock_state A1 unlock), then the scrd sequence on EP 0x0a (mailbox envelope VU acm_token.md §12, which refuted the earlier guess that got SILENCE): FIRST the mandatory scrd INIT (kernel writes the 8 VU bytes 44 52 43 53 0A 28 00 00 itself, word TAG 1, length 8 in bits 16-31, DATA 0 — fire-and-forget, no reply), THEN ONE ContextCreate (12 VU bytes 44 52 43 53 24 00 00 01 + session UID u32 LE, word TAG 3, length 12 in bits 16-31, DATA 0 — NO transaction counter; the OOL is the RAW SCRD frame, no IPC v2 header/digest. VU §13: CreateCredentialSet reads uid = *(u32 LE); the earlier 8-byte no-UID frame returned SEP error 94. The UID = the get_capabilities uid (our account, e.g. 1000) unless the scrd_acm_uid module param overrides it). The scrd send door admits EXACTLY those two armed words (init then create), once each, EP 0x0a hard-pinned, budget 2 max. It listens for the reply < EP 0x0a TAG 3 (echo, NOT |0x80) whose info field (DATA) is the SEP return code — info 0 = success (21 bytes in OOL B → 16-byte context handle at +0, status byte at +0x10), info != 0 = SEP error — VERDICT (scrd ContextCreate handle=… SUCCÈS / ERREUR SEP info=N / SILENCE / NON ENVOYÉ), then the 0x73; 7 outcome records for 12 (identity 5 + change_lock_state + scrd ContextCreate); J20-A (12) is identity+keystore+scrd PURE, NEVER admitted with allow_sbio_relay or allow_sbio_bio (fail-closed at probe), and EP 0x0a is the ONLY endpoint it writes to beyond 0x12 — the send door admits only those two armed scrd words and nothing else (every other level still sends nothing to 0x0a); 13 (J21 phase 1, native-enroll token probe) = the A2 chain of 11 (identity + change_secret(S) + change_lock_state unlock), then ONE sks verify_secret (> 0x12 TAG 0x21 TYPE 8 DATA 0x008c0000, fixed 0x8c-byte A12 written by userspace, 8th transaction; checked by check_verify_secret: header constants, op field 1, blob#1 secret len 6, blob#2 credential len 16, tail zeros, v2 digest, cdhash form; handle_y/neg_uid and the 6-byte secret S and the 16-byte credential = OUR token are FREE userland), VERDICT (verify_secret ACCEPTÉ PARAM 0 = token accepted WITHOUT ACM → the pose loop is worth building / REFUS PARAM != 0 = DO NOT read as the ACM §16 wall: first confirm change_secret succeeded (no -13) and the keybag class, cf. sks_keybag_unlock.md §9 — a -5 downstream of a failed change_secret means 'no secret posed', not an ACM-gated token / SILENCE / NON ENVOYÉ), then the 0x73; 8 outcome records for 13 (identity 5 + change_secret + change_lock_state + verify_secret); J21 phase 1 (13) is identity+keystore PURE (NO 0x03, NO poses, NO sbio enroll, NO finger — that is phase 2), NEVER admitted with allow_sbio_relay or allow_sbio_bio (fail-closed at probe); verify_secret/change_secret/change_lock_state may trigger SAVE xART; nothing else ever to 0x12/0x17/0x0a; 14 (J22, native-enroll raw-credential probe WITHOUT change_secret) = EXACTLY the J19-A1 chain of 10 (getcap, set_env, create_keybag, copy_keybag, make_system_keybag, change_lock_state A1 unlock — NO change_secret), then ONE sks verify_secret (> 0x12 TAG 0x21 TYPE 7 DATA 0x008c0000, fixed 0x8c-byte A12 written by userspace, 7th transaction — one less than level 13 because there is no change_secret; checked by check_verify_secret: header constants, op field 1, blob#1 secret len 6, blob#2 credential len 16, tail zeros, v2 digest, cdhash form; handle_y/neg_uid and the 6-byte secret and the 16-byte credential = OUR token are FREE userland), VERDICT (same as 13: ACCEPTÉ PARAM 0 = raw credential accepted WITHOUT ACM / REFUS PARAM != 0, NOT read as the ACM §16 wall / SILENCE / NON ENVOYÉ), then the 0x73; it is level 13 MINUS change_secret, isolating the single unknown (does the SEP accept our raw credential without ACM) without the change_secret −13 noise (an op macOS never plays); 7 outcome records for 14 (identity 5 + change_lock_state + verify_secret); J22 (14) is identity+keystore PURE (NO 0x03, NO poses, NO sbio enroll, NO finger), NEVER admitted with allow_sbio_relay or allow_sbio_bio (fail-closed at probe); verify_secret/change_lock_state may trigger SAVE xART; nothing else ever to 0x12/0x17/0x0a; 15 (J24, native kc_wrap keyclass-7 acceptance probe) = EXACTLY the J19-A1 chain of 10 (getcap, set_env, create_keybag, copy_keybag, make_system_keybag, change_lock_state A1 unlock — NO change_secret), then ONE sks kc_wrap (> 0x12 TAG 0x08 TYPE 7 DATA 0x00900000, fixed 0x90-byte A12 written by userspace, 7th transaction; checked by check_kc_wrap: header constants, state 0 @0x54, keyclass 7 @0x64, blob#1 len 0x20 @0x68, u32 tail 0 @0x8c, v2 digest, cdhash form (all VU §10.2/§10.9); handle_y/neg_uid and the 32-byte bio material @0x6c are FREE userland — the 32 bytes are a CONSTANT, NOT a real template, NO finger), VERDICT (kc_wrap ACCEPTÉ PARAM 0 = keyclass-7 wrap accepted on a passcode-less keybag → native keystore-direct path OPEN, §10 / REFUS PARAM != 0 = the SEP refuses keyclass-7 sealing without a passcode/ACM credential → ACM wall confirmed (attack verify_secret/PasscodeValidated, §10.7) / SILENCE / NON ENVOYÉ), then the 0x73; it models level 14 (J22) but swaps verify_secret for kc_wrap, isolating the ONE remaining unknown (sks_keybag_unlock.md §10.8): is a keyclass-7 kc_wrap accepted on OUR natively-unlocked keybag WITHOUT a passcode; 7 outcome records for 15 (identity 5 + change_lock_state + kc_wrap); J24 (15) is identity+keystore PURE (NO 0x03, NO poses, NO sbio enroll, NO finger), NEVER admitted with allow_sbio_relay or allow_sbio_bio (fail-closed at probe); kc_wrap/change_lock_state may trigger SAVE xART; nothing else ever to 0x12/0x17/0x0a. NOTE J24: the whole kc_wrap frame is now VU (§10.9, confirmed on binary+trace: DATA=0x00900000 on all 27 captured requests, state 0 @0x54, u32 tail 0 @0x8c closing the frame at 0x90); 16 (J25, native kc_wrap/kc_unwrap round-trip) = EXACTLY the level-15 chain (identity + change_lock_state A1 unlock + kc_wrap keyclass 7 of 32 constant bytes), then — only if kc_wrap replied PARAM 0 — the KERNEL chains ONE kc_unwrap (> 0x12 TAG 0x45 TYPE 8 DATA 0x00980000, fixed 0x98-byte A12 BUILT BY THE KERNEL, NOT written by userspace; checked by check_kc_unwrap: header constants, state 0 @0x54, keyclass 7 @0x64, blob#1 len 0x28=40 @0x68, u32 tail 0 @0x94, v2 digest, cdhash form — ALL VU trace 003710_12_A.bin; the 40-byte wrapped blob is the one kc_wrap returned (read directly from OOL B +0x5c, the AES-key-wrap output), the header fields/handle_y/neg_uid are reused from the validated kc_wrap request), then reads the 32-byte cleartext key the SEP returns (OOL B +0x5c, len @+0x58 = 0x20) and compares it BYTE-FOR-BYTE to the 32 bytes kc_wrap sealed, VERDICT (kc_unwrap ROUND-TRIP OK = PARAM 0 AND recovered key == our 32-byte input → the native keyclass-7 seal is READABLE back byte-exact, §10.2 / clé != entrée = PARAM 0 but recovered key differs / REFUS PARAM != 0 / SILENCE / NON ENVOYÉ if kc_wrap returned no blob), then the 0x73; 8 outcome records for 16 (identity 5 + change_lock_state + kc_wrap + kc_unwrap); J25 (16) is identity+keystore PURE (NO 0x03, NO poses, NO sbio enroll, NO finger), NEVER admitted with allow_sbio_relay or allow_sbio_bio (fail-closed at probe); kc_wrap/kc_unwrap/change_lock_state may trigger SAVE xART; nothing else ever to 0x12/0x17/0x0a. The ENTIRE kc_unwrap frame is VU on the wire (DATA=0x00980000 on all 20 captured kc_unwrap, state 0 @0x54, keyclass 7 @0x64, blob#1 len 0x28 @0x68, tail 0 @0x94); the round-trip itself (kc_wrap output feeding kc_unwrap input, key recovered == input) is proven byte-exact in the macOS capture (§10.2) and this probe reproduces it natively; 17 (J26, enroll-authorisation probe) = EXACTLY the level-10 J19-A1 keystore chain (identity + change_lock_state A1 unlock, NO change_secret) on EP 0x12 (6 outcome records like 10), and the ONLY identity level admitted WITH the sensor relay + bio (REQUIRES allow_sbio_relay=1, allow_sbio_params=3, allow_sbio_bio=2): after the 0x73 it brings the sensor up (like J17) and emits ONE FAITHFUL 0x03 commandStartEnroll (bio level 2, uid + a MARKED probe CredentialSet) to read whether the SEP enters enroll mode (ack 0xfc) or refuses (GT error 0xff + code at OOL +0x10) under the natively-unlocked keybag; NO change_secret, NO kc_wrap, NO scrd, NO finger; 18 (J27, native set-clear-passcode-on-fresh-keybag probe, sks_keybag_unlock.md §13.7) = as 3 (getcap+set_env), then the MINIMAL chain with NO copy_keybag, NO make_system_keybag, NO change_lock_state: ONE sks create_keybag (> 0x12 TAG 0x01 TYPE 0x03 DATA 0x00780000, type=0 @0x60, last=-1 @0x64, account blob, empty blob2 — the SAME body the identity chain uses) whose returned handle (OOL B +0x58) is read back, then ONE sks change_secret (> 0x12 TAG 0x07 TYPE 0x04 DATA len<<16 = 0x00800000 for a 6-byte new secret, 4th transaction; checked by check_change_secret; blob#1 old secret EMPTY, blob#2 = a 6-byte PROBE clear secret = FREE userland bytes transported RAW, blob#3/#4 EMPTY; the kernel plugs the CREATE handle into the handle field (0x58) via finalize_change_secret and re-digests — never invents it, §13.7 'SUR CE HANDLE'), reading its reply PARAM (0 = the SEP POSED our clear secret on a fresh type=0 keybag, 0xf3=-13 = refus de classe comme sur SYSTEM §9 — NOT a halt, the verdict is the point), then — ONLY if change_secret replied PARAM 0 — ONE sks verify_secret (> 0x12 TAG 0x21 TYPE 5 DATA 0x008c0000, 5th transaction; checked by check_verify_secret; blob#1 = the SAME 6-byte secret, blob#2 = a 16-byte PROBE credential = FREE userland; the kernel plugs the CREATE handle into handle_y (0x58) AND neg_uid (0x60) via finalize_verify_secret and re-digests), reading its reply PARAM (0 = the SEP RECONNAÎT the clear secret and records our credential → native clear-passcode path OPEN; 0xfb=-5 = refus); 5 outcome records (getcap, set_env, create_keybag, change_secret, verify_secret); J27 (18) is identity+keystore PURE (NO 0x03, NO sensor, NO 0x08, NO finger), NEVER admitted with allow_sbio_relay or allow_sbio_bio (fail-closed at probe); create_keybag/change_secret/verify_secret may trigger SAVE xART; nothing else ever to 0x12/0x17/0x0a. NOTE J27: change_secret 0x07 is NEVER captured on the wire → its layout (incl. which field is the keybag handle) is INTERPRÉTÉ (§7.2); the handle offset read back from create is DÉDUIT (§13.2 says +0x84, this driver reads +0x58 as the identity chain does); all to be settled on hardware, nothing vérifié; 20 (J-match, TODO.md P0 'unlock natif PUIS passe de match') = EXACTLY the level-10 J19-A1 keystore chain on EP 0x12 (identity + change_lock_state A1 unlock, NO change_secret, same 6 outcome records as 10/17), and — like 17 — admitted WITH the sensor relay, but WITHOUT the bio probe (REQUIRES allow_sbio_relay=1, allow_sbio_params=3, allow_sbio_bio=0, allow_catacomb=1, allow_sbio_match=1): after the 0x73 the relay runs the two macOS passes, then the two 0x6d LoadCatacomb imports (allow_catacomb), then the MATCH_SEQUENCE pass (allow_sbio_match) — EXACTLY the allow_sks=0 match run but preceded by the native keybag unlock, to test whether lifting the native bit2 unblocks the 0x09 match verdict (today SEP code 1). NO 0x03, NO change_secret, NO kc_wrap, NO scrd; the EP 0x12 chain is byte-for-byte level 10. change_lock_state may trigger SAVE xART (filet: save_ack=0 -> Halt on any SAVE; J24/J25 showed A1 unlock is SAVE-free). WRITE CLASS NEVER TESTED ON HARDWARE: 1st run = go Albert, finger = Albert, power-cycle = Albert; 21 (J32, docs/hypotheses.md sceptic review D2 bit2 vs template-binding) = the SAME combination as 20 (sensor relay + catacomb + match, NO 0x03), the SAME byte-for-byte EP 0x12 identity+unlock chain as 20/10, but in the REVERSE ORDER: after the 0x73 the relay runs the two macOS passes and the two 0x6d LoadCatacomb imports FIRST (revealing uid 501 bit2 = T0), THEN the deferred EP 0x12 identity+unlock chain runs (change_lock_state A1 UNLOCK = T1), THEN the MATCH_SEQUENCE pass. Unlike 20 the keystore is NOT run before the 0x73; run_keystore_deferred (probe thread) waits for cat_done >= CATACOMB_IMPORTS then runs it, and the match gate waits for sks_cls == Done. Lets the already-logged lockState uid 501 notifications be compared at T0 vs T1 to distinguish D2-bit2 from template-binding for the match 'code 1' wall. Same requires as 20 (allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=0 allow_catacomb=1 allow_sbio_match=1). change_lock_state may trigger SAVE xART (filet: save_ack=0 -> Halt). The late CNTL open of skdl/sks/scrd and the identity chain running mid-relay are UNKNOWN (never tested in this order), not protocol-forbidden. WRITE CLASS NEVER TESTED ON HARDWARE: 1st run = go Albert, finger = Albert, power-cycle = Albert; 22 (J34, native keybag IMPORT then match) = EXACTLY the combination of 21 (sensor relay + catacomb + match, NO 0x03, EP 0x12 chain DEFERRED after the two 0x6d catacomb imports), but the deferred EP 0x12 chain is the J29 native IMPORT instead of the create/copy/make_system/change_lock_state identity chain: getcap, set_env, load_keybag (REPLAY of the real macOS 13.5 device keybag ~0x630 read from traces/ at runtime by sks_setenv --enroll-import, header rebuilt, handle plugged, body verbatim), then (ONLY if load_keybag replied PARAM 0) fv_unwrap_vek (REPLAY of the VEK/KEK escrow ~0x1ec, the op that lifts bit2 in the macOS login capture). After the 0x73 the relay runs the two macOS passes and the two 0x6d LoadCatacomb imports FIRST (T0: uid 501 bit2), THEN run_keystore_deferred runs the import chain (T1), THEN the MATCH_SEQUENCE pass; the match gate waits for sks_fv == Done (NOT sks_cls — no change_lock_state is ever emitted). Tests whether importing the REAL macOS keybag+escrow, served under a FRESH macOS xART epoch (allow_boot=1 allow_xart=1 allow_xart_save_ack=0), clears bit2 and unblocks the 0x09 match verdict (today code 1). Requires allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=0 allow_catacomb=1 allow_sbio_match=1 and the served epoch. load_keybag/fv_unwrap may trigger SAVE xART (filet: save_ack=0 -> Halt). WRITE CLASS NEVER TESTED ON HARDWARE: 1st run = go Albert, finger = Albert, power-cycle = Albert; 26 (J35, docs/native_keybag_passcode.md) = EXACTLY the J22 chain of 14 (getcap, set_env, create_keybag, copy_keybag, make_system_keybag, change_lock_state A1 unlock, NO change_secret, then ONE verify_secret as 7th transaction) with three differences: the create_keybag blob1, the change_lock_state blob and the verify_secret secret are PINNED by the kernel to the 6-byte TEST passcode J35PRB (never a real password; macOS sends the same 6 bytes in these three slots, trace 20261206-012002); the verify_secret is the form WITHOUT credential (> 0x12 TAG 0x21 TYPE 7 DATA 0x007c0000, 0x7c bytes, VU 000576/001179/001723; checked by check_verify_secret_nocred and check_j35_vs_against_cls: same neg_uid and handle_y as the accepted change_lock_state); every EP 0x12 keybag reply (create, copy, make_system, change_lock_state, verify_secret) is REDACTED in the records and in dmesg (declared length, bytes read, non-zero count, sha256/8; plus the u32 handle for create_keybag only). REQUIRES allow_xart_save_ack=0 and xart_save_policy=0 (any SAVE = halt, never acknowledged); relay/bio refused. PARAM 0 = the SEP recognises the passcode given at creation; -5 = same refusal as J21/J22. WRITE CLASS NEVER TESTED ON HARDWARE: 1st run = go Albert, power-cycle = Albert",
         },
         allow_sbio_bio: u32 {
             default: 0,
@@ -582,7 +582,7 @@ mod drv {
     /// BYTE-FOR-BYTE; only what follows differs (nothing for 9; a change_lock_state for 10/12; a change_secret then a
     /// change_lock_state for 11; plus the scrd ContextCreate for 12).
     fn sks_full_identity() -> bool {
-        matches!(param_allow_sks(), 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 20 | 21)
+        matches!(param_allow_sks(), 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 20 | 21 | 26)
     }
 
     /// J32 (allow_sks=21, `docs/hypotheses.md` « Revue sceptique — D2 bit2 vs liaison-gabarit », 2026-12-12) : EXACTEMENT
@@ -630,7 +630,7 @@ mod drv {
     /// `sks_unlock_level` ONLY (like 10/17), deliberately absent from `cs_level`/`enroll_level`/`kcwrap_level`/
     /// `roundtrip_level`/`scrd_context_level`/`setpass_level`/`import_level` — so the EP 0x12 chain is byte-for-byte 10.
     fn sks_unlock_level() -> bool {
-        matches!(param_allow_sks(), 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 20 | 21)
+        matches!(param_allow_sks(), 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 20 | 21 | 26)
     }
 
     /// Levels that post a secret with change_secret (txn 6) before change_lock_state (which then becomes txn 7): J19-A2
@@ -678,7 +678,19 @@ mod drv {
     /// becomes the 7th transaction (`vs_txn`), isolating the single unknown (raw-credential acceptance) from the
     /// change_secret −13 noise that macOS never plays.
     fn enroll_level() -> bool {
-        matches!(param_allow_sks(), 13 | 14)
+        matches!(param_allow_sks(), 13 | 14 | 26)
+    }
+
+    /// J35 (allow_sks=26, `docs/native_keybag_passcode.md`) : EXACTEMENT la chaîne de J22 (14 : identité + change_lock_state
+    /// A1, SANS change_secret, puis UN verify_secret en 7e transaction), avec trois différences seulement : (1) le blob1
+    /// du create_keybag, le blob du change_lock_state et le secret du verify_secret sont ÉPINGLÉS au passcode de test
+    /// `sks_keybag::J35_PROBE_PASS` (même valeur dans les trois, comme macOS dans la trace 20261206-012002) ; (2) le
+    /// verify_secret est la forme SANS credential (0x7c, VU 001179 PARAM 0) au lieu du 0x8c à jeton ; (3) toutes les
+    /// réponses EP 0x12 de la chaîne keybag sont CAVIARDÉES (longueur + sha256/8, handle pour create seulement) dans
+    /// les enregistrements et le journal. Exige allow_xart_save_ack=0 (tout SAVE = Halt sans ACK). Dans `sks_full_identity`,
+    /// `sks_unlock_level`, `enroll_level` (le chemin verify_secret de 14) et le match d'identité de `write_iter`.
+    fn passcode_level() -> bool {
+        param_allow_sks() == 26
     }
 
     /// J24 (allow_sks=15): after the EXACT J19-A1 chain (identity + change_lock_state A1 unlock, NO change_secret), send
@@ -1438,6 +1450,8 @@ mod drv {
         sks_vs: VsPhase,
         /// Requête verify_secret validée (`sks_keybag::check_verify_secret`), longueur fixe 0x8c, copiée dans A12.
         sks_vs_req: [u8; sks_keybag::VS_LEN],
+        /// J35 (allow_sks=26) : longueur de la requête validée (0x7c sans credential) ; 0x8c partout ailleurs.
+        sks_vs_len: usize,
         /// Porte d'envoi (le mot exact `verify_secret_word(vs_txn())` : TYPE 8 en niveau 13, 7 en niveau 14 ; armé au moment de l'envoi).
         sks_vs_gate: VarWordGate,
         sks_vs_reply: Option<u64>,
@@ -1657,6 +1671,7 @@ mod drv {
                 kbc_done: false,
                 sks_vs: VsPhase::Off,
                 sks_vs_req: [0; sks_keybag::VS_LEN],
+                sks_vs_len: sks_keybag::VS_LEN,
                 sks_vs_gate: VarWordGate::closed(),
                 sks_vs_reply: None,
                 sks_vs_snap: [0; sks_ipc::OUT_SNAP],
@@ -2097,7 +2112,7 @@ mod drv {
                     if let Some(bufs) = self.ks_ool.as_ref() {
                         let mut snap = [0u8; sks_ipc::OUT_SNAP];
                         self.read_b8(&bufs[KS_SKS].1, &mut snap);
-                        core.sks_ckb_snap = snap;
+                        core.sks_ckb_snap = self.ep12_snap(&mut snap, &w, true);
                     }
                     core.sks_ckb_reply = Some(raw);
                     let rw = sks_keybag::reply_word(&w);
@@ -2135,7 +2150,7 @@ mod drv {
                     if let Some(bufs) = self.ks_ool.as_ref() {
                         let mut snap = [0u8; sks_ipc::OUT_SNAP];
                         self.read_b8(&bufs[KS_SKS].1, &mut snap);
-                        core.sks_copy_snap = snap;
+                        core.sks_copy_snap = self.ep12_snap(&mut snap, &w, false);
                     }
                     core.sks_copy_reply = Some(raw);
                     let rw = sks_keybag::reply_word(&w);
@@ -2159,7 +2174,7 @@ mod drv {
                     if let Some(bufs) = self.ks_ool.as_ref() {
                         let mut snap = [0u8; sks_ipc::OUT_SNAP];
                         self.read_b8(&bufs[KS_SKS].1, &mut snap);
-                        core.sks_mskb_snap = snap;
+                        core.sks_mskb_snap = self.ep12_snap(&mut snap, &w, false);
                     }
                     core.sks_mskb_reply = Some(raw);
                     let rw = sks_keybag::reply_word(&w);
@@ -2195,7 +2210,7 @@ mod drv {
                     if let Some(bufs) = self.ks_ool.as_ref() {
                         let mut snap = [0u8; sks_ipc::OUT_SNAP];
                         self.read_b8(&bufs[KS_SKS].1, &mut snap);
-                        core.sks_vs_snap = snap;
+                        core.sks_vs_snap = self.ep12_snap(&mut snap, &w, false);
                     }
                     core.sks_vs_reply = Some(raw);
                     let rw = sks_keybag::reply_word(&w);
@@ -2342,7 +2357,7 @@ mod drv {
                     if let Some(bufs) = self.ks_ool.as_ref() {
                         let mut snap = [0u8; sks_ipc::OUT_SNAP];
                         self.read_b8(&bufs[KS_SKS].1, &mut snap);
-                        core.sks_cls_snap = snap;
+                        core.sks_cls_snap = self.ep12_snap(&mut snap, &w, false);
                     }
                     core.sks_cls_unlock = Some(raw);
                     dev_info!(self.dev, "sks change_lock_state < NOTIF déverrouillage TAG 0x00 TYPE {:#04x} DATA {:#010x} (handle) : {:#018x}\n", w.ty, w.data, raw);
@@ -2351,7 +2366,7 @@ mod drv {
                         if let Some(bufs) = self.ks_ool.as_ref() {
                             let mut snap = [0u8; sks_ipc::OUT_SNAP];
                             self.read_b8(&bufs[KS_SKS].1, &mut snap);
-                            core.sks_cls_snap = snap;
+                            core.sks_cls_snap = self.ep12_snap(&mut snap, &w, false);
                         }
                     }
                     core.sks_cls_reply = Some(raw);
@@ -2610,6 +2625,29 @@ mod drv {
                 tmp.fill(0);
             }
             sum
+        }
+
+        /// J35 (allow_sks=26) : instantané d'une réponse EP 0x12 pour l'enregistrement /dev/sep_sks. Hors niveau 26 :
+        /// l'instantané brut, inchangé. Niveau 26 : l'instantané brut est EFFACÉ et remplacé par le résumé caviardé
+        /// (longueur déclarée, octets lus, non nuls, sha256/8 ; + handle u32 @+0x58 si `with_handle`, create_keybag seul).
+        fn ep12_snap(&self, snap: &mut [u8; sks_ipc::OUT_SNAP], w: &Word, with_handle: bool) -> [u8; sks_ipc::OUT_SNAP] {
+            if !passcode_level() {
+                return *snap;
+            }
+            snap.fill(0);
+            self.redact_b12(usize::from(sks_keybag::reply_word(w).len), with_handle).encode()
+        }
+
+        /// Journal de B12 (EP 0x12). Hors niveau 26 : `dump_ool` inchangé. Niveau 26 : JAMAIS d'octets, seulement le
+        /// résumé caviardé des `MK_REPLY_MAX` premiers octets (non nuls + sha256/8).
+        fn dump_b12(&self, b12: &Ool, label: &str, prefix: &str) {
+            if !passcode_level() {
+                self.dump_ool(b12, label, prefix);
+                return;
+            }
+            let _ = b12;
+            let sum = self.redact_b12(sks_keybag::MK_REPLY_MAX, false);
+            dev_info!(self.dev, "{}{} : B12 CAVIARDÉ : {} o lus, {} non nuls, sha256[0..8] {:02x?}\n", prefix, label, sum.len, sum.nonzero, sum.sha8);
         }
 
         fn read_b8(&self, b8: &Ool, dst: &mut [u8]) {
@@ -4177,13 +4215,13 @@ mod drv {
                 if core.sks_se_rx_after != seen && dumps < KS_DUMP_LIMIT {
                     seen = core.sks_se_rx_after;
                     dumps += 1;
-                    self.dump_ool(b12, "B12 après un mot (set_env)", "sks ");
+                    self.dump_b12(b12, "B12 après un mot (set_env)", "sks ");
                 }
             }
             if core.state != State::Running {
                 return Err(EIO);
             }
-            self.dump_ool(b12, "B12 en fin d'écoute (set_env)", "sks ");
+            self.dump_b12(b12, "B12 en fin d'écoute (set_env)", "sks ");
             self.sks_setenv_finish(core);
             Ok(())
         }
@@ -4363,13 +4401,13 @@ mod drv {
                 if core.sks_ndk_rx_after != seen && dumps < KS_DUMP_LIMIT {
                     seen = core.sks_ndk_rx_after;
                     dumps += 1;
-                    self.dump_ool(b12, "B12 après un mot (null_d_key)", "sks ");
+                    self.dump_b12(b12, "B12 après un mot (null_d_key)", "sks ");
                 }
             }
             if core.state != State::Running {
                 return Err(EIO);
             }
-            self.dump_ool(b12, "B12 en fin d'écoute (null_d_key)", "sks ");
+            self.dump_b12(b12, "B12 en fin d'écoute (null_d_key)", "sks ");
             self.sks_nulldkey_finish(core);
             Ok(())
         }
@@ -4511,6 +4549,10 @@ mod drv {
                     return Err(EIO);
                 }
             };
+            if passcode_level() && sks_keybag::j35_pin("J35", &f.account[..f.account_len]).is_err() {
+                self.halt(core, "J35 : blob1 du create_keybag != passcode de test au moment de l'envoi (bug)", None);
+                return Err(EIO);
+            }
             if a12.len() < sks_keybag::CKB_LEN {
                 return Err(EINVAL);
             }
@@ -4554,13 +4596,13 @@ mod drv {
                 if core.sks_ckb_rx_after != seen && dumps < KS_DUMP_LIMIT {
                     seen = core.sks_ckb_rx_after;
                     dumps += 1;
-                    self.dump_ool(b12, "B12 après un mot (create_keybag)", "sks ");
+                    self.dump_b12(b12, "B12 après un mot (create_keybag)", "sks ");
                 }
             }
             if core.state != State::Running {
                 return Err(EIO);
             }
-            self.dump_ool(b12, "B12 en fin d'écoute (create_keybag)", "sks ");
+            self.dump_b12(b12, "B12 en fin d'écoute (create_keybag)", "sks ");
             self.sks_createkeybag_finish(core);
             // J27 (allow_sks=18) : on s'ARRÊTE après create_keybag — ni copy_keybag, ni make_system_keybag (chaîne
             // minimale §13.7). La suite (change_secret puis verify_secret sur le handle de create) est dans
@@ -5098,13 +5140,13 @@ mod drv {
                 if core.sks_mskb_rx_after != seen && dumps < KS_DUMP_LIMIT {
                     seen = core.sks_mskb_rx_after;
                     dumps += 1;
-                    self.dump_ool(b12, "B12 après un mot (make_system_keybag)", "sks ");
+                    self.dump_b12(b12, "B12 après un mot (make_system_keybag)", "sks ");
                 }
             }
             if core.state != State::Running {
                 return Err(EIO);
             }
-            self.dump_ool(b12, "B12 en fin d'écoute (make_system_keybag)", "sks ");
+            self.dump_b12(b12, "B12 en fin d'écoute (make_system_keybag)", "sks ");
             self.sks_mskb_finish(core);
             Ok(())
         }
@@ -5199,13 +5241,13 @@ mod drv {
                 if core.sks_copy_rx_after != seen && dumps < KS_DUMP_LIMIT {
                     seen = core.sks_copy_rx_after;
                     dumps += 1;
-                    self.dump_ool(b12, "B12 après un mot (copy_keybag)", "sks ");
+                    self.dump_b12(b12, "B12 après un mot (copy_keybag)", "sks ");
                 }
             }
             if core.state != State::Running {
                 return Err(EIO);
             }
-            self.dump_ool(b12, "B12 en fin d'écoute (copy_keybag)", "sks ");
+            self.dump_b12(b12, "B12 en fin d'écoute (copy_keybag)", "sks ");
             self.sks_copykeybag_finish(core);
             Ok(())
         }
@@ -5358,13 +5400,13 @@ mod drv {
                 if core.sks_cs_rx_after != seen && dumps < KS_DUMP_LIMIT {
                     seen = core.sks_cs_rx_after;
                     dumps += 1;
-                    self.dump_ool(b12, "B12 après un mot (change_secret)", "sks ");
+                    self.dump_b12(b12, "B12 après un mot (change_secret)", "sks ");
                 }
             }
             if core.state != State::Running {
                 return Err(EIO);
             }
-            self.dump_ool(b12, "B12 en fin d'écoute (change_secret)", "sks ");
+            self.dump_b12(b12, "B12 en fin d'écoute (change_secret)", "sks ");
             self.sks_change_secret_finish(core);
             Ok(())
         }
@@ -5406,7 +5448,11 @@ mod drv {
         fn sks_verify_secret_run(&self, core: &mut MutexGuard<'_, Core>, a12: &Ool, b12: &Ool) -> Result {
             core.sks_vs = VsPhase::WaitReq;
             self.cv.notify_all();
-            dev_info!(self.dev, "sks verify_secret : /dev/sep_sks attend la requête verify_secret ({:#x} o ; secret 6 o + credential 16 o = notre jeton)\n", sks_keybag::VS_LEN);
+            if passcode_level() {
+                dev_info!(self.dev, "sks verify_secret (J35) : /dev/sep_sks attend la requête verify_secret ({:#x} o ; secret 6 o = passcode de test, SANS credential)\n", sks_keybag::VS_NC_LEN);
+            } else {
+                dev_info!(self.dev, "sks verify_secret : /dev/sep_sks attend la requête verify_secret ({:#x} o ; secret 6 o + credential 16 o = notre jeton)\n", sks_keybag::VS_LEN);
+            }
             let t0 = Instant::<Monotonic>::now();
             while core.sks_vs == VsPhase::WaitReq {
                 if core.state != State::Running {
@@ -5427,7 +5473,20 @@ mod drv {
                 return Err(EIO);
             }
             let mut req = core.sks_vs_req;
-            if sks_keybag::check_verify_secret(&req).is_err() {
+            // J35 (allow_sks=26) : trame 0x7c sans credential ; partout ailleurs la trame 0x8c, inchangée.
+            let n = if passcode_level() { sks_keybag::VS_NC_LEN } else { sks_keybag::VS_LEN };
+            let cls_req = core.sks_cls_req;
+            let form_ok = |b: &[u8]| -> bool {
+                if passcode_level() {
+                    match (sks_keybag::check_verify_secret_nocred(b), sks_keybag::check_change_lock_state(&cls_req)) {
+                        (Ok(v), Ok(c)) => sks_keybag::check_j35_vs_against_cls(&c, &v).is_ok(),
+                        _ => false,
+                    }
+                } else {
+                    sks_keybag::check_verify_secret(b).is_ok()
+                }
+            };
+            if core.sks_vs_len != n || !form_ok(&req[..n]) {
                 self.halt(core, "requête verify_secret invalide au moment de l'envoi (bug)", None);
                 return Err(EIO);
             }
@@ -5441,7 +5500,6 @@ mod drv {
                     return Err(EIO);
                 }
             }
-            let n = sks_keybag::VS_LEN;
             if a12.len() < n {
                 return Err(EINVAL);
             }
@@ -5455,19 +5513,20 @@ mod drv {
                     *x = core::ptr::read_volatile(dst.add(i));
                 }
             }
-            if back[..] != req[..] || sks_keybag::check_verify_secret(&back).is_err() {
+            if back[..n] != req[..n] || !form_ok(&back[..n]) {
                 self.halt(core, "A12 relu ≠ requête verify_secret validée", None);
                 return Err(EIO);
             }
-            let word = sks_keybag::verify_secret_word(vs_txn());
+            let word = if passcode_level() { sks_keybag::verify_secret_nc_word(vs_txn()) } else { sks_keybag::verify_secret_word(vs_txn()) };
             dma_wmb();
             core.sks_vs_gate.arm(word);
             self.send_running(core, word, "sks verify_secret (TAG fil 0x21)")?;
             core.sks_vs = VsPhase::Sent;
             dev_info!(
                 self.dev,
-                "sks verify_secret > EP 0x12 TAG 0x21 TYPE {:#04x} PARAM 0x00 DATA {:#010x} ; A12 = {:#x} o (secret 6 o + credential 16 o = notre jeton) ; aucun autre mot vers 0x12\n",
-                vs_txn(), sks_keybag::VS_DATA, n
+                "sks verify_secret > EP 0x12 TAG 0x21 TYPE {:#04x} PARAM 0x00 DATA {:#010x} ; A12 = {:#x} o ({}) ; aucun autre mot vers 0x12\n",
+                vs_txn(), word.data, n,
+                if passcode_level() { "J35 : secret 6 o = passcode de test = blob1 du create, SANS credential" } else { "secret 6 o + credential 16 o = notre jeton" }
             );
             let t0 = Instant::<Monotonic>::now();
             let mut seen = core.sks_vs_rx_after;
@@ -5480,13 +5539,13 @@ mod drv {
                 if core.sks_vs_rx_after != seen && dumps < KS_DUMP_LIMIT {
                     seen = core.sks_vs_rx_after;
                     dumps += 1;
-                    self.dump_ool(b12, "B12 après un mot (verify_secret)", "sks ");
+                    self.dump_b12(b12, "B12 après un mot (verify_secret)", "sks ");
                 }
             }
             if core.state != State::Running {
                 return Err(EIO);
             }
-            self.dump_ool(b12, "B12 en fin d'écoute (verify_secret)", "sks ");
+            self.dump_b12(b12, "B12 en fin d'écoute (verify_secret)", "sks ");
             self.sks_verify_secret_finish(core);
             Ok(())
         }
@@ -5513,7 +5572,14 @@ mod drv {
                 _ => {
                     let w = Word::decode(raw);
                     let rw = sks_keybag::reply_word(&w);
-                    if rw.status == 0 {
+                    if passcode_level() {
+                        // J35 : lecture dans docs/native_keybag_passcode.md §5 (rien n'est vérifié avant ce run).
+                        if rw.status == 0 {
+                            dev_info!(self.dev, "VERDICT sks verify_secret (J35) : ACCEPTÉ (PARAM 0 ; TAG {:#04x}) → le SEP a RECONNU le passcode de test posé au create_keybag (blob1) ; J21/J22 (secret ≠ blob1) rendaient −5 : {:#018x}\n", w.tag, raw);
+                        } else {
+                            dev_info!(self.dev, "VERDICT sks verify_secret (J35) : REFUS (PARAM {} ≠ 0 ; TAG {:#04x}) → −5 = même refus que J21/J22 malgré secret = blob1 du create ; −1 = keybag introuvable (comme macOS avant chargement) ; autre = neuf : {:#018x}\n", rw.status, w.tag, raw);
+                        }
+                    } else if rw.status == 0 {
                         dev_info!(self.dev, "VERDICT sks verify_secret : ACCEPTÉ (PARAM 0 ; TAG {:#04x}) → jeton 16 o accepté SANS ACM ; la boucle de poses (J21 phase 2) vaut le coup : {:#018x}\n", w.tag, raw);
                     } else {
                         dev_info!(self.dev, "VERDICT sks verify_secret : REFUS (PARAM {} ≠ 0 ; TAG {:#04x}) → NE PAS conclure le mur ACM §16 : vérifier d'ABORD que change_secret a RÉUSSI (pas de −13) et la classe du keybag (sks_keybag_unlock.md §9). Un −5 en aval d'un change_secret raté = « pas de secret posé », PAS un jeton gated ACM : {:#018x}\n", rw.status, w.tag, raw);
@@ -5595,13 +5661,13 @@ mod drv {
                 if core.sks_kcw_rx_after != seen && dumps < KS_DUMP_LIMIT {
                     seen = core.sks_kcw_rx_after;
                     dumps += 1;
-                    self.dump_ool(b12, "B12 après un mot (kc_wrap)", "sks ");
+                    self.dump_b12(b12, "B12 après un mot (kc_wrap)", "sks ");
                 }
             }
             if core.state != State::Running {
                 return Err(EIO);
             }
-            self.dump_ool(b12, "B12 en fin d'écoute (kc_wrap)", "sks ");
+            self.dump_b12(b12, "B12 en fin d'écoute (kc_wrap)", "sks ");
             self.sks_kc_wrap_finish(core);
             Ok(())
         }
@@ -5710,13 +5776,13 @@ mod drv {
                 if core.sks_kcu_rx_after != seen && dumps < KS_DUMP_LIMIT {
                     seen = core.sks_kcu_rx_after;
                     dumps += 1;
-                    self.dump_ool(b12, "B12 après un mot (kc_unwrap)", "sks ");
+                    self.dump_b12(b12, "B12 après un mot (kc_unwrap)", "sks ");
                 }
             }
             if core.state != State::Running {
                 return Err(EIO);
             }
-            self.dump_ool(b12, "B12 en fin d'écoute (kc_unwrap)", "sks ");
+            self.dump_b12(b12, "B12 en fin d'écoute (kc_unwrap)", "sks ");
             self.sks_kc_unwrap_finish(core);
             Ok(())
         }
@@ -5808,6 +5874,10 @@ mod drv {
                     return Err(EIO);
                 }
             };
+            if passcode_level() && sks_keybag::j35_pin("J35", &f.account[..f.account_len]).is_err() {
+                self.halt(core, "J35 : blob du change_lock_state != passcode de test au moment de l'envoi (bug)", None);
+                return Err(EIO);
+            }
             if a12.len() < n {
                 return Err(EINVAL);
             }
@@ -5846,13 +5916,13 @@ mod drv {
                 if core.sks_cls_rx_after != seen && dumps < KS_DUMP_LIMIT {
                     seen = core.sks_cls_rx_after;
                     dumps += 1;
-                    self.dump_ool(b12, "B12 après un mot (change_lock_state)", "sks ");
+                    self.dump_b12(b12, "B12 après un mot (change_lock_state)", "sks ");
                 }
             }
             if core.state != State::Running {
                 return Err(EIO);
             }
-            self.dump_ool(b12, "B12 en fin d'écoute (change_lock_state)", "sks ");
+            self.dump_b12(b12, "B12 en fin d'écoute (change_lock_state)", "sks ");
             self.sks_change_lock_state_finish(core);
             Ok(())
         }
@@ -6090,7 +6160,11 @@ mod drv {
                             rw.status, rw.len, rw.call_flags, w.tag, raw
                         );
                     } else {
-                        let handle = sks_keybag::reply_handle(&snap).unwrap_or(0);
+                        let handle = if passcode_level() {
+                            sks_keybag::RedactedReply::decode(&snap).and_then(|r| r.handle).unwrap_or(0)
+                        } else {
+                            sks_keybag::reply_handle(&snap).unwrap_or(0)
+                        };
                         core.ckb_replied_ok = true;
                         core.ckb_handle = handle;
                         dev_info!(
@@ -6266,7 +6340,7 @@ mod drv {
                     if core.sks_ckb_rx_after != seen && dumps < KS_DUMP_LIMIT {
                         seen = core.sks_ckb_rx_after;
                         dumps += 1;
-                        self.dump_ool(b12, "B12 après un mot (create_keybag balayage)", "sks ");
+                        self.dump_b12(b12, "B12 après un mot (create_keybag balayage)", "sks ");
                     }
                 }
                 if core.state != State::Running {
@@ -6453,13 +6527,13 @@ mod drv {
                 if core.sks_lkb_rx_after != seen && dumps < KS_DUMP_LIMIT {
                     seen = core.sks_lkb_rx_after;
                     dumps += 1;
-                    self.dump_ool(b12, "B12 après un mot (load_keybag)", "sks ");
+                    self.dump_b12(b12, "B12 après un mot (load_keybag)", "sks ");
                 }
             }
             if core.state != State::Running {
                 return Err(EIO);
             }
-            self.dump_ool(b12, "B12 en fin d'écoute (load_keybag)", "sks ");
+            self.dump_b12(b12, "B12 en fin d'écoute (load_keybag)", "sks ");
             self.sks_loadkeybag_finish(core);
             // --- 2) make_system_keybag chaîné (TAG 0x0d, TYPE 0x04) ---
             self.sks_mskb_run(core, a12, b12)
@@ -6596,13 +6670,13 @@ mod drv {
                 if core.sks_mskb_rx_after != seen && dumps < KS_DUMP_LIMIT {
                     seen = core.sks_mskb_rx_after;
                     dumps += 1;
-                    self.dump_ool(b12, "B12 après un mot (make_system_keybag standalone)", "sks ");
+                    self.dump_b12(b12, "B12 après un mot (make_system_keybag standalone)", "sks ");
                 }
             }
             if core.state != State::Running {
                 return Err(EIO);
             }
-            self.dump_ool(b12, "B12 en fin d'écoute (make_system_keybag standalone)", "sks ");
+            self.dump_b12(b12, "B12 en fin d'écoute (make_system_keybag standalone)", "sks ");
             self.sks_mskb_std_finish(core);
             Ok(())
         }
@@ -6707,6 +6781,13 @@ mod drv {
                         return Err(EINVAL);
                     }
                 };
+                // J35 (allow_sks=26) : le blob1 du create_keybag (le `data` de création) est ÉPINGLÉ au passcode de test.
+                if passcode_level() {
+                    if let Err(e) = sks_keybag::j35_pin("J35 : blob1 du create_keybag != passcode de test J35PRB", &f.account[..f.account_len]) {
+                        dev_err!(self.dev, "sks create_keybag (J35) : requête refusée ({}) : rien envoyé\n", why(&e));
+                        return Err(EINVAL);
+                    }
+                }
                 core.sks_ckb_req.copy_from_slice(req);
                 core.sks_ckb = CkbPhase::ReqReady;
                 dev_info!(self.dev, "sks create_keybag : requête acceptée (handle_y {:#018x}, nom de compte {} o, horodatage {} µs)\n", f.handle_y, f.account_len, f.fields.ts_us);
@@ -6790,6 +6871,13 @@ mod drv {
                         return Err(EINVAL);
                     }
                 };
+                // J35 (allow_sks=26) : le blob1 du create_keybag (le `data` de création) est ÉPINGLÉ au passcode de test.
+                if passcode_level() {
+                    if let Err(e) = sks_keybag::j35_pin("J35 : blob1 du create_keybag != passcode de test J35PRB", &f.account[..f.account_len]) {
+                        dev_err!(self.dev, "sks create_keybag (J35) : requête refusée ({}) : rien envoyé\n", why(&e));
+                        return Err(EINVAL);
+                    }
+                }
                 core.sks_ckb_req.copy_from_slice(req);
                 core.sks_ckb = CkbPhase::ReqReady;
                 dev_info!(self.dev, "sks create_keybag : requête acceptée (handle_y {:#018x}, nom de compte {} o, horodatage {} µs)\n", f.handle_y, f.account_len, f.fields.ts_us);
@@ -6843,8 +6931,37 @@ mod drv {
                 self.cv.notify_all();
                 return Ok(());
             }
+            // J35 (allow_sks=26) : verify_secret SANS credential (0x7c) — ne devient WaitReq qu'APRÈS l'unlock. Porte de forme
+            // + épinglage du passcode de test + cohérence (neg_uid, handle_y) avec le change_lock_state ACCEPTÉ. La trame
+            // 0x8c (à jeton) est REFUSÉE à ce niveau (elle tombe dans le refus générique plus bas : longueur ≠ 0x7c).
+            if passcode_level() && core.sks_vs == VsPhase::WaitReq {
+                let f = match sks_keybag::check_verify_secret_nocred(req) {
+                    Ok(f) => f,
+                    Err(e) => {
+                        dev_err!(self.dev, "sks verify_secret (J35, 0x7c) : requête refusée par la porte ({}) : rien envoyé\n", why(&e));
+                        return Err(EINVAL);
+                    }
+                };
+                let cls = match sks_keybag::check_change_lock_state(&core.sks_cls_req) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        dev_err!(self.dev, "sks verify_secret (J35) : change_lock_state de référence illisible ({}) : rien envoyé\n", why(&e));
+                        return Err(EINVAL);
+                    }
+                };
+                if let Err(e) = sks_keybag::check_j35_vs_against_cls(&cls, &f) {
+                    dev_err!(self.dev, "sks verify_secret (J35) : forme refusée ({}) : rien envoyé\n", why(&e));
+                    return Err(EINVAL);
+                }
+                core.sks_vs_req[..n].copy_from_slice(req);
+                core.sks_vs_len = n;
+                core.sks_vs = VsPhase::ReqReady;
+                dev_info!(self.dev, "sks verify_secret (J35) : requête acceptée (0x7c, SANS credential ; handle_y {:#018x}, neg_uid {:#010x}, secret = passcode de test épinglé, 6 o ; horodatage {} µs)\n", f.handle_y, f.neg_uid, f.fields.ts_us);
+                self.cv.notify_all();
+                return Ok(());
+            }
             // J21 phase 1 (allow_sks=13) : verify_secret (TAG 0x21, fixe 0x8c) — ne devient WaitReq qu'APRÈS l'unlock.
-            if (enroll_level() || setpass_level()) && core.sks_vs == VsPhase::WaitReq && n == sks_keybag::VS_LEN {
+            if (enroll_level() || setpass_level()) && !passcode_level() && core.sks_vs == VsPhase::WaitReq && n == sks_keybag::VS_LEN {
                 let f = match sks_keybag::check_verify_secret(req) {
                     Ok(f) => f,
                     Err(e) => {
@@ -6882,6 +6999,13 @@ mod drv {
                         return Err(EINVAL);
                     }
                 };
+                // J35 (allow_sks=26) : le blob du change_lock_state est ÉPINGLÉ au passcode de test (= blob1 du create).
+                if passcode_level() {
+                    if let Err(e) = sks_keybag::j35_pin("J35 : blob du change_lock_state != passcode de test J35PRB", &f.account[..f.account_len]) {
+                        dev_err!(self.dev, "sks change_lock_state (J35) : requête refusée ({}) : rien envoyé\n", why(&e));
+                        return Err(EINVAL);
+                    }
+                }
                 core.sks_cls_req[..n].copy_from_slice(req);
                 core.sks_cls_len = n;
                 core.sks_cls = ClsPhase::ReqReady;
@@ -8187,7 +8311,8 @@ mod drv {
             // J20-A : 12 = 7 (identité 5 + change_lock_state A1 + scrd ContextCreate).
             let records = match param_allow_sks() {
                 13 | 16 => 8,
-                11 | 12 | 14 | 15 => 7,
+                // J35 (26) = J22 : identité 5 + change_lock_state + verify_secret (0x7c) = 7 records.
+                11 | 12 | 14 | 15 | 26 => 7,
                 // J26 (17), J-match (20) and J32 (21) = J19-A1 keystore half: identity 5 + change_lock_state unlock = 6 records (like 10).
                 10 | 17 | 20 | 21 => 6,
                 // J27 (18) = getcap, set_env, create_keybag, change_secret, verify_secret = 5 records (distinct layout from 9).
@@ -8214,7 +8339,7 @@ mod drv {
                     16 => core.sks_kcu == KcuPhase::Done,
                     15 => core.sks_kcw == KcwPhase::Done,
                     19 | 22 => core.sks_fv == FvPhase::Done,
-                    13 | 14 | 18 => core.sks_vs == VsPhase::Done,
+                    13 | 14 | 18 | 26 => core.sks_vs == VsPhase::Done,
                     12 => core.scrd_ctx == ScrdPhase::Done,
                     10 | 11 | 17 | 20 | 21 => core.sks_cls == ClsPhase::Done,
                     5..=7 | 9 => core.sks_mskb == MskbPhase::Done,
@@ -8281,8 +8406,8 @@ mod drv {
                             // J20-A (allow_sks=12) : 6e = change_lock_state (A1), 7e = scrd ContextCreate.
                             rec[sks_ipc::OUT_SIZE * 5..sks_ipc::OUT_SIZE * 6].copy_from_slice(&core.cls_out);
                             rec[sks_ipc::OUT_SIZE * 6..sks_ipc::OUT_SIZE * 7].copy_from_slice(&core.scrd_out);
-                        } else if param_allow_sks() == 14 {
-                            // J22 (allow_sks=14) : PAS de change_secret. 6e = change_lock_state (A1), 7e = verify_secret.
+                        } else if matches!(param_allow_sks(), 14 | 26) {
+                            // J22 (allow_sks=14) / J35 (26) : PAS de change_secret. 6e = change_lock_state (A1), 7e = verify_secret.
                             rec[sks_ipc::OUT_SIZE * 5..sks_ipc::OUT_SIZE * 6].copy_from_slice(&core.cls_out);
                             rec[sks_ipc::OUT_SIZE * 6..sks_ipc::OUT_SIZE * 7].copy_from_slice(&core.vs_out);
                         } else if param_allow_sks() == 15 {
@@ -8345,7 +8470,8 @@ mod drv {
                         || n == sks_keybag::MSKB_LEN
                 }
                 // J26 (17), J-match (20) and J32 (21) write the EXACT J19-A1 bodies (identity chain + change_lock_state), all phase-routed.
-                10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 20 | 21 => true,
+                // J35 (26) writes the J22 bodies (identity + change_lock_state) then verify_secret 0x7c, phase-routed.
+                10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 20 | 21 | 26 => true,
                 // J27 (18): writes create_keybag (0x78), change_secret (variable), verify_secret (0x8c), all phase-routed.
                 18 => true,
                 // J29 (19) / J34 (22): write load_keybag import (~0x630) then fv_unwrap_vek (~0x1ec), both variable, phase-routed.
@@ -8530,6 +8656,7 @@ mod drv {
                                 // moment. Échec de création → le fil du probe n'aura aucune requête : rien envoyé à 0x12.
                                 if param_allow_sks() >= 2 {
                                     let tool = match param_allow_sks() {
+                                        26 => "sks_setenv run --passcode-probe (J35 : identité + change_lock_state + verify_secret 0x7c, passcode de test épinglé J35PRB = blob1 du create)",
                                         25 => "sks_setenv run --mediakey-file … [--chain-frame ×5] (allow_sks=25 : niveau 24 + variantes match_variant ; cf. pending/mk25_match_variants_go.sh)",
                                         24 => "sks_setenv run --mediakey-file … (allow_sks=24 : catacombe T0, puis getcap/set_env/[0x32 si bit2_steps bit0] T1, puis [0x71 si bit2_steps bit1] T2 via sbiod --upto bit2-match, puis passe de match)",
                                         23 => "sks_setenv run --mediakey-file … (allow_sks=23 : sonde media-key, getcap/set_env/0x32 après 2 passes capteur)",
@@ -8713,7 +8840,13 @@ mod drv {
                 dev_err!(pdev, "allow_sks=25 avec allow_xart_save_ack=1 exige xart_save_policy=2 (acquitter, époque Linux) ; sinon allow_xart_save_ack=0 : refus\n");
                 return Err(EINVAL);
             }
-            if param_allow_sks() > 25
+            // J35 (allow_sks=26) : keystore PUR (relais/bio interdits par la clause générique ci-dessous) ET tout SAVE xART
+            // = Halt sans ACK (allow_xart_save_ack=0 obligatoire, xart_save_policy=0) : rien n'est jamais persisté.
+            if param_allow_sks() == 26 && (param_allow_save_ack() || param_save_policy() != 0) {
+                dev_err!(pdev, "allow_sks=26 (J35) exige allow_xart_save_ack=0 et xart_save_policy=0 (tout SAVE = arrêt sans ACK) : refus\n");
+                return Err(EINVAL);
+            }
+            if param_allow_sks() > 26
                 || (matches!(param_allow_sks(), 24 | 25) && !j24bit2_identity_plus_sensor)
                 || (param_allow_sks() == 17 && !j26_identity_plus_sensor)
                 || (param_allow_sks() == 20 && !j20match_identity_plus_sensor)
@@ -8726,7 +8859,7 @@ mod drv {
                         || (param_sbio_bio() != 0 && !j18_enroll_probe && !j26_enroll_probe)
                         || (param_allow_relay() && !j17_identity_plus_sensor && !j26_identity_plus_sensor && !j20match_identity_plus_sensor && !j32_identity_plus_sensor && !j34match_identity_plus_sensor && !j23mediakey_identity_plus_sensor && !j24bit2_identity_plus_sensor)))
             {
-                dev_err!(pdev, "allow_sks vaut 0..25 (24 = bit2 puis match, 25 = 24 + variantes match_variant, save_ack=0 obligatoire : +allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=0 allow_catacomb=1 allow_sbio_match=1) ; allow_sks>=1 exige allow_sbio=1, sbio_open=1, allow_sbio_relay=0 (sauf J17 : +allow_sbio_relay=1 allow_sbio_params=3 ; J18 : +allow_sbio_bio=1 ; J26 allow_sks=17 : +allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=2, sonde d'enrôlement sous keybag déverrouillé ; J-match allow_sks=20 : +allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=0 allow_catacomb=1 allow_sbio_match=1, unlock natif PUIS passe de match ; J32 allow_sks=21 : mêmes exigences que 20, mais catacombe PUIS unlock PUIS match ; J34 allow_sks=22 : mêmes exigences que 21, mais IMPORT du vrai keybag/escrow macOS différé PUIS match ; allow_sks=23 (sonde bit2 media-key) : +allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=0 allow_catacomb=0 allow_sbio_match=0, chaîne EP 0x12 différée 0x44/0x32 SANS catacombe ni match ; J19 allow_sks=10/11, J20-A allow_sks=12, J21 phase 1 allow_sks=13, J22 allow_sks=14, J24 allow_sks=15, J25 allow_sks=16, J27 allow_sks=18, J29 allow_sks=19 : relais/bio TOUJOURS interdits) : refus\n");
+                dev_err!(pdev, "allow_sks vaut 0..26 (26 = J35 passcode de test, keystore pur, save_ack=0 ; 24 = bit2 puis match, 25 = 24 + variantes match_variant, save_ack=0 obligatoire : +allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=0 allow_catacomb=1 allow_sbio_match=1) ; allow_sks>=1 exige allow_sbio=1, sbio_open=1, allow_sbio_relay=0 (sauf J17 : +allow_sbio_relay=1 allow_sbio_params=3 ; J18 : +allow_sbio_bio=1 ; J26 allow_sks=17 : +allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=2, sonde d'enrôlement sous keybag déverrouillé ; J-match allow_sks=20 : +allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=0 allow_catacomb=1 allow_sbio_match=1, unlock natif PUIS passe de match ; J32 allow_sks=21 : mêmes exigences que 20, mais catacombe PUIS unlock PUIS match ; J34 allow_sks=22 : mêmes exigences que 21, mais IMPORT du vrai keybag/escrow macOS différé PUIS match ; allow_sks=23 (sonde bit2 media-key) : +allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=0 allow_catacomb=0 allow_sbio_match=0, chaîne EP 0x12 différée 0x44/0x32 SANS catacombe ni match ; J19 allow_sks=10/11, J20-A allow_sks=12, J21 phase 1 allow_sks=13, J22 allow_sks=14, J24 allow_sks=15, J25 allow_sks=16, J27 allow_sks=18, J29 allow_sks=19 : relais/bio TOUJOURS interdits) : refus\n");
                 return Err(EINVAL);
             }
             if (param_allow_xart() && param_allow_boot() == 0)
