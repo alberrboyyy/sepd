@@ -1,0 +1,8 @@
+sks_setenv: cpx-encryption-mode = 0 (/proc/device-tree/defaults/cpx-encryption-mode absent → 0 (comme le kext))
+sks_setenv: /dev/sep_sks ouvert
+sks_setenv: le noyau n'attend plus get_capabilities (déjà fait, délai dépassé, EP non ouverts, ou getcap non RÉPONDU)
+sks_setenv: écrit /home/albert/Desktop/sep-touchid/logs/20261219-002048_mk23-bit2-probe/sks_unwrap_media_key_outcome.bin
+VERDICT getcap : NON ENVOYÉ
+VERDICT setenv : NON ENVOYÉ (aucun mot set_env vers 0x12)
+VERDICT sks unwrap_media_key : NON ENVOYÉ (set_env non ACCEPTÉ, ou requête manquante)
+sks_setenv: media-key VERDICT : unwrap_media_key SILENCE/NON ENVOYÉ — rien à comparer (voir dmesg)

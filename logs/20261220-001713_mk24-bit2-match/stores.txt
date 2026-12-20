@@ -1,0 +1,9 @@
+=== mk24 bit2 puis match (allow_sks=24) — 2026-12-20T00:17:13+01:00
+époque xART = /home/albert/Desktop/sep-touchid/state/store-bhv (os_uuid 375ac68e71094f35a7ec8706c6a59c03, masters 70e938bd/f6d6f5fd) ; servie VERBATIM, save_ack=0
+catacombe   = /home/albert/Desktop/sep-touchid/state/catacomb-bhv (uid_none d8403efc, uid_501 93004f60, biolockout 22b758ff)
+corps 0x32  = /home/albert/apfs-keybag-20261218-153900/unwrap_media_key_0x32_body.bin (148 o, 43b15e59) ; u64 @0x58 = 1 imposé (sks_setenv + porte noyau)
+étapes      = BIT2_STEPS=2 (0x32=non 0x71=OUI)
+insmod      = allow_boot=1 allow_xart=1 allow_xart_save_ack=0 allow_sbio=1 allow_sbio_relay=1 sbio_open=1 allow_sbio_params=3 allow_sbio_bio=0 allow_catacomb=1 allow_sbio_match=1 allow_sks=24 bit2_steps=2
+.ko         = /home/albert/kbuild/mk24/sep_native.ko sha 70c8a2f300f83a44… vermagic 7.3.7-1-1-ARCH
+copie du store avant run : /home/albert/Desktop/sep-touchid/state/store-bhv.avant-mk24-20261220-001713
+capteur : spi2.0

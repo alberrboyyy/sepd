@@ -1,0 +1,5 @@
+sks_setenv: cpx-encryption-mode = 0 (/proc/device-tree/defaults/cpx-encryption-mode absent → 0 (comme le kext))
+sks_setenv: /dev/sep_sks ouvert
+sks_setenv: get_capabilities accepté par le noyau après 506 essai(s) EAGAIN
+sks_setenv: écrit /home/albert/Desktop/sep-touchid/logs/20261219-002858_mk23-bit2-probe/sks_getcap_request.bin
+sks_setenv: set_env refusé par le noyau : Invalid argument (os error 22) (rien envoyé ; voir dmesg)

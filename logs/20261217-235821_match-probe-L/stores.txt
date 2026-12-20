@@ -1,0 +1,23 @@
+MATCH token-less (étape 2) + import catacombe L + époque xART L2 servie — 2026-12-17T23:58:21+01:00
+insmod : allow_boot=1 allow_xart=1 allow_xart_save_ack=0 allow_sbio=1 allow_sbio_relay=1 sbio_open=1 allow_sbio_params=3 allow_catacomb=1 allow_sbio_match=1 allow_sks=0 (AUCUN ACK de SAVE)
+store xART = /home/albert/Desktop/sep-touchid/state/store (EP 0x13, verbatim) :
+-rw-r--r-- 1 albert albert  441 Dec 17 23:37 /home/albert/Desktop/sep-touchid/state/store/locker_2438821b3dc0faf876d7aad6ca4dc668.bin
+-rw-r--r-- 1 albert albert   64 Dec 17 23:37 /home/albert/Desktop/sep-touchid/state/store/locker_276377ed2009be0562de50954a060ad7.bin
+-rw-r--r-- 1 albert albert 1728 Dec 17 23:37 /home/albert/Desktop/sep-touchid/state/store/locker_407e94c4f60495b3f2fbf5a8a31ae719.bin
+-rw-r--r-- 1 albert albert   77 Dec 17 23:37 /home/albert/Desktop/sep-touchid/state/store/locker_8624497a8c2ff2582625a036fab3b8e3.bin
+-rw-r--r-- 1 albert albert   40 Dec 17 23:37 /home/albert/Desktop/sep-touchid/state/store/locker_9133c5d52d8f276460f2ff4851d26065.bin
+-rw-r--r-- 1 albert albert 8212 Dec 17 23:37 /home/albert/Desktop/sep-touchid/state/store/locker_9af32c69e0ddb2f7d209280d5edbf51d.bin
+-rw-r--r-- 1 albert albert  105 Dec 17 23:37 /home/albert/Desktop/sep-touchid/state/store/locker_c1de4b219dde7ad3bfd028ff7741809a.bin
+-rw-r--r-- 1 albert albert  124 Dec 17 23:37 /home/albert/Desktop/sep-touchid/state/store/locker_c5e7074a4d12cc768ded11a17e38e4fa.bin
+-rw-r--r-- 1 albert albert  111 Dec 17 23:37 /home/albert/Desktop/sep-touchid/state/store/locker_e01e3b5e2c38f5960968a4d52ae2b22b.bin
+-rw-r--r-- 1 albert albert 1132 Dec 17 23:37 /home/albert/Desktop/sep-touchid/state/store/master_1.bin
+-rw-r--r-- 1 albert albert  856 Dec 17 23:37 /home/albert/Desktop/sep-touchid/state/store/master_2.bin
+os_uuid (apfs-preboot-uuid macOS) = 375ac68e71094f35a7ec8706c6a59c03
+store catacombe = /home/albert/Desktop/sep-touchid/state/catacomb (EP 0x08, 0x6d LoadCatacomb) :
+-rw-r--r-- 1 albert albert   105 Dec 17 23:37 /home/albert/Desktop/sep-touchid/state/catacomb/biolockout.bin
+-rw-r--r-- 1 albert albert 20735 Dec 17 23:37 /home/albert/Desktop/sep-touchid/state/catacomb/catacomb_uid_501.bin
+-rw-r--r-- 1 albert albert   236 Dec 17 23:37 /home/albert/Desktop/sep-touchid/state/catacomb/catacomb_uid_none.bin
+importés (0x6d) = catacomb_uid_none (uid 0xffffffff) PUIS catacomb_uid_501 (uid 0x1f5) ; biolockout.bin EXCLU (HRLB, non émis)
+répertoire d'import (2 LTFC staged) = /home/albert/Desktop/sep-touchid/logs/20261217-235821_match-probe-L/catacomb-import
+copie du store xART avant run : /home/albert/Desktop/sep-touchid/state/store.avant-match-20261217-235821
+capteur : spi2.0 (contrôleur spi2)

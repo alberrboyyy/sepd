@@ -1,0 +1,15 @@
+Dec 20 00:03:24 alarm kernel: sep_native soc:sep-native: /dev/sep_sks prêt (lancer sks_setenv run --mediakey-file … (allow_sks=24 : catacombe T0, puis getcap/set_env/[0x32 si bit2_steps bit0] T1, puis [0x71 si bit2_steps bit1] T2 via sbiod --upto bit2-match, puis passe de match))
+Dec 20 00:03:34 alarm kernel: sep_native soc:sep-native: sbio < TAG 0x01 TYPE 0x15 PARAM 0x00 DATA 0x000001f5 (notification lockState, après le 0x73) : 0x000001f500150108
+Dec 20 00:03:34 alarm kernel: sep_native soc:sep-native: sbio < TAG 0x01 TYPE 0x55 PARAM 0x00 DATA 0x000001f5 (notification lockState, après le 0x73) : 0x000001f500550108
+Dec 20 00:03:35 alarm kernel: sep_native soc:sep-native: BIT2 T0 (après les 2 imports catacombe 0x6d, AVANT toute op EP 0x12) : lockState uid 501 = TYPE 0x55 → bit2 = 1 (2 notif(s) uid 501 depuis le début)
+Dec 20 00:03:35 alarm kernel: sep_native soc:sep-native: sks unwrap_media_key > EP 0x12 TAG 0x32 TYPE 0x03 PARAM 0x00 DATA 0x00940000 ; A12 = 0x94 o (handle_y 0x0000000000000001, media-key enveloppée 0x28 o, en-tête reconstruit + condensé v2) ; aucun autre mot vers 0x12
+Dec 20 00:03:35 alarm kernel: sep_native soc:sep-native: sks unwrap_media_key < réponse appariée : TAG 0xb2 TYPE 0x03 PARAM 0 DATA 0x00b40000 (longueur 0xb4, drapeaux d'appel 0x0000) : 0x00b400000003b212 ; B12 CAVIARDÉ : 180 o lus, 116 non nuls, sha256[0..8] [c1, cd, ba, eb, 56, 98, 95, d9]
+Dec 20 00:03:35 alarm kernel: sep_native soc:sep-native: VERDICT sks unwrap_media_key : DÉSENVELOPPÉ (PARAM 0 ; le SEP accepte la media-key disque en session native ; TAG 0xb2) : 0x00b400000003b212
+Dec 20 00:03:35 alarm kernel: sep_native soc:sep-native: sbio relais > loadBioLockoutRecord (0x71) : charge 105 o en 1 fragment(s), tête [48, 52, 4c, 42, 01, 00, 00, 00]
+Dec 20 00:03:35 alarm kernel: sep_native soc:sep-native: sbio < TAG 0x01 TYPE 0x11 PARAM 0x00 DATA 0x000001f5 (notification lockState, après le 0x73) : 0x000001f500110108
+Dec 20 00:03:35 alarm kernel: sep_native soc:sep-native: sbio < TAG 0xfc TYPE 0x71 PARAM 0x00 DATA 0x00000000 (GT, après le 0x73) : 0x000000000071fc08
+Dec 20 00:03:35 alarm kernel: sep_native soc:sep-native: sbio relais < loadBioLockoutRecord TAG 0xfc fragment 1 : total 0x0 offset 0x0 long 0x0 (complet)
+Dec 20 00:03:35 alarm kernel: sep_native soc:sep-native: BIT2 T2 (après 0x71 LoadBioLockoutRecord (ACK reçu), AVANT la passe de match) : lockState uid 501 = TYPE 0x11 → bit2 = 0 (3 notif(s) uid 501 depuis le début)
+Dec 20 00:03:35 alarm kernel: sep_native soc:sep-native: sbio relais : loadBioLockoutRecord (0x71) terminé, réponse 0 o en 1 fragment(s), tête []
+Dec 20 00:03:35 alarm kernel: sep_native soc:sep-native: BIT2 T1 (après getcap/set_env/unwrap_media_key 0x32) : lockState uid 501 = TYPE 0x11 → bit2 = 0 (3 notif(s) uid 501 depuis le début)
+Dec 20 00:03:35 alarm kernel: sep_native soc:sep-native: bit2 : 0x71 LoadBioLockoutRecord ADMIS (une fois, bit2_steps bit1=1) ; puis passe de match

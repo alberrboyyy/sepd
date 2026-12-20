@@ -1,0 +1,4 @@
+[  203.830915] sep_native soc:sep-native: /dev/sep_native prêt (lancer sepd) ; ACK des SAVE : refusé (un SAVE → Halted)
+[  323.895445] sep_native soc:sep-native: VERDICT sks getcap : NON ENVOYÉ (aucun mot vers 0x12)
+[  323.895451] sep_native soc:sep-native: VERDICT sks setenv : NON ENVOYÉ (aucun mot set_env vers 0x12)
+[  323.895460] sep_native soc:sep-native: VERDICT sks unwrap_media_key : NON ENVOYÉ (set_env non ACCEPTÉ, ou requête manquante)
