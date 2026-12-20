@@ -400,3 +400,13 @@ Fail-closed à chaque porte (§1.3). Aucune clé ni secret journalisé (§5.3, `
 - /home/albert/Desktop/sep-touchid/driver/rust/sepd/src/lib.rs
 - /home/albert/Desktop/sep-touchid/driver/rust/sbiod/src/lib.rs
 - /home/albert/Desktop/sep-touchid/pending/mk27_save_ack_match_go.sh
+
+---
+
+## Décisions d'Albert (2026-12-20, discussion pendant la préparation de mk28)
+
+- **Branchements voulus** : `sudo`, écran de verrouillage (hyprlock) et polkit — `sudo` et hyprlock **en même temps**, pas l'un après l'autre.
+- **greetd (connexion au démarrage) : oui aussi.** Raison : la phrase de passe LUKS est déjà saisie à chaque boot (GRUB lit `/boot` dans le LUKS), donc un secret a été tapé avant que l'empreinte soit acceptée. Cela remplace la règle Apple « mot de passe après redémarrage » ; pas de mot de passe Linux supplémentaire exigé par le démon. (Corrige le §5.5, qui déconseillait l'ouverture de session au boot.)
+- **Cap à terme : piloter le SEP au maximum**, pas seulement un verdict oui/non. Cas d'usage cité : le mot de passe maître (KeePass) confié une fois après le déverrouillage LUKS, puis rendu sur empreinte. À instruire : (a) version logicielle, le démon garde le secret en mémoire et le rend après un match ; (b) version SEP, le secret est scellé par le SEP et rendu seulement après un match (kc_wrap/kc_unwrap natifs prouvés le 2026-12-07 ; lien avec un match NON établi).
+- **Nom** : à choisir, en anglais (propositions faites le 2026-12-20 ; `sepauthd` n'est pas retenu d'office).
+- Machine : Hyprland, greetd, hyprlock, polkit ; pas de fprintd installé.
