@@ -1144,6 +1144,15 @@ pub fn finalize_verify_secret(b: &mut [u8; VS_LEN], handle: u64, neg_uid: u32) {
     b[OFF_DIGEST..OFF_DIGEST + DIGEST_LEN].copy_from_slice(&d);
 }
 
+/// J37 : remplace le credential 16 o (blob#2 @0x74) d'un verify_secret 0x8c déjà contrôlé et recalcule le condensé v2.
+/// Seul le noyau l'appelle, au moment de l'envoi, avec le handle d'un scrd ContextCreate réussi (même discipline que
+/// `finalize_verify_secret` : la valeur vient d'une réponse SEP, jamais inventée).
+pub fn set_vs_credential(b: &mut [u8; VS_LEN], cred: &[u8; VS_CRED_LEN]) {
+    b[OFF_VS_CRED..OFF_VS_CRED + VS_CRED_LEN].copy_from_slice(cred);
+    let d = frame_digest(b, HDR_VERSION_V2, OFF_STATE, VS_LEN).unwrap_or([0; DIGEST_LEN]);
+    b[OFF_DIGEST..OFF_DIGEST + DIGEST_LEN].copy_from_slice(&d);
+}
+
 /// What the kernel gate reads back from a verify_secret request (journal only).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VerifySecretReq {
@@ -1315,10 +1324,27 @@ pub fn check_j35_vs_against_cls(cls: &ChangeLockStateReq, vs: &VerifySecretNcReq
 /// credential = credential de test J36, neg_uid = celui de l'uid 1000 (`sbio_gate::J36_ENROLL_UID`, l'userID du 0x03),
 /// et neg_uid / handle_y = ceux du change_lock_state accepté (dont le blob est aussi le passcode de test).
 pub fn check_j36_vs_against_cls(cls: &ChangeLockStateReq, vs: &VerifySecretReq) -> Result<()> {
+    check_vs_cred_against_cls(cls, vs, &crate::sbio_gate::J36_ENROLL_CRED)
+}
+
+// --- J37 (allow_sks=28) : verify_secret 0x7c PUIS scrd ContextCreate PUIS verify_secret 0x8c -------------------------
+// `docs/native_enroll_gate_j37.md`. Deux verify_secret dans la même chaîne : le 0x7c (J35, sans credential) en 7e
+// transaction, puis le 0x8c en 8e. Le credential du 0x8c est soit le handle 16 o rendu par un scrd ContextCreate
+// RÉUSSI (substitué par le noyau, jamais vu par l'espace utilisateur), soit — si ContextCreate échoue — le credential
+// de test J36 (l'espace utilisateur écrit TOUJOURS le 0x8c avec le credential de test ; le noyau substitue).
+
+/// Compteur de transaction du 1er verify_secret de J37 (0x7c) : identité 1..5, change_lock_state A1 6, **7**.
+pub const VS_TXN_J37_FIRST: u8 = VS_TXN_NO_CS;
+/// Compteur de transaction du 2e verify_secret de J37 (0x8c) : **8** (le scrd n'a pas de compteur, VU §12.2).
+pub const VS_TXN_J37_SECOND: u8 = VS_TXN_NO_CS + 1;
+
+/// Porte de cohérence générique (J36/J37) : secret = passcode de test, credential = `cred`, neg_uid = celui de l'uid
+/// 1000, neg_uid / handle_y = ceux du change_lock_state accepté (dont le blob est aussi le passcode de test).
+pub fn check_vs_cred_against_cls(cls: &ChangeLockStateReq, vs: &VerifySecretReq, cred: &[u8; VS_CRED_LEN]) -> Result<()> {
     j35_pin("J36 : secret du verify_secret != passcode de test J35PRB", &vs.secret)?;
     j35_pin("J36 : blob du change_lock_state != passcode de test J35PRB", &cls.account[..cls.account_len])?;
-    if vs.credential != crate::sbio_gate::J36_ENROLL_CRED {
-        return Err(Error::Unexpected("J36 : credential du verify_secret != credential de test J36"));
+    if vs.credential != *cred {
+        return Err(Error::Unexpected("J36/J37 : credential du verify_secret != credential attendu"));
     }
     if vs.neg_uid != neg_uid(crate::sbio_gate::J36_ENROLL_UID) {
         return Err(Error::OutOfRange("J36 : neg_uid du verify_secret != celui de l'uid 1000", u64::from(vs.neg_uid)));
@@ -2910,6 +2936,31 @@ mod tests {
         let cls_alb = check_change_lock_state(&encode_change_lock_state(&f, 1, 0xffff_fc18, b"albert").unwrap()).unwrap();
         assert!(check_j36_vs_against_cls(&cls_alb, &v).is_err());
         assert_eq!(neg_uid(crate::sbio_gate::J36_ENROLL_UID), 0xffff_fc18);
+    }
+
+    #[test]
+    fn j37_credential_substitution_redigests_and_pins() {
+        let f = fields();
+        let test = crate::sbio_gate::J36_ENROLL_CRED;
+        let mut b = encode_verify_secret(&f, 1, 0xffff_fc18, &J35_PROBE_PASS, &test).unwrap();
+        let cls = check_change_lock_state(&encode_change_lock_state(&f, 1, 0xffff_fc18, &J35_PROBE_PASS).unwrap()).unwrap();
+        // Avant substitution : le 0x8c écrit par l'espace utilisateur porte le credential de test.
+        assert!(check_vs_cred_against_cls(&cls, &check_verify_secret(&b).unwrap(), &test).is_ok());
+        let handle = [0xa5u8; VS_CRED_LEN]; // valeur synthétique (aucune valeur SEP réelle dans les tests)
+        let before = b;
+        set_vs_credential(&mut b, &handle);
+        // Seuls le credential (0x74..0x84) et le condensé (0x04..0x14) changent ; la trame reste valide.
+        for i in 0..VS_LEN {
+            if !(OFF_VS_CRED..OFF_VS_CRED + VS_CRED_LEN).contains(&i) && !(OFF_DIGEST..OFF_DIGEST + DIGEST_LEN).contains(&i) {
+                assert_eq!(b[i], before[i], "octet {i:#x} modifié");
+            }
+        }
+        let v = check_verify_secret(&b).unwrap();
+        assert_eq!(v.credential, handle);
+        assert!(check_vs_cred_against_cls(&cls, &v, &handle).is_ok());
+        assert!(check_vs_cred_against_cls(&cls, &v, &test).is_err());
+        assert!(check_j36_vs_against_cls(&cls, &v).is_err());
+        assert_eq!((VS_TXN_J37_FIRST, VS_TXN_J37_SECOND), (7, 8));
     }
 
     #[test]

@@ -1351,6 +1351,101 @@ pub fn j36_verdict(recs: &[u8]) -> Result<(String, i32), String> {
     }
 }
 
+/// Issue du scrd ContextCreate de J37 (8e enregistrement), lue sur le mot réponse et le résumé caviardé du noyau.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum J37Scrd {
+    NotSent,
+    Silence,
+    /// Mot reçu mais pas un écho EP 0x0a TAG 1 (incohérent).
+    Odd,
+    /// `info` ≠ 0 : erreur SEP (J20-A sous TAG 3 : 94).
+    SepError(u32),
+    /// `info` 0 mais longueur < 0x15 : aucun handle.
+    NoHandle(u16),
+    /// `info` 0, longueur ≥ 0x15 : le noyau a gardé le handle (jamais rendu ici).
+    Handle(u16),
+}
+
+/// Lecture du 8e enregistrement J37 (scrd ContextCreate). Jamais un octet de réponse : mot + résumé caviardé.
+pub fn j37_scrd_step(rec: &[u8]) -> Result<(String, J37Scrd), String> {
+    let (kind, raw, snap) = sks_ipc::decode_outcome(rec).map_err(|e| format!("scrd ContextCreate : enregistrement illisible ({e:?})"))?;
+    let red = match sks_keybag::RedactedReply::decode(snap) {
+        Some(r) => format!(" ; B0a CAVIARDÉE : {} o lus, {} non nuls, sha256[0..8] {}", r.len, r.nonzero, hex(&r.sha8)),
+        None if kind == sks_ipc::OUT_REPLIED => " ; B0a NON affichée (instantané non caviardé : pas un .ko J37 — octets ignorés)".into(),
+        None => String::new(),
+    };
+    Ok(match kind {
+        sks_ipc::OUT_NOT_SENT => ("J37 scrd ContextCreate : NON ENVOYÉ".into(), J37Scrd::NotSent),
+        sks_ipc::OUT_SILENCE => ("J37 scrd ContextCreate : SILENCE".into(), J37Scrd::Silence),
+        sks_ipc::OUT_REPLIED => {
+            let w = Word::decode(raw);
+            let (info, len) = (scrd::scrd_reply_info(&w), scrd::scrd_len(&w));
+            let st = if !scrd::is_scrd_reply_tag(&w, scrd::TAG_CMD_MACOS) {
+                J37Scrd::Odd
+            } else if info != 0 {
+                J37Scrd::SepError(info)
+            } else if usize::from(len) >= scrd::CTX_CREATE_REPLY_LEN {
+                J37Scrd::Handle(len)
+            } else {
+                J37Scrd::NoHandle(len)
+            };
+            let what = match st {
+                J37Scrd::Handle(_) => "SUCCÈS, handle 16 o gardé par le noyau (caviardé)".to_string(),
+                J37Scrd::SepError(i) => format!("ERREUR SEP info={i} ({i:#x})"),
+                J37Scrd::NoHandle(_) => "info 0 sans handle (réponse < 21 o)".to_string(),
+                _ => "mot inattendu (pas un écho EP 0x0a TAG 1)".to_string(),
+            };
+            (format!("J37 scrd ContextCreate : TAG {:#04x} length16 {len:#x} info {info} → {what}{red} (mot {raw:#018x})", w.tag), st)
+        }
+        k => return Err(format!("scrd ContextCreate : type d'enregistrement inconnu {k}")),
+    })
+}
+
+/// Verdict J37 (`docs/native_enroll_gate_j37.md` §5) sur les 7 enregistrements après getcap/set_env : create, copy,
+/// make_system, change_lock_state, verify_secret 0x7c, scrd ContextCreate, verify_secret 0x8c. rc 0 = une mesure a été
+/// LUE (0x8c lu, ou 0x7c refusé lu) ; rc 1 = chaîne incomplète / silence (rien à conclure).
+pub fn j37_verdict(recs: &[u8]) -> Result<(String, i32), String> {
+    let rec = |i: usize| recs.get(sks_ipc::OUT_SIZE * i..sks_ipc::OUT_SIZE * (i + 1)).ok_or("enregistrements J37 trop courts".to_string());
+    let status = |r: &[u8]| sks_ipc::decode_outcome(r).ok().filter(|(k, _, _)| *k == sks_ipc::OUT_REPLIED).map(|(_, raw, _)| i32::from(sks_keybag::reply_word(&Word::decode(raw)).status));
+    let mut s = String::new();
+    let mut chain_ok = true;
+    for i in 0..4 {
+        let (line, _, good) = chain_step("J37", i, rec(i)?)?;
+        let _ = writeln!(s, "{line}");
+        chain_ok &= good;
+    }
+    let (l1, rd1, _) = chain_step("J37 (1er temps, 0x7c)", 4, rec(4)?)?;
+    let _ = writeln!(s, "{l1}");
+    let (ls, sc) = j37_scrd_step(rec(5)?)?;
+    let _ = writeln!(s, "{ls}");
+    let (l2, rd2, _) = chain_step("J37 (2e temps, 0x8c)", 4, rec(6)?)?;
+    let _ = writeln!(s, "{l2}");
+    if !chain_ok || !rd1 {
+        let _ = writeln!(s, "J37 VERDICT : chaîne INCOMPLÈTE ou 0x7c non lu (fail-closed) — rien à conclure");
+        return Ok((s, 1));
+    }
+    let st1 = status(rec(4)?);
+    if st1 != Some(0) {
+        let _ = writeln!(s, "J37 VERDICT : 0x7c PARAM {st1:?} alors que J35 rendait 0 (même trame) → à analyser ; scrd/0x8c/0x03 non joués");
+        return Ok((s, 0));
+    }
+    if !rd2 {
+        let _ = writeln!(s, "J37 VERDICT : 0x7c PARAM 0, scrd {sc:?}, mais 0x8c NON lu (silence / non envoyé) → rien à conclure sur le credential");
+        return Ok((s, 1));
+    }
+    let st2 = status(rec(6)?);
+    let lecture = match (sc, st2) {
+        (J37Scrd::Handle(_), Some(0)) => "(b) TRANCHÉ : 0x8c PARAM 0 avec le handle du ContextCreate → le credential est un contexte ACM (scrd) ; le noyau admet le 0x03 (verdict : sbiod / dmesg « VERDICT sbio 0x03 »)".to_string(),
+        (J37Scrd::Handle(_), Some(-1)) => "(b) 0x8c −1 MÊME avec un handle frais → le handle seul ne suffit pas (macOS joue 2 autres échanges scrd 0x33→0x18 et 0x18→0 avant le 0x8c, OOL non capturé) ; 0x03 NON envoyé".to_string(),
+        (J37Scrd::Handle(_), x) => format!("(b) 0x8c PARAM {x:?} (inédit) avec le handle → à analyser ; 0x03 NON envoyé"),
+        (_, Some(0)) => format!("(a) TRANCHÉ : 0x8c PARAM 0 avec le credential de TEST après le 0x7c (scrd {sc:?}) → l'ordre 0x7c→0x8c suffisait, le credential est libre ; le noyau admet le 0x03"),
+        (_, Some(-1)) => format!("(a) 0x8c −1 avec le credential de test même après le 0x7c → l'ordre n'est pas en cause ; scrd {sc:?} : pas de handle à présenter (si info=94 : le TAG 1 ne lève pas l'erreur de J20-A)"),
+        (_, x) => format!("(a) 0x8c PARAM {x:?} (inédit) avec le credential de test → à analyser ; 0x03 NON envoyé"),
+    };
+    let _ = writeln!(s, "J37 VERDICT : {lecture}");
+    Ok((s, 0))
+}
+
 // --- mk25 (allow_sks=25, match_variant bit4) : chaîne keybag de login rejouée — verdicts -----------------------------
 
 /// Verdict d'une trame de la chaîne keybag (`sks_keybag::KBC_*`). La réponse n'est jamais lue ici : PARAM + résumé.
@@ -1764,6 +1859,44 @@ mod tests {
         assert!(t.contains("NON envoyé"));
         let (_, rc) = j36_verdict(&[ckb, copy, mskb, cls, encode_outcome(OUT_SILENCE, 0, &[0; OUT_SNAP])].concat()).unwrap();
         assert_eq!(rc, 1);
+    }
+
+    #[test]
+    fn j37_verdict_reads_word_and_redacted_summary_only() {
+        let mut body = [0x5au8; OUT_SNAP];
+        body[0x58..0x5c].copy_from_slice(&1u32.to_le_bytes()); // handle keybag affiché exprès, le reste jamais
+        let red = |wh: bool| if wh { sks_keybag::redact_reply_with_handle(&body, 0x5c).encode() } else { sks_keybag::redact_reply(&body, 0x58).encode() };
+        let ckb = encode_outcome(OUT_REPLIED, Word::new(0x12, 0x81, 3, 0, 0x005c_0000).encode(), &red(true));
+        let copy = encode_outcome(OUT_REPLIED, Word::new(0x12, 0x82, 4, 0, 0x05dc_0000).encode(), &red(false));
+        let mskb = encode_outcome(OUT_REPLIED, Word::new(0x12, 0x8d, 5, 0, 0x0058_0001).encode(), &red(false));
+        let cls = encode_outcome(OUT_REPLIED, Word::new(0x12, 0x00, 1, 0, 0xffff_fc18).encode(), &red(false));
+        let vs1 = encode_outcome(OUT_REPLIED, Word::new(0x12, 0xa1, 7, 0, 0x0060_0000).encode(), &red(false));
+        let scrd_ok = encode_outcome(OUT_REPLIED, Word::new(0x0a, 0x01, 0x15, 0, 0).encode(), &sks_keybag::redact_reply(&body[..0x15], 0x15).encode());
+        let scrd_94 = encode_outcome(OUT_REPLIED, Word::new(0x0a, 0x01, 0x00, 0x40, 94).encode(), &sks_keybag::redact_reply(&[], 0x4000).encode());
+        let vs2_0 = encode_outcome(OUT_REPLIED, Word::new(0x12, 0xa1, 8, 0, 0x0060_0000).encode(), &red(false));
+        let vs2_m1 = encode_outcome(OUT_REPLIED, Word::new(0x12, 0xa1, 8, 0xff, 0).encode(), &red(false));
+        let run = |sc: &[u8; sks_ipc::OUT_SIZE], v2: &[u8; sks_ipc::OUT_SIZE]| j37_verdict(&[ckb, copy, mskb, cls, vs1, *sc, *v2].concat()).unwrap();
+        let (t, rc) = run(&scrd_ok, &vs2_0);
+        assert_eq!(rc, 0);
+        assert!(t.contains("(b) TRANCHÉ") && !t.contains("5a5a5a5a"), "{t}");
+        let (t, _) = run(&scrd_ok, &vs2_m1);
+        assert!(t.contains("handle seul ne suffit pas"));
+        let (t, _) = run(&scrd_94, &vs2_m1);
+        assert!(t.contains("(a) 0x8c −1") && t.contains("info=94"));
+        let (t, _) = run(&scrd_94, &vs2_0);
+        assert!(t.contains("(a) TRANCHÉ"));
+        // un écho TAG 3 (J20-A) n'est pas lu comme un succès J37
+        let scrd_tag3 = encode_outcome(OUT_REPLIED, Word::new(0x0a, 0x03, 0x15, 0, 0).encode(), &red(false));
+        assert_eq!(j37_scrd_step(&scrd_tag3).unwrap().1, J37Scrd::Odd);
+        // 0x8c non envoyé → rc 1
+        let (t, rc) = run(&scrd_ok, &encode_outcome(OUT_NOT_SENT, 0, &[0; OUT_SNAP]));
+        assert_eq!(rc, 1);
+        assert!(t.contains("0x8c NON lu"));
+        // 0x7c refusé → lecture, rc 0
+        let vs1_bad = encode_outcome(OUT_REPLIED, Word::new(0x12, 0xa1, 7, 0xfb, 0).encode(), &red(false));
+        let (t, rc) = j37_verdict(&[ckb, copy, mskb, cls, vs1_bad, encode_outcome(OUT_NOT_SENT, 0, &[0; OUT_SNAP]), encode_outcome(OUT_NOT_SENT, 0, &[0; OUT_SNAP])].concat()).unwrap();
+        assert_eq!(rc, 0);
+        assert!(t.contains("J35 rendait 0"));
     }
 
     #[test]

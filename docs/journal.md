@@ -5278,3 +5278,22 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - Lecture : le passcode seul passe (J35 PARAM 0) ; ajouter un credential arbitraire → −1. Le credential n'est donc pas
   libre : soit il doit exister côté SEP (contexte ACM créé par scrd EP 0x0a, non capturé — cf. J20 err 94), soit il faut
   d'abord le 0x7c sans credential (macOS en envoie deux avant le 0x8c ; J36 l'a sauté). HYPOTHÈSES.
+
+## 2026-12-21 — J37 préparé : sens du −1 de J36, credential = contexte ACM ?, scrd sous TAG 1 (driver, hors matériel, Opus 5.5)
+- Sources : J36 `logs/20261221-152158_j36-native-enroll-gate/kernel.log` L555-L558 ; J35 `logs/20261221-144543…/kernel.log`
+  L299-L318 ; ENR `traces/20261206-012002…/sep.log` L898, L2067, L3068, L5955-L6006 + OOL 000576/001179/001723/003319/
+  003536 (champs non secrets et égalités seulement) ; `acm_token.md` §7.2, §9.1, §10.4, §12.4, §13 ; `bit2_lift_spec.md`.
+- VU : J36 0x8c −1 en 515 ms, SAVE master émis 276 ms après l'envoi (avant la réponse) ; J35 0x7c PARAM 0 en 14 ms ;
+  macOS 0x8c PARAM 0 en 29 ms ; macOS −1 (000576 −501, 001723 −502) en 2 ms juste après get_device_state PARAM −3.
+- VU : 0x27 003536, acmContext = {len 0x10 @+0x34, credential @+0x38} ; aucun 0x7c réussi sur −502 avant 003319 ;
+  2 ContextCreate (12 → 21 o) à −1,55 s et −0,135 s, paires scrd 0x33 → 0x18 et 0x18 → 0 avant ET après le 0x8c.
+- VU : 212 commandes scrd macOS, toutes TAG 1 DATA 0 ; 46 × (12 → 21 o) ; jamais TAG 3. Contredit la lecture §12.4
+  (TAG 3) qu'avait suivie J20-A (erreur 94).
+- DÉDUIT (moyen-fort) : le passcode est accepté (SAVE), le −1 vise le credential ; le credential est la forme externe
+  (16 o) du contexte ACM créé par scrd, pas un nonce libre (affaiblit `acm_token.md` §18). Non prouvé (OOL scrd non capturé).
+- Code : `allow_sks=28` (`j37_chain` : 0x7c → scrd INIT + ContextCreate TAG 1 → 0x8c avec handle (b) ou credential de
+  test (a) → 0x03 si PARAM 0 ; handle gardé dans le noyau, caviardé partout) ; `sks_setenv run --enroll-gate-j37` /
+  `check-j37`. Tests sep-proto 133, sks-setenv 16, sbiod, sepd verts (step5_57 déjà rouge avant). `.ko` 682b11f2
+  (vermagic 7.3.7-1-1-ARCH), binaires `~/kbuild/j37/SHA256SUMS.j37`.
+- Script : `pending/j37_native_enroll_gate.sh` (selftest OK) ; classe neuve (scrd TAG 1, 0x8c à handle SEP) → go Albert.
+  Doc : `docs/native_enroll_gate_j37.md`.
