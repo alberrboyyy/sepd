@@ -1245,6 +1245,21 @@ pub fn sanitize_media_record(rec: &mut [u8]) {
     }
 }
 
+/// J38/J39 : le 10e enregistrement est le résumé NON SECRET des 4 opérations scrd (magie `J38S`, champs info/longueur/
+/// satisfied/exigence, jamais le handle). `sanitize_media_record` le mettait à zéro (ce n'est pas un résumé caviardé
+/// EP 0x12) d'où « magie absente » en J38. Ici : réencodé depuis ses seuls champs connus, sinon mis à zéro.
+pub fn sanitize_j38_summary_record(rec: &mut [u8]) {
+    if rec.len() < sks_ipc::OUT_SIZE {
+        rec.fill(0);
+        return;
+    }
+    let snap = &mut rec[sks_ipc::OUT_HDR..sks_ipc::OUT_SIZE];
+    match scrd::decode_j38(snap) {
+        Some(ops) => snap.copy_from_slice(&scrd::encode_j38(&ops)),
+        None => snap.fill(0),
+    }
+}
+
 // --- J35 (allow_sks=26) : keybag natif créé AVEC le passcode de test, puis verify_secret 0x7c — verdicts -------------
 
 /// Noms des enregistrements 2..7 de J35 (après getcap et set_env), dans l'ordre du noyau.
@@ -1995,6 +2010,26 @@ mod tests {
         let (t, rc) = j37_verdict(&[ckb, copy, mskb, cls, vs1_bad, encode_outcome(OUT_NOT_SENT, 0, &[0; OUT_SNAP]), encode_outcome(OUT_NOT_SENT, 0, &[0; OUT_SNAP])].concat()).unwrap();
         assert_eq!(rc, 0);
         assert!(t.contains("J35 rendait 0"));
+    }
+
+    #[test]
+    fn j38_summary_survives_sanitizer() {
+        // Bug J38 (rc=2, « magie absente ») : sanitize_media_record effaçait le résumé J38S du 10e enregistrement.
+        let vp = scrd::J38Op { sent: true, replied: true, info: 0, len: 0x18, vp: scrd::VpReply { satisfied: 1, req_type: 1, req_state: 2, req_data_len: 4 } };
+        let ops = [vp, scrd::J38Op { sent: true, replied: true, ..Default::default() }, vp, scrd::J38Op::default()];
+        let raw = Word::new(0x0a, 0x01, 0, 0, 0).encode();
+        let mut rec = encode_outcome(OUT_REPLIED, raw, &scrd::encode_j38(&ops));
+        let mut old = rec;
+        sanitize_media_record(&mut old);
+        assert!(j38_ops_lines(&old).is_err(), "l'ancien assainissement efface la magie");
+        sanitize_j38_summary_record(&mut rec);
+        let (txt, got) = j38_ops_lines(&rec).unwrap();
+        assert_eq!(got, Some(ops));
+        assert!(txt.contains("satisfied 1"), "{txt}");
+        // Un instantané qui n'est pas un résumé J38 est mis à zéro.
+        let mut junk = encode_outcome(OUT_REPLIED, raw, &[0x5a; OUT_SNAP]);
+        sanitize_j38_summary_record(&mut junk);
+        assert!(junk[sks_ipc::OUT_HDR..].iter().all(|&x| x == 0));
     }
 
     #[test]

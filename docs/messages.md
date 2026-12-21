@@ -251,11 +251,11 @@ user-client (`performSpecificCommandGated`, commandes de biometrickitd), par le 
 | 0x2c / 0x3a | `SetProtectedConfig` / `SetSystemProtectedConfig` | entrée 0x3c / 0x44 o | non vu |
 | 0x28 | `GetLoggingType` ; `cacheCaptureData` | sortie 1 o (« loggingType.size == 1 ») | 0x28 à l'init (C1 L469) |
 | 0x58, 0x5a | `cacheCaptureData` | — | non vu |
-| 0x2d | `NoCatacomb` | entrée 4 o | non vu |
+| 0x2d | `NoCatacomb` | entrée 4 o | VU 13.7.8 sans fichier catacombe (ENR seq 373 : entrée `ff ff ff ff`, ack vide ; 2nd-finger seq 387 : entrée 0x1f5) ; à la place du 0x6d de ce catacombe — hypothèse (J39, `native_enroll_gate_j39.md`) |
 | 0x2e | `GetTemplatesValidity` (IOMD) | entrée 4 o | non vu |
 | 0x33 | `GetCatacombId` (IOMD) | entrée 4 o | C1 L442, L1236 |
 | 0x36 | `GetCatacombHash` | entrée 4 o, sortie | C1 L444… |
-| 0x6b, 0x79 | `GetCatacombState`, `GetCatacombGroupState` (IOMD) | sans entrée | toujours 6b puis 79 — recoupe |
+| 0x6b, 0x79 | `GetCatacombState`, `GetCatacombGroupState` (IOMD) | sans entrée | toujours 6b puis 79 — recoupe. 0x6b : liste d'entrées 8 o {id u32, état u32} (VU ENR seq 370/380, 2nd-finger 372/380) ; id 0xffffffff = catacombe système ; état 0x1 avant chargement, 0x3 après 0x6d/0x2d, 0x7 après un enrôlement non encore sauvé (sens des bits : DÉDUIT) |
 | 0x6e | `GetIdentitiesList` (IOMD) | entrée de l'utilisateur | init (1×) |
 | 0x7a | `GetIdentityRecords` (IOMD) | sans entrée | init (1×) |
 | 0x7c | `GetBioDeviceList` (IOMD) | sans entrée | réparti dans la capture |
@@ -269,7 +269,7 @@ user-client (`performSpecificCommandGated`, commandes de biometrickitd), par le 
 | 0x3d | `forceBioLockoutSpecific` | entrée 4 o | non vu (pas de blocage forcé dans C11) |
 | 0x6c | `PrepareSaveCatacomb` (version 2 de la commande) | entrée **0x18 o** fournie par l'espace utilisateur ; sortie gardée dans `_catacombData` | `> A` 0x18 o puis gros blob `< B` — recoupe |
 | 0x37 | `ConfirmSaveCatacomb` (version 2) | entrée 0x18 o | 0x37 après 0x6c (C1 L1234, L1242) — recoupe |
-| 0x38 | `GetFreeIdentityCount` (version 2, IOMD) | entrée | non vu |
+| 0x38 | `GetFreeIdentityCount` (version 2, IOMD) | entrée | VU ENR seq 3295 : entrée uid 0x1f6 (4 o), réponse 4 o (= 3), 2,7 s avant le 0x03 |
 | 0x6d | `LoadCatacomb` | entrée = blob fourni par l'espace utilisateur | `> A 0x6d` d'init = dernier export 0x6c (C12) — recoupe |
 | 0x70 | `SaveBioLockoutRecord` (IOMD) | sans entrée ; sortie vers l'utilisateur | blob 0x69 o `HRLB` après login/unlock — recoupe (« BioLockoutRecord ») |
 | 0x71 | `LoadBioLockoutRecord` | entrée fournie par l'espace utilisateur | 1× à l'init (C1 L466) — recoupe |

@@ -389,6 +389,78 @@ pub fn check_next(next: usize, limit: usize, bio: u32, op: u8, payload: &[u8]) -
     check_cmd(next, limit, op, payload)
 }
 
+// --- J39 catacomb init before the enroll gate (kernel allow_sks=30), docs/native_enroll_gate_j39.md ----------------
+// Every macOS boot captured (27/27 traces with EP 0x08) follows the 2nd sensor pass with EITHER `0x6d` LoadCatacomb
+// (catacomb files on disk) OR `0x2d` NoCatacomb (none: 13.7.8 ENR / rootvp, and 2nd-finger for uid 0x1f5). J26 and J38
+// sent neither before their 0x03. `0x6b` GetCatacombState (no input) returns a list of 8-byte entries {id u32, state
+// u32}: VU ENR 000370 `{0xffffffff, 1}` before, 000380 `{0xffffffff, 3}, {0x1f5, 3}` after `0x2d` with input
+// `ff ff ff ff` (000373) ; VU 2nd-finger 000372/000380 `{-1, 1}` -> `{-1, 3}, {0x1f5, 1}, {0x1f6, 1}` after the 0x6d of
+// the uid -1 catacomb. The 0x2d reply is the empty ack (000374, total 0). Names: `source: kext` (messages.md table).
+// Meaning of the state bits: DÉDUIT (bit 0x2 appears on load / NoCatacomb; 0x4 after an enrolment, before the save).
+/// GetCatacombState (IOMD, `source: kext`).
+pub const OP_GET_CATACOMB_STATE: u8 = 0x6b;
+/// NoCatacomb (`source: kext`), 4-byte input = catacomb id.
+pub const OP_NO_CATACOMB: u8 = 0x2d;
+/// Input of the ENR 0x2d: the system catacomb id 0xffffffff (VU 000373 +0x1c).
+pub const NO_CATACOMB_SYSTEM: [u8; 4] = [0xff; 4];
+/// One 0x6b entry: {id u32 LE, state u32 LE}.
+pub const CATACOMB_STATE_ENTRY: usize = 8;
+/// Bound of the 0x6b reply (VU 8, 0x10, 0x18 ; 32 entries max here).
+pub const CATACOMB_STATE_MAX: usize = 0x100;
+/// State bit that appears when a catacomb is loaded or declared absent (VU 1 -> 3 ; meaning DÉDUIT).
+pub const CATACOMB_LOADED_BIT: u32 = 0x2;
+/// GetCatacombState: empty -> list of entries.
+/// Reply bounds (0, 0x100): an empty list is not expected (VU: always at least the system entry) but is not a protocol
+/// error, so it does not halt; it is logged.
+pub static GET_CATACOMB_STATE: Step = step(OP_GET_CATACOMB_STATE, "getCatacombState", 0, Some(&[]), (0, CATACOMB_STATE_MAX));
+/// NoCatacomb(0xffffffff): -> empty ack.
+pub static NO_CATACOMB: Step = step(OP_NO_CATACOMB, "noCatacomb", 4, Some(&NO_CATACOMB_SYSTEM), (0, 0));
+/// Steps played by J39 after the 2nd pass and BEFORE the deferred EP 0x12 chain: 0x6b, 0x2d(-1), 0x6b.
+pub const J39_PRE_STEPS: usize = 3;
+
+/// Gate of J39 (kernel `allow_sks=30`, bio level 3) after the 2nd pass. `idx` = `next - LIMIT_PASS2`: 0 and 2 =
+/// GetCatacombState (empty), 1 = NoCatacomb with EXACTLY `ff ff ff ff`, 3 = the J36 enroll gate 0x03 (uid 1000, J36
+/// test credential, same check as bio level 3). Nothing else, nothing after.
+pub fn check_j39(idx: usize, op: u8, payload: &[u8]) -> Result<&'static Step> {
+    let s: &'static Step = match idx {
+        0 | 2 => &GET_CATACOMB_STATE,
+        1 => &NO_CATACOMB,
+        3 => &ENROLL_GATE,
+        _ => return Err(Error::Unexpected("sbio relay J39: nothing admitted after the 0x03")),
+    };
+    if op != s.op {
+        return Err(Error::Unexpected("sbio relay J39: after the 2nd pass only 0x6b, 0x2d(-1), 0x6b then 0x03, in that order"));
+    }
+    if core::ptr::eq(s, &ENROLL_GATE) {
+        check_enroll_indata(payload, J36_ENROLL_UID, &J36_ENROLL_CRED)?;
+        return Ok(s);
+    }
+    if payload.len() != s.cmd_len || s.cmd_fixed.is_some_and(|f| f != payload) {
+        return Err(Error::Unexpected("sbio relay J39: payload differs from the fixed one (0x6b empty, 0x2d ff ff ff ff)"));
+    }
+    Ok(s)
+}
+
+/// Number of entries of a 0x6b reply (0 allowed), or `None` if its length is not a multiple of 8 within the bound.
+pub fn catacomb_state_count(r: &[u8]) -> Option<usize> {
+    let n = r.len();
+    (n <= CATACOMB_STATE_MAX && n % CATACOMB_STATE_ENTRY == 0).then_some(n / CATACOMB_STATE_ENTRY)
+}
+
+/// Entry `i` {id, state} of a 0x6b reply.
+pub fn catacomb_state_entry(r: &[u8], i: usize) -> Option<(u32, u32)> {
+    catacomb_state_count(r).filter(|&n| i < n)?;
+    let o = i * CATACOMB_STATE_ENTRY;
+    let w = |k: usize| u32::from_le_bytes([r[k], r[k + 1], r[k + 2], r[k + 3]]);
+    Some((w(o), w(o + 4)))
+}
+
+/// State of catacomb `id` in a 0x6b reply (`None` = absent from the list or malformed reply).
+pub fn catacomb_state_of(r: &[u8], id: u32) -> Option<u32> {
+    let n = catacomb_state_count(r)?;
+    (0..n).filter_map(|i| catacomb_state_entry(r, i)).find(|&(k, _)| k == id).map(|(_, s)| s)
+}
+
 /// Bytes of B8 captured for a raw bio answer / spontaneous word: header + chunk when the gt header is sane (at least
 /// `SNAP_MIN`), else `SNAP_RAW` bytes. Never more than B8.
 pub const SNAP_MIN: usize = 0x40;
@@ -1277,6 +1349,47 @@ mod tests {
             p[..f.len()].copy_from_slice(f);
         }
         p
+    }
+
+    #[test]
+    fn j39_catacomb_init_then_enroll_gate() {
+        // Order pinned: 0x6b (empty), 0x2d (ff ff ff ff), 0x6b (empty), then the J36 0x03 ; nothing else.
+        assert!(core::ptr::eq(check_j39(0, 0x6b, &[]).unwrap(), &GET_CATACOMB_STATE));
+        assert!(core::ptr::eq(check_j39(1, 0x2d, &[0xff; 4]).unwrap(), &NO_CATACOMB));
+        assert!(core::ptr::eq(check_j39(2, 0x6b, &[]).unwrap(), &GET_CATACOMB_STATE));
+        let g = build_enroll_gate();
+        assert!(core::ptr::eq(check_j39(3, 0x03, &g).unwrap(), &ENROLL_GATE));
+        // Wrong order / wrong input / anything after: refused.
+        assert!(check_j39(0, 0x2d, &[0xff; 4]).is_err());
+        assert!(check_j39(0, 0x03, &g).is_err());
+        assert!(check_j39(1, 0x2d, &[0xf5, 1, 0, 0]).is_err());
+        assert!(check_j39(1, 0x2d, &[0xff; 3]).is_err());
+        assert!(check_j39(2, 0x6b, &[0]).is_err());
+        assert!(check_j39(3, 0x03, &build_enroll_probe(1000)).is_err());
+        assert!(check_j39(3, 0x38, &1000u32.to_le_bytes()).is_err());
+        assert!(check_j39(4, 0x6b, &[]).is_err());
+        assert_eq!(J39_PRE_STEPS, 3);
+        assert_eq!((NO_CATACOMB.reply_min, NO_CATACOMB.reply_max), (0, 0));
+    }
+
+    #[test]
+    fn j39_catacomb_state_parse() {
+        // Shapes VU in ENR 000370 / 000380 (ids and states only, no secret).
+        let before = [0xff, 0xff, 0xff, 0xff, 1, 0, 0, 0];
+        let mut after = [0u8; 16];
+        after[..8].copy_from_slice(&[0xff, 0xff, 0xff, 0xff, 3, 0, 0, 0]);
+        after[8..].copy_from_slice(&[0xf5, 1, 0, 0, 3, 0, 0, 0]);
+        assert_eq!(catacomb_state_count(&before), Some(1));
+        assert_eq!(catacomb_state_of(&before, 0xffff_ffff), Some(1));
+        assert_eq!(catacomb_state_count(&after), Some(2));
+        assert_eq!(catacomb_state_entry(&after, 1), Some((0x1f5, 3)));
+        assert_eq!(catacomb_state_of(&after, 0xffff_ffff).map(|s| s & CATACOMB_LOADED_BIT), Some(2));
+        assert_eq!(catacomb_state_of(&after, 1000), None);
+        assert_eq!(catacomb_state_count(&[0u8; 12]), None);
+        assert_eq!(catacomb_state_count(&[]), Some(0));
+        assert_eq!(catacomb_state_of(&[], 0xffff_ffff), None);
+        assert_eq!(catacomb_state_count(&[0u8; CATACOMB_STATE_MAX + 8]), None);
+        assert_eq!(catacomb_state_entry(&after, 2), None);
     }
 
     #[test]
