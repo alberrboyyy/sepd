@@ -15,6 +15,9 @@
   Run n°2 (21:56) : enrôlement + finalisation 13/13 OK, exports écrits, MAIS HRLB du 0x70 = 0x7e o (pas 0x69) refusé
   par notre contrôle → pas de MANIFEST. Fix en cours/fait (accepter 0x69 et 0x7e, y compris porte noyau 0x71) →
   REJOUER `pending/j42_enroll.sh` (doigt), puis `pending/sepd_go.sh` (J42b, jamais joué).
+  ⚠️ Le fix HRLB a été lancé (agent) juste avant un /clear : s'il n'est pas commité, `git status` montrera ses fichiers
+  (sbio_gate.rs, sep_native.rs, sepd/sbiod, ~/kbuild/j42, scripts) — relire, `cargo test`, vérifier SHA256SUMS.j42
+  et les selftests de j42_enroll.sh / sepd_go.sh, puis commiter.
   ⚠️ J42a scelle notre catacombe système : retour à mk30/uid 501 = DFU (accepté par Albert, bascule uid 1000).
 
 ## Règles d'Albert à connaître (en plus de CLAUDE.md)
