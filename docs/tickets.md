@@ -7,18 +7,17 @@ Une fois les tickets créés, GitHub fait foi et ce fichier disparaît. Les runs
 
 | # | titre | étiquettes | dépend de | fini quand |
 |---|---|---|---|---|
-| T1 | J42b : recharger l'enrôlement natif après un reboot | mac | — | bon doigt 0, mauvais doigt 1, sur 2 démarrages |
-| T2 | Unité systemd pour `sepd serve` | pc, mac | T1 | service actif au boot, mot de passe intact si le service échoue |
+| T2 | Unité systemd pour `sepd serve` | pc, mac | — | service actif au boot, mot de passe intact si le service échoue |
 | T3 | polkit par empreinte | pc, mac | T2 | fenêtre polkit validée au doigt, mot de passe toujours possible |
 | T4 | greetd par empreinte | pc, mac, décision | T2 | comportement après allumage décidé, puis testé |
-| T5 | Remplacer le passcode de test par un vrai | pc, mac, décision | T1 | plus aucun épinglage, nouvel enrôlement réussi |
+| T5 | Remplacer le passcode de test par un vrai | pc, mac, décision | — | plus aucun épinglage, nouvel enrôlement réussi |
 | T6 | Passer au noyau 7.3.9 | mac, décision | T2 | `.ko` recompilé, DTB à jour, Touch ID revérifié |
 | T7 | Accès SSH du PC au Mac pour y déposer les builds | décision | — | `tools/linux_ssh.sh` pointe vers ALARM |
 | T8 | Nettoyer les vieux logs J41 qui contiennent le passcode de test | mac, décision | — | fichiers effacés par Albert |
 | T9 | Relire `docs/messages.md` avant toute ouverture du dépôt | décision | — | Albert a tranché |
-| T11 | Mettre le guide à jour avec l'enrôlement natif | pc | T1 | lecteur-naif et verificateur sans remarque |
+| T11 | Mettre le guide à jour avec l'enrôlement natif | pc | — | lecteur-naif et verificateur sans remarque |
 | T12 | KeePass scellé par le SEP | idée | T5 | — |
 | T13 | Clé FIDO2 virtuelle pour le web | idée | T2 | — |
 | T14 | Sceller `/cryptkey.bin` par le SEP | idée | T5 | — |
-| T15 | Livrer sur le Mac `sepd` à arrêt propre, codé en d2c24cd | mac | T1 | Ctrl-C pendant un `verify` : arrêt propre, store sans SAVE ouvert |
-| T16 | sudo : borner l'attente à 12 s si `sepd` est figé, environ 40 s aujourd'hui | pc, mac | T1 | mot de passe demandé en moins de 15 s avec un `sepd` bloqué |
+| T15 | Livrer sur le Mac `sepd` à arrêt propre, codé en d2c24cd | mac | — | Ctrl-C pendant un `verify` : arrêt propre, store sans SAVE ouvert |
+| T16 | sudo : borner l'attente à 12 s si `sepd` est figé, environ 40 s aujourd'hui | pc, mac | — | mot de passe demandé en moins de 15 s avec un `sepd` bloqué |

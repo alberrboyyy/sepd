@@ -1,10 +1,10 @@
-# ÉTAT ACTUEL — 2026-12-21, 22:36
+# ÉTAT ACTUEL — 2026-12-21, 22:52
 
 Une page : où en est le projet, quel store servir, ce qu'il ne faut plus lancer. Preuves : `docs/journal.md`, entrées du
 2026-12-20 01:41 à la fin. Suite : `docs/file_attente_mac.md` (runs sur le Mac), `docs/TODO.md` (le reste).
 
 **En bref.** Sous Linux natif, le SEP enrôle un doigt, le garde sur disque et **le reconnaît après un reboot**, sans macOS :
-J42b, 22:35, 2 matchs sur 2, un seul démarrage. Restent à montrer le refus d'un autre doigt et un 2e démarrage.
+J42b, 2 démarrages sur 2, 6 matchs sur 6 poses exploitables du bon doigt, 1 autre doigt refusé.
 
 ## Ce qui est acquis
 
@@ -23,12 +23,13 @@ n'a pas encore été mis à jour pour ces lignes.
 | Match uid 1000 dans la session de l'enrôlement | n=1 run (J41), 3 passes sur 3 | VU |
 | Finalisation et exports sur disque | n=2 : J42a n°2 et n°3 | VU |
 | Enrôlement complet avec HRLB gardé et MANIFEST écrit, génération 216 | **n=1** : J42a n°3 | VU |
-| Enrôlement natif rechargé après reboot, puis match uid 1000 | **n=1 démarrage** : J42b, 2 matchs sur 2 | VU |
+| Enrôlement natif rechargé après reboot, puis match uid 1000 | **n=2 démarrages** : J42b, 3 matchs puis 3 matchs | VU |
+| Un doigt non enrôlé est refusé, uid 1000 | n=1 (22:37), uid rendu `0xffffffff` | VU |
 
 ## Ce qui est encore une hypothèse
 
-- **Un 2e démarrage** : recharger l'époque et le HRLB avancés par J42b. File d'attente n° 3.
-- **Refus d'un doigt non enrôlé avec l'uid 1000** : jamais essayé. La contre-épreuve n'existe que pour l'uid 501.
+- **Le compteur de refus après un reboot** : jamais testé avec un refus en cours.
+- **L'arrêt propre de `sepd`** : codé et testé sur le PC, jamais joué sur le Mac.
 - **sudo et hyprlock avec le service natif** : même socket et mêmes clients, mais jamais essayés avec l'uid 1000.
 - **mk30 ne matche plus après J42a** : déduit, non mesuré. À traiter comme vrai, voir plus bas.
 - **Un autre passcode que celui de test** : jamais essayé, et refusé par le noyau actuel.

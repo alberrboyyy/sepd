@@ -12,42 +12,22 @@ Règles de la file :
 
 | n° | quoi | SEP | doigt | dépend de | état |
 |---|---|---|---|---|---|
-| 2 | Même session que 1 : un doigt NON enrôlé, puis le bon | oui | oui | 1 (fait) | **prêt, à faire maintenant** |
-| 3 | J42b une 2e fois, après un nouveau reboot | oui | oui | 2 | prêt |
-| 4 | Service `sepd` au démarrage, `pending/install_sepd_service.sh` | oui | oui | 1, 3 et arrêt propre de `sepd` (T15) | écrit, à relire |
+| 4 | Service `sepd` au démarrage, `pending/install_sepd_service.sh` | oui | oui | version à arrêt propre livrée (T15) | en préparation |
 | 5 | Relevés en lecture seule, `docs/passcode_reel_plan.md` §2.3 | non | non | seulement si la dérivation LUKS est retenue | en attente de décision |
 | 6 | polkit, puis greetd quelques jours après, `docs/polkit_greetd_plan.md` | oui | oui | 4 | plan écrit, fichiers à préparer |
 
-## 1. J42b, bon doigt
+## Lancer le service à la main
 
-Après un reboot :
-
-```
-sudo /home/albert/Desktop/sep-touchid/pending/sepd_go.sh
-```
-
-Attendre « init OK », puis dans un 2e terminal, sous fish :
+Après un reboot : `sudo ~/Desktop/sep-touchid/pending/sepd_go.sh`, attendre « init OK », puis dans un 2e terminal :
 
 ```
 sudo ~/kbuild/j42/sepctl verify; echo $status
 ```
 
-**Ctrl-C ou fermeture du terminal : jamais dans les 10 s qui suivent « init OK » ou un `verify`.** Le service écrit alors peut-être l'état scellé, et
-une coupure à ce moment demanderait une réparation à la main. Même règle pour le reboot : Ctrl-C d'abord, reboot ensuite.
+Codes : 0 reconnu, 1 refus, 2 image à refaire, 3 pas de doigt, 4 indisponible, 5 verrouillé, 6 service injoignable.
 
-Attendu : 0. Codes : 1 refus, 2 image à refaire, 3 pas de doigt, 4 indisponible, 5 verrouillé, 6 service injoignable.
-Bon doigt et 1, ou bien 4, 5, 6 : arrêter et coller les deux sorties. Lecture des échecs : `docs/native_enroll_j42.md` §7.
-
-## 2. Doigt non enrôlé
-
-Même session, même commande `verify`, **une seule fois** avec un autre doigt. Attendu : 1. Refaire ensuite un `verify` avec le
-bon doigt, attendu 0 : il remet le compteur de refus à zéro. Sans cette contre-épreuve, un 0 ne prouve pas que le SEP
-distingue les doigts.
-
-## 3. Deuxième démarrage
-
-Attendre 10 s, Ctrl-C dans le terminal du service, reboot, refaire le n° 1. Attendu : 0. C'est ce qui montre que l'état avancé par le 1er
-démarrage se recharge lui aussi.
+**Avec les binaires de `~/kbuild/j42`, ni Ctrl-C ni fermeture du terminal dans les 10 s qui suivent « init OK » ou un `verify`** : une
+coupure pendant une écriture de l'état scellé demanderait une réparation à la main. Ctrl-C d'abord, reboot ensuite.
 
 ## Fait
 
@@ -55,3 +35,5 @@ démarrage se recharge lui aussi.
 |---|---|---|
 | 2026-12-21 22:13 | J42a, enrôlement natif persistant | réussi, `logs/20261221-221332_j42-enroll` |
 | 2026-12-21 22:35 | n° 1, J42b, bon doigt après reboot | réussi, 2 matchs sur 2, `logs/20261221-223518_j42-serve` |
+| 2026-12-21 22:37 | n° 2, doigt non enrôlé puis le bon | refusé, puis reconnu, même dossier |
+| 2026-12-21 22:51 | n° 3, 2e démarrage | réussi, 3 matchs, 1 image à refaire, `logs/20261221-225144_j42-serve` |

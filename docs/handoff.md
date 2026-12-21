@@ -15,7 +15,8 @@
   **J42a RÉUSSI au run n°3 (22:13, logs/20261221-221332_j42-enroll sur le Mac)** : 7 poses, finalisation 13/13, HRLB 0x7e
   gardé, MANIFEST écrit (génération 216), 5 SAVE acquittés. NE PAS relancer j42_enroll.sh (il refuse : MANIFEST présent).
   **🎯 J42b RÉUSSI (22:35, logs/20261221-223518_j42-serve)** : enrôlement natif rechargé après reboot, 2 matchs uid 1000 sur 2,
-  init 4,5 s, 7 SAVE, store 216 → 223. PROCHAIN : doigt non enrôlé (n° 2) puis 2e démarrage (n° 3), `docs/file_attente_mac.md`.
+  init 4,5 s. **Contre-épreuve : doigt non enrôlé refusé (n=1). 2e démarrage réussi** (22:51, 3 matchs, store reparti à 227).
+  PROCHAIN : livrer `sepd` à arrêt propre, puis le service au boot, `docs/file_attente_mac.md`.
   Binaires ~/kbuild/j42 : .ko 34903dd5, sepd 7cb67cba.
   ⚠️ J42a scelle notre catacombe système : retour à mk30/uid 501 = DFU (accepté par Albert, bascule uid 1000).
 
