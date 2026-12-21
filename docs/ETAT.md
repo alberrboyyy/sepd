@@ -23,14 +23,16 @@ pour `vérifié`, est dans `verification_status.md`, section du 2026-12-21.
 | Match uid 1000 dans la session de l'enrôlement | n=1 run (J41), 3 passes sur 3 | VU |
 | Finalisation et exports sur disque | n=2 : J42a n°2 et n°3 | VU |
 | Enrôlement complet avec HRLB gardé et MANIFEST écrit, génération 216 | **n=1** : J42a n°3 | VU |
-| Enrôlement natif rechargé après reboot, puis match uid 1000 | **n=2 démarrages** : J42b, 3 matchs puis 3 matchs | VU |
+| Enrôlement natif rechargé après reboot, puis match uid 1000 | **n=4 démarrages** : J42b ×2, j43, `sepd.service` ; 12 matchs sur 12 au 21/12 23:30 | VU |
+| `sepd.service` démarre seul au boot | n=1 (21/12 23:30) | VU |
+| sudo uid 1000, attente bornée : doigt, puis repli au mot de passe | n=1 chacun (22/12 00:29) | VU |
 | Un doigt non enrôlé est refusé, uid 1000 | n=1 (22:37), uid rendu `0xffffffff` | VU |
 
 ## Ce qui est encore une hypothèse
 
 - **Le compteur de refus après un reboot** : jamais testé avec un refus en cours.
-- **L'arrêt propre de `sepd`** : codé et testé sur le PC, jamais joué sur le Mac.
-- **sudo et hyprlock avec le service natif** : même socket et mêmes clients, mais jamais essayés avec l'uid 1000.
+- **L'arrêt propre de `sepd`** : vu une fois au repos sur le Mac (j43, code 143). Pendant un SAVE, ou à l'extinction : jamais vu.
+- **hyprlock avec le service natif** : un match uid 1000 par le shim fprintd, client hyprlock probable mais nom non vu.
 - **mk30 ne matche plus après J42a** : déduit, non mesuré. À traiter comme vrai, voir plus bas.
 - **Un autre passcode que celui de test** : jamais essayé, et refusé par le noyau actuel.
 

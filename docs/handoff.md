@@ -18,7 +18,8 @@
   init 4,5 s. **Contre-épreuve : doigt non enrôlé refusé (n=1). 2e démarrage réussi** (22:51, 3 matchs, store reparti à 227).
   **j43 RÉUSSI (23:07, logs/20261221-230732_j42-serve)** : 2 matchs, arrêt propre code 143, store à 243.
   **🎯 `sepd.service` ACTIF AU BOOT (23:30)** : init OK seul, 4 matchs sur 4, sudo et shim fprintd au doigt.
-  PROCHAIN : `docs/file_attente_mac.md`, 4b' arrêt du service au reboot, 4c sudo borné, puis polkit.
+  **sudo borné INSTALLÉ (22/12 00:28)** : doigt et repli au mot de passe vus. Retour arrière : `--sudo-undo`.
+  PROCHAIN : `docs/file_attente_mac.md`, 4b' arrêt du service au reboot, puis polkit.
   Binaires ~/kbuild/j42 : .ko 34903dd5, sepd 7cb67cba.
   ⚠️ J42a scelle notre catacombe système : retour à mk30/uid 501 = DFU (accepté par Albert, bascule uid 1000).
 
