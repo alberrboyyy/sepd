@@ -229,6 +229,11 @@ Fait ensuite (même jour, après les réponses du §9) :
 | J42b | `NoMatch` ×2 avec image exploitable | gabarit non lié : variante 2e tour (`0x27`) dans un nouveau J42a |
 | J42b | `Match { uid: 1000 }` | **Touch ID natif persistant** |
 
+**Résultat J42a (run n°3, 2026-12-21 22:13, `logs/20261221-221332_j42-enroll`)** : 1re ligne du tableau, VU n=1. 13/13 pas,
+LTFC uid 0x2cb4 o et système 0x114 o, HRLB 0x7e o, 5 SAVE (3 au login keystore, 2 au `0x37(−1)`, aucun au `0x6c(−1)` ni au
+`0x70`), MANIFEST génération 216. J42b reste à jouer. La finalisation, la remise du blob keybag et l'écriture des exports
+sortent donc de la liste du §8 ; le rechargement y reste.
+
 ## 8. Jamais testé
 
 Les 13 pas de finalisation en natif ; la remise du blob keybag à l'userland ; `load_keybag` d'un keybag natif ;
