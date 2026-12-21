@@ -2110,3 +2110,32 @@ mod tests {
         assert!(t.contains("NON affichée") && !t.contains(&hex(&body[..8])));
     }
 }
+
+/// J42 : écrit `data` dans `path` de façon durable et privée : fichier temporaire 0600 dans le même dossier, écriture,
+/// fsync, rename, fsync du dossier. Le contenu n'est jamais journalisé.
+pub fn write_private(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
+    let name = path.file_name().ok_or_else(|| std::io::Error::other("nom de fichier absent"))?;
+    let tmp = dir.join(format!(".{}.tmp", name.to_string_lossy()));
+    {
+        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+        f.write_all(data)?;
+        f.sync_all()?;
+    }
+    std::fs::rename(&tmp, path)?;
+    std::fs::File::open(dir)?.sync_all()
+}
+
+/// J42 : lit un passcode natif sur `r` (au plus 64 octets, fin de ligne retirée) et contrôle sa forme
+/// (`sks_keybag::check_native_passcode`). Le message d'erreur ne contient jamais la valeur.
+pub fn read_passcode<R: std::io::Read>(r: R) -> Result<Vec<u8>, String> {
+    let mut b = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::Read::take(r, 64), &mut b).map_err(|e| format!("passcode : lecture : {e}"))?;
+    while b.last().is_some_and(|c| *c == b'\n' || *c == b'\r') {
+        b.pop();
+    }
+    sep_proto::sks_keybag::check_native_passcode(&b).map_err(|e| format!("passcode : forme refusée ({e})"))?;
+    Ok(b)
+}

@@ -251,6 +251,18 @@ struct Opts {
     /// mk25: override of the u64 @0x58 put in the 5 chain frames. Default (None) = the value macOS had in the capture
     /// (must be the same in the 5 bodies). `--chain-y N`.
     chain_y: Option<u64>,
+    /// J42 (`--passcode-stdin`) : passcode lu sur l'entrée standard (6 octets ASCII, `check_native_passcode`), à la place
+    /// du passcode de test épinglé dans le create_keybag / change_lock_state / verify_secret (J38) et dans le
+    /// device_state_transition (`--native-chain`). Jamais journalisé, jamais écrit sur disque.
+    passcode: Option<Vec<u8>>,
+    passcode_stdin: bool,
+    /// J42a (`--keybag-out FILE`, allow_sks=33) : le blob keybag de copy_keybag, remis par le noyau après les 10
+    /// enregistrements, est écrit dans FILE (0600, fsync, tmp + rename). Jamais journalisé (longueur seulement).
+    keybag_out: Option<PathBuf>,
+    /// J42b (`--native-chain FILE`, allow_sks=34) : la chaîne de login keybag (5 trames) construite pour NOTRE keybag
+    /// (`sks_keybag::build_native_kbc_frame`) : blob = FILE (écrit par J42a), passcode = `--passcode-stdin`.
+    native_keybag: Option<PathBuf>,
+    native_blob: Option<Vec<u8>>,
     /// J21: the 16-byte credential/token presented in verify_secret (and, in phase 2, in 0x03/0x27). USERLAND, AP-chosen.
     /// Default = `DEFAULT_TOKEN` (fixed non-zero example, flagged). `--token HEX` (32 hex) overrides.
     token: Option<[u8; proto_kb::VS_CRED_LEN]>,
@@ -358,6 +370,11 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         mediakey_file: None,
         chain: Vec::new(),
         chain_y: None,
+        passcode: None,
+        passcode_stdin: false,
+        keybag_out: None,
+        native_keybag: None,
+        native_blob: None,
         token: None,
         bio: None,
         secret: None,
@@ -434,6 +451,9 @@ fn parse(args: &[String]) -> Result<Opts, String> {
                 o.chain.push((PathBuf::from(path), usize::try_from(num(len)?).map_err(|_| "chain-frame longueur".to_string())?));
             }
             "--chain-y" => o.chain_y = Some(num(&val()?)?),
+            "--passcode-stdin" => o.passcode_stdin = true,
+            "--keybag-out" => o.keybag_out = Some(PathBuf::from(val()?)),
+            "--native-chain" => o.native_keybag = Some(PathBuf::from(val()?)),
             "--fv-len" => o.fv_len = usize::try_from(num(&val()?)?).map_err(|_| "fv-len".to_string())?,
             "--import-handle" => o.handle_y = num(&val()?)?,
             "--token" | "--cred16" => {
@@ -556,10 +576,15 @@ fn build_mskb_for_loadkeybag(o: &Opts) -> Result<[u8; proto_kb::MSKB_LEN], Strin
 const IDENTITY_ACCOUNT: &[u8] = b"albert";
 const IDENTITY_UID: u32 = 1000;
 
+/// Passcode du keybag natif : `--passcode-stdin` si donné, sinon le passcode de test épinglé J35PRB.
+fn passcode(o: &Opts) -> Vec<u8> {
+    o.passcode.clone().unwrap_or_else(|| proto_kb::J35_PROBE_PASS.to_vec())
+}
+
 fn identity_account(o: &Opts) -> Vec<u8> {
-    // J35 : blob1 du create_keybag = blob du change_lock_state = le passcode de TEST (épinglé par le noyau au niveau 26).
+    // J35 : blob1 du create_keybag = blob du change_lock_state = le passcode (de TEST par défaut, épinglé par le noyau).
     if o.passcode_probe || o.enroll_gate {
-        return proto_kb::J35_PROBE_PASS.to_vec();
+        return passcode(o);
     }
     o.account.clone().unwrap_or_else(|| IDENTITY_ACCOUNT.to_vec())
 }
@@ -570,7 +595,7 @@ fn build_verify_secret_j35(o: &Opts) -> Result<Vec<u8>, String> {
         &keybag_fields(ts_us(o)?, o.uniqueid, identity_uid(o), o.cdhash),
         identity_handle_y(o),
         proto_kb::neg_uid(identity_uid(o)),
-        &proto_kb::J35_PROBE_PASS,
+        &passcode(o),
     )
     .map_err(|e| format!("verify_secret (J35, 0x7c) : {e}"))?;
     Ok(b.to_vec())
@@ -582,7 +607,7 @@ fn build_verify_secret_j36(o: &Opts) -> Result<Vec<u8>, String> {
         &keybag_fields(ts_us(o)?, o.uniqueid, identity_uid(o), o.cdhash),
         identity_handle_y(o),
         proto_kb::neg_uid(identity_uid(o)),
-        &proto_kb::J35_PROBE_PASS,
+        &passcode(o),
         &sep_proto::sbio_gate::J36_ENROLL_CRED,
     )
     .map_err(|e| format!("verify_secret (J36, 0x8c) : {e}"))?;
@@ -705,7 +730,15 @@ fn build_media_unwrap(o: &Opts) -> Result<Vec<u8>, String> {
 
 /// mk25: the u64 @0x58 of the 5 chain frames. `--chain-y` if given, else the value found in the captured bodies, which
 /// must be non-zero and IDENTICAL in the 5 (VU: macOS sends the same per-process session value in the whole chain).
+/// mk25 (captures macOS) ou J42b (`--native-chain`) : la chaîne de login keybag est jouée.
+fn chain_on(o: &Opts) -> bool {
+    !o.chain.is_empty() || o.native_blob.is_some()
+}
+
 fn chain_session_y(o: &Opts) -> Result<u64, String> {
+    if o.native_blob.is_some() {
+        return Ok(identity_handle_y(o));
+    }
     let mut seen: Option<u64> = None;
     for (idx, (path, len)) in o.chain.iter().enumerate() {
         let b = read_capture_frame(path, *len)?;
@@ -730,6 +763,14 @@ fn chain_session_y(o: &Opts) -> Result<u64, String> {
 /// kernel plugs the handle the SEP returns for the 0x03), digest recomputed. Checked by the SAME gate as the kernel
 /// before any write. Returns the frame and the macOS handle that sat @0x60 (0x0d/0x05 only, for the log).
 fn build_chain_frame(o: &Opts, idx: usize) -> Result<(Vec<u8>, Option<u32>), String> {
+    if let Some(blob) = &o.native_blob {
+        // J42b : trame de NOTRE keybag (grille VU de `check_kbc_frame`) ; u64 @0x58 = la session de l'identité (1).
+        let mut b = vec![0u8; proto_kb::KBC_FRAME_MAX];
+        let n = proto_kb::build_native_kbc_frame(idx, &mut b, &keybag_fields(ts_us(o)?, o.uniqueid, identity_uid(o), o.cdhash), identity_handle_y(o), identity_uid(o), blob, &passcode(o))
+            .map_err(|e| format!("chaîne native #{idx} ({}) : {e}", proto_kb::KBC_NAMES[idx]))?;
+        b.truncate(n);
+        return Ok((b, None));
+    }
     let (path, len) = o.chain.get(idx).ok_or_else(|| format!("chaîne keybag : trame #{idx} absente"))?;
     let y = chain_session_y(o)?;
     let mut b = read_capture_frame(path, *len)?;
@@ -813,6 +854,11 @@ fn log(s: &str) {
 }
 
 fn save(dir: &Option<PathBuf>, name: &str, b: &[u8]) {
+    // J42 : plus aucune requête EP 0x12 sur disque (J41 y avait laissé le passcode de test en clair). Seuls les
+    // enregistrements de verdict (réponses caviardées par le noyau) sont encore écrits.
+    if name.ends_with("_request.bin") {
+        return;
+    }
     if let Some(d) = dir {
         let p = d.join(name);
         match fs::write(&p, b) {
@@ -855,12 +901,40 @@ fn write_request(
     }
 }
 
+/// J42 : `--passcode-stdin` (seulement avec --enroll-gate-j38 ou --native-chain), `--keybag-out` (seulement avec
+/// --enroll-gate-j38), `--native-chain FILE` (exige --passcode-stdin ; blob relu ici, contrôlé à la construction).
+fn load_j42_inputs(cmd: &str, o: &mut Opts) -> Result<(), String> {
+    if o.passcode_stdin && cmd != "run" && cmd != "check-chain" {
+        return Err("--passcode-stdin n'est admis qu'avec run ou check-chain".into());
+    }
+    if o.passcode_stdin && !(o.j38 || o.native_keybag.is_some()) {
+        return Err("--passcode-stdin n'est admis qu'avec --enroll-gate-j38 ou --native-chain".into());
+    }
+    if o.keybag_out.is_some() && !o.j38 {
+        return Err("--keybag-out n'est admis qu'avec --enroll-gate-j38 (J42a, allow_sks=33)".into());
+    }
+    if o.native_keybag.is_some() && (!o.passcode_stdin || !o.chain.is_empty() || o.mediakey_file.is_some()) {
+        return Err("--native-chain exige --passcode-stdin et exclut --chain-frame / --mediakey-file".into());
+    }
+    if o.passcode_stdin {
+        o.passcode = Some(sks_setenv::read_passcode(std::io::stdin())?);
+    }
+    if let Some(p) = &o.native_keybag {
+        let b = fs::read(p).map_err(|e| format!("{} : {e}", p.display()))?;
+        if b.len() < 8 || b.len() > proto_kb::NATIVE_KEYBAG_MAX || b[..4] != proto_kb::KBC_KEYBAG_MAGIC {
+            return Err(format!("{} : pas un blob keybag ({} o)", p.display(), b.len()));
+        }
+        o.native_blob = Some(b);
+    }
+    Ok(())
+}
+
 /// `run`: returns the exit code.
 fn run(o: &Opts) -> Result<i32, String> {
     let n_other = [o.keybag, o.nulldkey, o.mskb, o.loadkeybag, o.sweep, o.identity, o.unlock, o.unlock_secret, o.acm_context, o.enroll, o.enroll_nocs, o.enroll_kcwrap, o.enroll_roundtrip, o.enroll_probe, o.enroll_setpass, o.enroll_import, o.passcode_probe, o.enroll_gate].iter().filter(|x| **x).count();
     let n_modes = n_other + usize::from(o.mediakey_file.is_some());
     // allow_sks=23..25 : media-key (avec ou sans le 0x32) et/ou chaîne keybag → même disposition des enregistrements.
-    let mk_level = o.mediakey_file.is_some() || !o.chain.is_empty();
+    let mk_level = o.mediakey_file.is_some() || chain_on(o);
     if n_modes > 1 {
         return Err("--keybag, --nulldkey, --mskb, --loadkeybag, --sweep, --identity, --unlock, --unlock-secret, --acm-context, --enroll, --enroll-nocs, --enroll-kcwrap, --enroll-roundtrip, --enroll-probe, --enroll-setpass, --enroll-import et --mediakey-file sont exclusifs".into());
     }
@@ -930,7 +1004,7 @@ fn run(o: &Opts) -> Result<i32, String> {
     }
     // mk25 (--chain-frame ×5): validate the 5 replay bodies offline (capture files, rebuilt header, kernel gate) so a
     // missing/short/foreign body fails BEFORE touching the device.
-    if !o.chain.is_empty() {
+    if chain_on(o) {
         // mk29 : la chaîne peut venir SANS --mediakey-file (0x32 retiré, noyau bit2_steps=2), mais jamais avec un autre mode.
         if n_other != 0 {
             return Err("--chain-frame n'est admis que seul (mk29, sans 0x32) ou avec --mediakey-file (niveau allow_sks=25)".into());
@@ -938,7 +1012,7 @@ fn run(o: &Opts) -> Result<i32, String> {
         if o.mediakey_file.is_none() {
             log("chaîne keybag SANS unwrap_media_key (0x32 retiré, mk29) : getcap, set_env, puis les 5 trames après le 0x71");
         }
-        if o.chain.len() != proto_kb::KBC_STEPS {
+        if o.native_blob.is_none() && o.chain.len() != proto_kb::KBC_STEPS {
             return Err(format!("--chain-frame : {} trame(s), {} attendues dans l'ordre 0x03 0x0d 0x05 0x04 0x18", o.chain.len(), proto_kb::KBC_STEPS));
         }
         for idx in 0..proto_kb::KBC_STEPS {
@@ -1090,7 +1164,12 @@ fn run(o: &Opts) -> Result<i32, String> {
         let ckb_accepted = write_request(&mut f, &mut || build_createkeybag_identity(o).map(|b| b.to_vec()), deadline, "create_keybag")?;
         if ckb_accepted {
             let ckb = build_createkeybag_identity(o)?;
-            log(&describe_createkeybag(&ckb)?);
+            if o.passcode_probe || o.enroll_gate {
+                // blob1 = le passcode : ni description ni vidage (J42, fuite J41).
+                log(&format!("create_keybag : {:#x} o écrits (blob1 = passcode, NON journalisé)", ckb.len()));
+            } else {
+                log(&describe_createkeybag(&ckb)?);
+            }
             save(&o.out_dir, "sks_identity_createkeybag_request.bin", &ckb);
         }
         let copy_accepted = write_request(&mut f, &mut || build_copykeybag_identity(o).map(|b| b.to_vec()), deadline, "copy_keybag")?;
@@ -1186,7 +1265,7 @@ fn run(o: &Opts) -> Result<i32, String> {
     // 3quinquies-quinquies) mk25 (--chain-frame ×5, allow_sks=25 match_variant bit4): the macOS login keybag chain,
     //       replayed AFTER the 0x71 (the kernel only asks for the frames then, one at a time, and stops at the first
     //       PARAM != 0). Requests are neither saved nor printed (keybag blob / account name): length + sha8 only.
-    if !o.chain.is_empty() && se_accepted {
+    if chain_on(o) && se_accepted {
         log(&format!(
             "chaîne keybag : uid {}, u64 @0x58 = {:#018x} ({}) ; 5 trames rejouées (en-tête reconstruit, corps verbatim, handle @0x60 des 0x0d/0x05 branché par le noyau)",
             identity_uid(o), chain_session_y(o)?,
@@ -1200,6 +1279,11 @@ fn run(o: &Opts) -> Result<i32, String> {
                 break;
             }
             let (b, seen) = build_chain_frame(o, idx)?;
+            if o.native_blob.is_some() {
+                // J42b : ni corps ni condensé (le 0x18 porte le passcode : un sha d'un secret court se force).
+                log(&format!("{label} : {:#x} o écrits (chaîne native, corps NON journalisé)", b.len()));
+                continue;
+            }
             log(&format!(
                 "{label} : {:#x} o écrits (corps NON affiché, sha256[0..8] du corps @0x60.. {}){}",
                 b.len(),
@@ -1232,7 +1316,11 @@ fn run(o: &Opts) -> Result<i32, String> {
         let cls_accepted = write_request(&mut f, &mut || build_change_lock_state(o), deadline, "change_lock_state")?;
         if cls_accepted {
             let cls = build_change_lock_state(o)?;
-            log(&describe_change_lock_state(&cls)?);
+            if o.passcode_probe || o.enroll_gate {
+                log(&format!("change_lock_state : {:#x} o écrits (blob = passcode, NON journalisé)", cls.len()));
+            } else {
+                log(&describe_change_lock_state(&cls)?);
+            }
             save(&o.out_dir, "sks_change_lock_state_request.bin", &cls);
         }
         // J21 phase 1 / J22: after the unlock, ONE verify_secret carrying OUR 16-byte token (the §18 probe).
@@ -1266,7 +1354,8 @@ fn run(o: &Opts) -> Result<i32, String> {
             let vs_accepted = write_request(&mut f, &mut || build_verify_secret_j36(o), deadline, if o.j37 { "verify_secret 0x8c (J37, 2e temps)" } else { "verify_secret (J36)" })?;
             if vs_accepted {
                 let vs = build_verify_secret_j36(o)?;
-                log(&format!("verify_secret (J36) : 0x8c o, secret 6 o = passcode de test J35PRB, credential 16 o = credential de test J36 ; sha256[0..8] du corps @0x54.. {}", sks_setenv::hex(&sep_proto::hash::sha256(&vs[0x54..])[..8])));
+                // J42 : pas de condensé du corps (il contient le passcode : un sha d'un secret de 6 o se force).
+                log(&format!("verify_secret (J36) : {:#x} o, secret 6 o = passcode, credential 16 o = credential de test J36 (corps NON journalisé)", vs.len()));
             }
         }
         // J24/J25: after the A1 unlock (NO change_secret), ONE kc_wrap sealing 32 constant bytes in keyclass 7. For J25
@@ -1304,7 +1393,7 @@ fn run(o: &Opts) -> Result<i32, String> {
     } else if o.keybag || o.loadkeybag || o.enroll_import {
         // J29: getcap, set_env, load_keybag (import), fv_unwrap_vek = 4 records.
         4
-    } else if !o.chain.is_empty() {
+    } else if chain_on(o) {
         // mk25 with the keybag chain: getcap, set_env, unwrap_media_key (NON ENVOYÉ en mk29) + 5 chain frames = 8 records.
         3 + proto_kb::KBC_STEPS
     } else if o.nulldkey || o.mskb || o.mediakey_file.is_some() {
@@ -1314,8 +1403,25 @@ fn run(o: &Opts) -> Result<i32, String> {
         2
     };
     let need = sks_ipc::OUT_SIZE * records;
-    let mut rec = vec![0u8; need];
+    // J42a : le noyau (allow_sks=33) ajoute après les 10 enregistrements u32 LE longueur + blob keybag de copy_keybag.
+    let tail = if o.keybag_out.is_some() { 4 + proto_kb::NATIVE_KEYBAG_MAX } else { 0 };
+    let mut rec = vec![0u8; need + tail];
     let n = f.read(&mut rec).map_err(|e| format!("lecture du verdict : {e}"))?;
+    if let Some(p) = &o.keybag_out {
+        let kb = (n >= need + 4)
+            .then(|| u32::from_le_bytes([rec[need], rec[need + 1], rec[need + 2], rec[need + 3]]) as usize)
+            .filter(|&k| k > 0 && n == need + 4 + k)
+            .map(|k| &rec[need + 4..need + 4 + k]);
+        match kb {
+            Some(b) if b.len() >= 8 && b[..4] == proto_kb::KBC_KEYBAG_MAGIC => {
+                sks_setenv::write_private(p, b).map_err(|e| format!("keybag {} : {e}", p.display()))?;
+                log(&format!("J42a : blob keybag {:#x} o écrit dans {} (0600, fsync ; contenu NON journalisé)", b.len(), p.display()));
+            }
+            _ => return Err(format!("J42a : aucun blob keybag valide après les enregistrements ({n} o lus) : rien écrit dans {} (noyau pas en allow_sks=33 ?)", p.display())),
+        }
+    }
+    let n = n.min(need);
+    let rec = &mut rec[..need];
     let outname = if o.j38 {
         "sks_j38_outcome.bin"
     } else if o.j37 {
@@ -1360,7 +1466,7 @@ fn run(o: &Opts) -> Result<i32, String> {
     }
     // Idem pour TOUTE réponse EP 0x12 pouvant porter une clé : les 5 enregistrements de la chaîne keybag (mk25) et les
     // 2 de l'import (load_keybag / fv_unwrap_vek, niveaux 19/22). Un instantané non caviardé (ancien .ko) est mis à zéro.
-    if !o.chain.is_empty() {
+    if chain_on(o) {
         for i in 3..3 + proto_kb::KBC_STEPS {
             if n >= sks_ipc::OUT_SIZE * (i + 1) {
                 sks_setenv::sanitize_media_record(&mut rec[sks_ipc::OUT_SIZE * i..sks_ipc::OUT_SIZE * (i + 1)]);
@@ -1502,7 +1608,7 @@ fn run(o: &Opts) -> Result<i32, String> {
         }
         // mk25 : records 3..8 = the keybag chain. rc 0 iff the 5 frames were ACCEPTÉ (PARAM 0) ; the lockState signal
         // itself (PARAM 0x02 expected on EP 0x08) is the « LOCKSTATE T3 » line in dmesg, not these PARAMs.
-        if !o.chain.is_empty() {
+        if chain_on(o) {
             let mut all_ok = true;
             for idx in 0..proto_kb::KBC_STEPS {
                 let i = 3 + idx;
@@ -1621,17 +1727,30 @@ fn main() {
         eprintln!("usage : sks_setenv build-getcap|build-setenv|build-nulldkey|build-createkeybag|build-mskb|build-loadkeybag|check-getcap|check-setenv|check-nulldkey|check-createkeybag|check-loadkeybag|check-mskb|decode|run … (voir l'en-tête de src/main.rs)");
         exit(2);
     };
-    let o = match parse(&args[2..]) {
+    let mut o = match parse(&args[2..]) {
         Ok(o) => o,
         Err(e) => {
             eprintln!("sks_setenv: {e}");
             exit(2);
         }
     };
+    // J42 : passcode (entrée standard) et blob keybag natif chargés une fois, avant tout périphérique.
+    if let Err(e) = load_j42_inputs(cmd, &mut o) {
+        eprintln!("sks_setenv: {e}");
+        exit(2);
+    }
     let r: Result<i32, String> = match cmd.as_str() {
         // mk25 : contrôle HORS LIGNE des 5 trames de la chaîne keybag (lit les captures, reconstruit l'en-tête, passe
         // la porte du noyau). N'ouvre aucun périphérique, n'écrit rien, n'affiche ni blob keybag ni nom de compte.
         "check-chain" => (|| -> Result<i32, String> {
+            if o.native_blob.is_some() {
+                // J42b : les 5 trames natives passent la porte du noyau ; rien n'est affiché du corps (passcode, keybag).
+                for idx in 0..proto_kb::KBC_STEPS {
+                    let (b, _) = build_chain_frame(&o, idx)?;
+                    println!("  #{idx} {:<24} TAG {:#04x} longueur {:#06x} : porte OK (chaîne native, uid {})", proto_kb::KBC_NAMES[idx], proto_kb::KBC_OPS[idx], b.len(), identity_uid(&o));
+                }
+                return Ok(0);
+            }
             if o.chain.len() != proto_kb::KBC_STEPS {
                 return Err(format!("check-chain : {} --chain-frame, {} attendus", o.chain.len(), proto_kb::KBC_STEPS));
             }

@@ -7,9 +7,14 @@
 //! Epoch store (DIR holds a `journal`, `docs/store_persistant.md`): stderr only (journald), no sepd.log in the store,
 //! and each SAVE is switched (`Daemon::commit`) right after its reply has been accepted by the kernel.
 //!
-//! mk30 service (`docs/sepd_serve.md`), root, store = epoch store only:
-//!   sepd serve --store DIR --calib FILE --catacomb DIR
-//!     xART (/dev/sep_native) in a thread + sbio init (/dev/sep_sbio, sensor) ONCE, then the socket /run/sepd/sock
+//! Service (`docs/sepd_serve.md`), root, store = epoch store only, native uid 1000 only (J42, kernel allow_sks=34):
+//!   sepd serve --store DIR --calib FILE [--enroll DIR] [--passcode FILE]
+//!     needs the enrolment DIR (default /var/lib/sepd-enroll, MANIFEST checked) and the passcode FILE (default
+//!     /etc/sepd/passcode, 0600). xART (/dev/sep_native) in a thread, `sks_setenv --native-chain` (the binary next to
+//!     sepd, passcode on its stdin), sbio init (/dev/sep_sbio, sensor) ONCE, then the socket /run/sepd/sock
+//!   sepd enroll --store DIR --calib FILE [--enroll DIR] [--passcode FILE]   (J42a, kernel allow_sks=33, FINGER)
+//!     xART thread + `sks_setenv --enroll-gate-j38 --keybag-out` + the J41 poses, then the catacomb save; writes the
+//!     enrolment DIR (MANIFEST last). Seals OUR system catacomb in xART.
 //!   sepd reset-failures DIR   grants ONE attempt after 3 consecutive refusals (refused at 4), next start of serve
 //!
 //! Store tool (no device, no SEP):
@@ -18,7 +23,7 @@
 //!   sepd store verify DIR     files == journal ? exit 0 : exit 1 (read only)
 use sep_proto::xart::op_name;
 use sep_proto::xart_gate::{RecHdr, REC_MAX};
-use sepd::{epoch, parse_uuid, Daemon, Store, DEFAULT_DEV, DEFAULT_STORE, DEFAULT_UUID_FILE};
+use sepd::{enroll, epoch, parse_uuid, Daemon, Store, DEFAULT_DEV, DEFAULT_STORE, DEFAULT_UUID_FILE};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -98,6 +103,9 @@ fn main() {
     if all.first().map(String::as_str) == Some("serve") {
         serve_cmd(&all[1..]);
     }
+    if all.first().map(String::as_str) == Some("enroll") {
+        enroll_cmd(&all[1..]);
+    }
     if all.first().map(String::as_str) == Some("reset-failures") {
         let [_, dir] = &all[..] else {
             eprintln!("usage: sepd reset-failures DIR");
@@ -171,7 +179,10 @@ fn xart_loop(d: &mut Daemon, f: &mut File, log: &mut Log) -> (i32, String) {
     let mut buf = vec![0u8; REC_MAX];
     loop {
         let n = match f.read(&mut buf) {
-            Ok(n) => n,
+            Ok(n) => {
+                XART_LAST_MS.store(now_ms(), std::sync::atomic::Ordering::SeqCst);
+                n
+            }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(e) => return (3, format!("read: {e} (EIO = sep_native Halted, see dmesg)")),
         };
@@ -205,6 +216,13 @@ fn xart_loop(d: &mut Daemon, f: &mut File, log: &mut Log) -> (i32, String) {
     }
 }
 
+/// Last request read on EP 0x13 (ms since the epoch): `sepd enroll` waits for 5 s of calm before leaving.
+static XART_LAST_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64
+}
+
 fn ts_line(s: &str) {
     let t = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
     eprintln!("{}.{:03} {s}", t.as_secs(), t.subsec_millis());
@@ -224,6 +242,8 @@ impl Drop for PowerOff<'_> {
 struct EpochSep<'a> {
     dev: sbiod::hw::SepDev<'a>,
     store: PathBuf,
+    /// `sepd enroll` only: the enrolment directory (`enroll::persist`).
+    enroll: Option<PathBuf>,
 }
 impl sbiod::Sep for EpochSep<'_> {
     fn cmd(&mut self, op: u8, payload: &[u8]) -> Result<Vec<u8>, String> {
@@ -243,6 +263,10 @@ impl sbiod::Sep for EpochSep<'_> {
         epoch::put_hrlb(&self.store, rec).map_err(|e| format!("{}: {e}", self.store.join(epoch::HRLB).display()))?;
         Ok(format!("{} (précédent -> {})", self.store.join(epoch::HRLB).display(), epoch::HRLB_PREV))
     }
+    fn persist_enroll(&mut self, name: &str, data: &[u8]) -> Result<String, String> {
+        let dir = self.enroll.as_ref().ok_or("pas de dossier d'enrôlement (sepd serve)")?;
+        enroll::persist(dir, name, data)
+    }
 }
 
 /// match_variant of mk29 (and of the mk30 insmod): keybag chain + 0x70 + macOS tail.
@@ -251,84 +275,240 @@ const SBIO_DEV: &str = "/dev/sep_sbio";
 /// Wait for /dev/sep_sbio (same bound as the mk29 script: 600 × 0.1 s).
 const SBIO_WAIT_MS: u64 = 60_000;
 
-fn serve_cmd(args: &[String]) -> ! {
+/// Options of `serve` / `enroll`: `--store` and `--calib` required, `--enroll` and `--passcode` with their defaults.
+struct NativeArgs {
+    store: PathBuf,
+    calib: PathBuf,
+    enroll: PathBuf,
+    passcode: PathBuf,
+}
+
+fn native_args(cmd: &str, args: &[String]) -> NativeArgs {
     let usage = || -> ! {
-        eprintln!("usage: sepd serve --store DIR --calib FILE --catacomb DIR");
+        eprintln!("usage: sepd {cmd} --store DIR --calib FILE [--enroll DIR (défaut {})] [--passcode FILE (défaut {})]", enroll::ENROLL_DIR, enroll::PASSCODE_FILE);
         exit(64)
     };
-    let (mut store, mut calibf, mut catdir) = (None::<PathBuf>, None::<PathBuf>, None::<PathBuf>);
+    let (mut store, mut calib) = (None::<PathBuf>, None::<PathBuf>);
+    let (mut edir, mut pass) = (PathBuf::from(enroll::ENROLL_DIR), PathBuf::from(enroll::PASSCODE_FILE));
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let v = it.next().map(PathBuf::from).unwrap_or_else(|| usage());
         match a.as_str() {
             "--store" => store = Some(v),
-            "--calib" => calibf = Some(v),
-            "--catacomb" => catdir = Some(v),
+            "--calib" => calib = Some(v),
+            "--enroll" => edir = v,
+            "--passcode" => pass = v,
             _ => usage(),
         }
     }
-    let (Some(store), Some(calibf), Some(catdir)) = (store, calibf, catdir) else { usage() };
-    let mut log = Log(None);
-    // ---- everything checked BEFORE any device is opened (nothing sent on error) ----
-    if !epoch::is_epoch(&store) {
-        log.die(1, &format!("{}: not an epoch store (no journal) ; `sepd store init` first", store.display()));
+    let (Some(store), Some(calib)) = (store, calib) else { usage() };
+    NativeArgs { store, calib, enroll: edir, passcode: pass }
+}
+
+/// Checks shared by `serve` and `enroll`, before any device: epoch store coherent (no unfinished SAVE), OS UUID,
+/// calibration, the `sks_setenv` binary next to sepd.
+fn common_checks(log: &mut Log, a: &NativeArgs) -> ([u8; 16], Store, Vec<u8>, PathBuf, epoch::Report) {
+    if !epoch::is_epoch(&a.store) {
+        log.die(1, &format!("{}: not an epoch store (no journal) ; `sepd store init` first", a.store.display()));
     }
-    let sock = Path::new(sepd::serve::SOCK);
-    if sock.exists() {
-        log.die(1, &format!("{} exists (another sepd serve, or a previous one this boot: reboot)", sock.display()));
+    let rep = epoch::inspect(&a.store).unwrap_or_else(|e| log.die(1, &format!("store {}: {e}", a.store.display())));
+    if let Err(e) = &rep.ok {
+        log.die(1, &format!("store {} : {e}", a.store.display()));
     }
-    let uuid = std::fs::read_to_string(store.join(epoch::OS_UUID)).map_err(|e| e.to_string()).and_then(|s| parse_uuid(&s))
+    let uuid = std::fs::read_to_string(a.store.join(epoch::OS_UUID)).map_err(|e| e.to_string()).and_then(|s| parse_uuid(&s))
         .unwrap_or_else(|e| log.die(1, &format!("OS UUID of the store: {e}")));
-    let st = Store::load(&store).unwrap_or_else(|e| log.die(1, &format!("store {}: {e}", store.display())));
-    let fail = sepd::serve::load_failures(&store).unwrap_or_else(|e| log.die(1, &e));
-    let calib = std::fs::read(&calibf).map_err(|e| format!("{}: {e}", calibf.display())).and_then(|b| sbiod::check_calib(&b).map(|()| b))
+    let st = Store::load(&a.store).unwrap_or_else(|e| log.die(1, &format!("store {}: {e}", a.store.display())));
+    let calib = std::fs::read(&a.calib).map_err(|e| format!("{}: {e}", a.calib.display())).and_then(|b| sbiod::check_calib(&b).map(|()| b))
         .unwrap_or_else(|e| log.die(1, &format!("calibration: {e}")));
-    let imports = sbiod::load_catacomb_store(&catdir).unwrap_or_else(|e| log.die(1, &format!("catacomb: {e}")));
-    let hrlb = std::fs::read(store.join(epoch::HRLB)).map_err(|e| e.to_string())
-        .and_then(|b| sep_proto::sbio_gate::check_biolockout_record(&b).map(|()| b).map_err(|e| e.to_string()))
-        .unwrap_or_else(|e| log.die(1, &format!("{}: {e}", store.join(epoch::HRLB).display())));
-    let variant = sep_proto::sbio_gate::MatchVariant::from_bits(SERVE_VARIANT).unwrap_or_else(|| log.die(1, "match_variant"));
-    log.line(&format!(
-        "sepd serve: store {} (rank {}), {} lockers, catacomb {} blob(s), HRLB {} o, refus d'affilée {} (grant {}), passes max {}",
-        store.display(), st.epoch.as_ref().map_or(0, |e| e.rank), st.lockers.len(), imports.len(), hrlb.len(), fail.refus, fail.grant,
-        sep_proto::sbio_gate::MATCH_PASSES_MAX
-    ));
-    // ---- xART: thread on /dev/sep_native, from now on ----
-    let mut d = Daemon::new(st, uuid);
-    d.max_saves = None; // mk31 : le budget vivant du noyau (8 + 4 par passe ouverte) fait foi
+    let sks = std::env::current_exe().map(|p| p.with_file_name("sks_setenv")).unwrap_or_default();
+    if !sks.is_file() {
+        log.die(1, &format!("{} absent (sks_setenv doit être à côté de sepd)", sks.display()));
+    }
+    (uuid, st, calib, sks, rep)
+}
+
+/// xART served from now on, in a thread on /dev/sep_native. The flag turns true when the loop stops.
+fn spawn_xart(log: &mut Log, d: Daemon) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+    let mut d = d;
     let mut f = OpenOptions::new().read(true).write(true).open(DEFAULT_DEV).unwrap_or_else(|e| log.die(2, &format!("{DEFAULT_DEV}: {e}")));
-    let xart_dead = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let xd = xart_dead.clone();
+    let dead = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let xd = dead.clone();
     std::thread::spawn(move || {
         let mut l = Log(None);
         let (code, why) = xart_loop(&mut d, &mut f, &mut l);
         l.line(&format!("STOP xART ({code}): {why} ; sbio side -> unavailable"));
         xd.store(true, std::sync::atomic::Ordering::SeqCst);
     });
-    // ---- sbio: device, sensor, init ----
-    let mut slog = |s: &str| ts_line(&format!("sbio: {s}"));
+    dead
+}
+
+/// `sks_setenv` (EP 0x12), the passcode on its stdin (never in its arguments), its output to our stderr (journald).
+fn spawn_sks(log: &mut Log, sks: &Path, args: &[&str], passcode: &[u8]) -> std::process::Child {
+    use std::process::{Command, Stdio};
+    let mut c = Command::new(sks)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap_or_else(|e| log.die(2, &format!("{}: {e}", sks.display())));
+    let mut pin = c.stdin.take().unwrap_or_else(|| log.die(2, "sks_setenv : pas d'entrée standard"));
+    let mut line = passcode.to_vec();
+    line.push(b'\n');
+    if let Err(e) = pin.write_all(&line) {
+        log.die(2, &format!("sks_setenv : passcode non transmis ({e})"));
+    }
+    line.fill(0);
+    drop(pin);
+    log.line(&format!("sks_setenv lancé (pid {}) : {}", c.id(), args.join(" ")));
+    c
+}
+
+/// /dev/sep_sbio, spidev, gpio : the hardware of the sbio side (nothing sent).
+fn open_sbio() -> Result<(File, sbiod::hw::Spi, Option<sbiod::hw::Line>, sbiod::hw::Line), String> {
     let t0 = std::time::Instant::now();
     while !Path::new(SBIO_DEV).exists() && t0.elapsed().as_millis() < u128::from(SBIO_WAIT_MS) {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
+    let bufsiz = sbiod::hw::spidev_bufsiz()?;
+    if bufsiz < sbiod::hw::NEED_BUFSIZ {
+        return Err(format!("spidev bufsiz = {bufsiz} < {}", sbiod::hw::NEED_BUFSIZ));
+    }
+    let spidev = sbiod::hw::find_spidev()?;
+    let gpio = sbiod::hw::find_gpio0()?;
+    let devf = OpenOptions::new().read(true).write(true).open(SBIO_DEV).map_err(|e| format!("{SBIO_DEV}: {e}"))?;
+    let spi = sbiod::hw::Spi::open(&spidev)?;
+    let ready = sbiod::hw::Line::request(&gpio, sbiod::hw::READY_LINE, None).ok();
+    let pwr = sbiod::hw::Line::request(&gpio, sbiod::hw::PWR_LINE, Some(false))?;
+    Ok((devf, spi, ready, pwr))
+}
+
+/// J42a — `sepd enroll` (`docs/native_enroll_j42.md`, kernel allow_sks=33). One run per boot, FINGER of Albert.
+fn enroll_cmd(args: &[String]) -> ! {
+    let a = native_args("enroll", args);
+    let mut log = Log(None);
+    let (uuid, st, calib, sks, rep) = common_checks(&mut log, &a);
+    let passcode = enroll::load_passcode(&a.passcode).unwrap_or_else(|e| log.die(1, &e));
+    if let Err(e) = enroll::prepare_dir(&a.enroll) {
+        log.die(1, &e);
+    }
+    log.line(&format!(
+        "sepd enroll (J42a) : store {} (génération {}), enrôlement {}, uid {} ; passcode {} (non journalisé)",
+        a.store.display(), rep.generation, a.enroll.display(), enroll::UID, a.passcode.display()
+    ));
+    // ---- devices from now on ----
+    let xart_dead = spawn_xart(&mut log, Daemon::new(st, uuid));
+    let kb = a.enroll.join(enroll::KEYBAG);
+    let kb_s = kb.to_string_lossy().into_owned();
+    let mut child = spawn_sks(&mut log, &sks, &["run", "--enroll-gate-j38", "--uid", "1000", "--handle-y", "1", "--dev", "/dev/sep_sks", "--wait-s", "400", "--cpx", "2", "--keybag-out", &kb_s, "--passcode-stdin"], &passcode);
+    let saved = {
+        let mut slog = |s: &str| ts_line(&format!("sbio: {s}"));
+        match open_sbio() {
+            Err(e) => {
+                log.line(&format!("sbio: preflight/ouverture en échec ({e}) : rien envoyé sur sbio"));
+                false
+            }
+            Ok((devf, spi, ready, pwr)) => {
+                std::thread::sleep(std::time::Duration::from_millis(sbiod::hw::PWR_PRE_MS));
+                let _off = PowerOff(&pwr);
+                if let Err(e) = pwr.set(true) {
+                    log.line(&format!("sbio: alimentation capteur : {e} ; rien envoyé"));
+                    false
+                } else {
+                    std::thread::sleep(std::time::Duration::from_millis(sbiod::hw::PWR_ON_MS));
+                    let mut sensor = sbiod::hw::HwSensor::new(spi, ready, &pwr);
+                    let mut dlog = |s: &str| ts_line(&format!("sbio: {s}"));
+                    let mut sep = EpochSep {
+                        dev: sbiod::hw::SepDev { f: devf, log: &mut dlog, rx: None, biolockout_out: None, biolockout_written: 0, lock501: None },
+                        store: a.store.clone(),
+                        enroll: Some(a.enroll.clone()),
+                    };
+                    let mut m = sbiod::Mesa { s: &mut sensor, log: &mut slog };
+                    let v = sbiod::run_p(&mut sep, &mut m, sbiod::Upto::EnrollJ42a, Some(&calib), &[], None, &sep_proto::sbio_gate::MatchVariant::default(), None);
+                    log.line(&v.line());
+                    sbiod::success(sbiod::Upto::EnrollJ42a, &v)
+                }
+            }
+        }
+    };
+    // EP 0x12 : sks_setenv a fini sa chaîne avant le 0x03 ; sinon il est arrêté ici.
+    match child.try_wait() {
+        Ok(Some(st)) => log.line(&format!("sks_setenv terminé : {st}")),
+        _ => {
+            let _ = child.kill();
+            log.line(&format!("sks_setenv encore en cours : arrêté ({:?})", child.wait()));
+        }
+    }
+    let mut ok = false;
+    if saved {
+        let generation = epoch::inspect(&a.store).map(|r| r.generation).unwrap_or(0);
+        match enroll::write_manifest(&a.enroll, generation) {
+            Ok(t) => {
+                ok = true;
+                log.line(&format!("ENRÔLEMENT NATIF PERSISTÉ : {}/{} écrit EN DERNIER (génération d'époque {generation}) :", a.enroll.display(), enroll::MANIFEST));
+                for l in t.lines().skip(2) {
+                    log.line(&format!("  {}…", &l[..16.min(l.len())]));
+                }
+            }
+            Err(e) => log.line(&format!("MANIFEST NON écrit ({e}) : enrôlement inutilisable, relancer sepd enroll")),
+        }
+    } else {
+        log.line("finalisation non complète : PAS de MANIFEST (sepd serve refusera ; relancer sepd enroll après reboot)");
+    }
+    // SAVE encore servis et acquittés tant que l'EP 0x13 n'est pas calme (5 s, au plus 40 s).
+    let t0 = std::time::Instant::now();
+    while now_ms().saturating_sub(XART_LAST_MS.load(std::sync::atomic::Ordering::SeqCst)) < 5_000 && t0.elapsed().as_secs() < 40 {
+        if xart_dead.load(std::sync::atomic::Ordering::SeqCst) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    log.die(if ok { 0 } else { 1 }, &format!("sepd enroll terminé : {}", if ok { "OK" } else { "ÉCHEC" }))
+}
+
+fn serve_cmd(args: &[String]) -> ! {
+    let a = native_args("serve", args);
+    let mut log = Log(None);
+    // ---- everything checked BEFORE any device is opened (nothing sent on error) ----
+    let sock = Path::new(sepd::serve::SOCK);
+    if sock.exists() {
+        log.die(1, &format!("{} exists (another sepd serve, or a previous one this boot: reboot)", sock.display()));
+    }
+    let (uuid, st, calib, sks, rep) = common_checks(&mut log, &a);
+    let en = enroll::load(&a.enroll).unwrap_or_else(|e| log.die(1, &e));
+    if rep.generation < en.generation {
+        log.die(1, &format!("store à la génération {} < {} du MANIFEST : époque antérieure à l'enrôlement, rien servi", rep.generation, en.generation));
+    }
+    let passcode = enroll::load_passcode(&a.passcode).unwrap_or_else(|e| log.die(1, &e));
+    let fail = sepd::serve::load_failures(&a.store).unwrap_or_else(|e| log.die(1, &e));
+    let hrlb = std::fs::read(a.store.join(epoch::HRLB)).map_err(|e| e.to_string())
+        .and_then(|b| sep_proto::sbio_gate::check_biolockout_record(&b).map(|()| b).map_err(|e| e.to_string()))
+        .unwrap_or_else(|e| log.die(1, &format!("{}: {e}", a.store.join(epoch::HRLB).display())));
+    let variant = sep_proto::sbio_gate::MatchVariant::from_bits(SERVE_VARIANT).unwrap_or_else(|| log.die(1, "match_variant"));
+    log.line(&format!(
+        "sepd serve (natif uid {}) : store {} (génération {}), enrôlement {} (génération {}), {} lockers, HRLB {} o, refus d'affilée {} (grant {}), passes max {}",
+        enroll::UID, a.store.display(), rep.generation, a.enroll.display(), en.generation, st.lockers.len(), hrlb.len(), fail.refus, fail.grant,
+        sep_proto::sbio_gate::MATCH_PASSES_MAX
+    ));
+    // ---- xART: thread on /dev/sep_native, from now on ----
+    let mut d = Daemon::new(st, uuid);
+    d.max_saves = None; // mk31 : le budget vivant du noyau (8 + 4 par passe ouverte) fait foi
+    let xart_dead = spawn_xart(&mut log, d);
+    // ---- EP 0x12 : chaîne de login native (notre keybag, le passcode), jouée par le noyau après le 0x71 ----
+    let kb_s = en.keybag.to_string_lossy().into_owned();
+    let mut child = spawn_sks(&mut log, &sks, &["run", "--native-chain", &kb_s, "--passcode-stdin", "--uid", "1000", "--dev", "/dev/sep_sks"], &passcode);
+    std::thread::spawn(move || {
+        let st = child.wait();
+        ts_line(&format!("sks_setenv terminé : {st:?}"));
+    });
+    // ---- sbio: device, sensor, init ----
+    let mut slog = |s: &str| ts_line(&format!("sbio: {s}"));
+    let t0 = std::time::Instant::now();
     let mut serve = sbiod::serve::Serve::new(variant, sep_proto::sbio_gate::MATCH_PASSES_MAX, fail, {
-        let dir = store.clone();
+        let dir = a.store.clone();
         Box::new(move |f| sepd::serve::save_failures(&dir, f))
     });
-    let hwr = (|| -> Result<_, String> {
-        let bufsiz = sbiod::hw::spidev_bufsiz()?;
-        if bufsiz < sbiod::hw::NEED_BUFSIZ {
-            return Err(format!("spidev bufsiz = {bufsiz} < {}", sbiod::hw::NEED_BUFSIZ));
-        }
-        let spidev = sbiod::hw::find_spidev()?;
-        let gpio = sbiod::hw::find_gpio0()?;
-        let devf = OpenOptions::new().read(true).write(true).open(SBIO_DEV).map_err(|e| format!("{SBIO_DEV}: {e}"))?;
-        let spi = sbiod::hw::Spi::open(&spidev)?;
-        let ready = sbiod::hw::Line::request(&gpio, sbiod::hw::READY_LINE, None).ok();
-        let pwr = sbiod::hw::Line::request(&gpio, sbiod::hw::PWR_LINE, Some(false))?;
-        Ok((devf, spi, ready, pwr))
-    })();
-    let (devf, spi, ready, pwr) = match hwr {
+    let (devf, spi, ready, pwr) = match open_sbio() {
         Ok(x) => x,
         Err(e) => {
             log.line(&format!("sbio: preflight/ouverture en échec ({e}) : rien envoyé sur sbio ; unavailable"));
@@ -350,11 +530,12 @@ fn serve_cmd(args: &[String]) -> ! {
     let mut dlog = |s: &str| ts_line(&format!("sbio: {s}"));
     let mut sep = EpochSep {
         dev: sbiod::hw::SepDev { f: devf, log: &mut dlog, rx: None, biolockout_out: None, biolockout_written: 0, lock501: None },
-        store: store.clone(),
+        store: a.store.clone(),
+        enroll: None,
     };
     let mut m = sbiod::Mesa { s: &mut sensor, log: &mut slog };
     if serve.dead.is_none() {
-        match sbiod::serve::init(&mut sep, &mut m, &calib, &imports, &hrlb) {
+        match sbiod::serve::init(&mut sep, &mut m, &calib, &en.imports, &hrlb) {
             Ok(()) => log.line(&format!("sepd serve: init OK en {} ms ; en attente sur {}", t0.elapsed().as_millis(), sepd::serve::SOCK)),
             Err(e) => {
                 log.line(&format!("sepd serve: init en ÉCHEC ({e}) ; toute demande -> unavailable (pas de relance ; reboot)"));

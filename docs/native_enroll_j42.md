@@ -195,17 +195,25 @@ Fait (`driver/rust/sep-proto`, aucun effet sur le `.ko` J41 : aucun niveau ne s'
   sepd verts ; `tests/replay.rs step5_57` rouge avant ce travail (inchangé). Le module noyau compile avec ce
   `sep-proto` (build de contrôle, `.ko` non copié dans `~/kbuild`).
 
-Pas fait (attend §9) :
-- noyau : niveaux 33 et 34 ajoutés à **tous** les ensembles et `match` qui contiennent 32 (leçon J21) ; au niveau 33,
-  `copy_keybag` remise à l'userland (seule exception au caviardage EP 0x12), `J41Gate::new_j42a` à l'ACK du 0x03,
-  `is_j42a_step` dans la tolérance TAG 0xff, relais des `0x6c` fragmentés SEP→AP ; au niveau 34, uid du match / du
-  lockState / de `check_kbc_frame` = 1000 au lieu de `LOCK_UID_501` ; `allow_sks` défaut 0 inchangé.
-- `sks_setenv` : écriture du keybag (33) ; mode `--native-login-chain` (34) lisant `keybag-1000.bin` et le passcode
-  sur un descripteur ; suppression des dumps de requêtes EP 0x12.
-- `sbiod` : `--upto enroll-j42a` (finalisation, fichiers + fsync avant chaque `0x37`, MANIFEST) ; `serve` paramétré
-  par uid.
-- `pending/j42a_native_enroll_persist.sh`, `pending/j42b_native_boot_match.sh` (`--selftest`, BUT/RISQUE/RÉSULTAT),
-  binaires et sha dans `~/kbuild/j42`.
+Fait ensuite (même jour, après les réponses du §9) :
+- noyau : 33 et 34 dans **tous** les ensembles et `match` de niveaux (leçon J21). 33 = 32 + `J41Gate::new_j42a` à
+  l'ACK du 0x03, `is_j42a_step` dans la tolérance TAG 0xff, délai de réponse 60 s sur les pas de finalisation (SAVE
+  acquittés en chemin), événements `FinStep`/`Exported`/`Hrlb` journalisés (longueurs seulement), réponse de
+  `copy_keybag` relue en entier et réduite au blob (`copy_keybag_blob`), remise après les 10 enregistrements de
+  /dev/sep_sks (u32 longueur + blob). 34 = 25 sur l'uid 1000 (`match_uid()` : lockState suivi, fenêtre d'ACK, porte de
+  match, `check_kbc_frame`), 2e 0x6d d'uid 1000, blob du `device_state_transition` épinglé à J35PRB.
+  `xart_gate::ack_level` : policy 2 + save_ack=1 exigés à 31-34.
+- `sks_setenv` : `--passcode-stdin` (run / check-chain seulement), `--keybag-out FILE` (J38, écrit 0600 + fsync),
+  `--native-chain FILE` (5 trames `build_native_kbc_frame`, session y = 1) ; plus aucune requête sur disque, plus de
+  description ni de sha d'un corps qui contient le passcode.
+- `sbiod` : `Upto::EnrollJ42a`, `enroll_j42a` (0x03, poses J41, puis `j42a_finalize`), `Sep::persist_enroll` ;
+  `MATCH_UID` = 1000.
+- `sepd` : `sepd enroll` (J42a) et `sepd serve` natif (J42b), dossier `/var/lib/sepd-enroll` (`enroll.rs`) ; détail dans
+  `docs/sepd_serve.md` §10.
+- Scripts : `pending/j42_enroll.sh` (J42a, allow_sks=33) et `pending/sepd_go.sh` (J42b, allow_sks=34), `--selftest`.
+  Binaires `~/kbuild/j42` (`SHA256SUMS.j42`).
+- Écart au §2.3 : pas de `prev/`. `sepd enroll` refuse si un MANIFEST existe (déplacer le dossier à la main pour
+  ré-enrôler) et efface les fichiers d'un run sans MANIFEST.
 
 ## 7. Lecture des résultats (prévue)
 
@@ -229,6 +237,6 @@ un gabarit rechargé ; tout passcode autre que `J35PRB`.
 
 ## 9. Questions
 
-<!-- QUESTION ALBERT : J42a rend mk30 (uid 501) inutilisable (DÉDUIT, sans retour). Bascule complète vers l'uid natif 1000 : oui / non (sinon chemin 2F, plus long, jamais joué) ? -->
-<!-- QUESTION ALBERT : passcode au boot : (A) saisi au démarrage, (B) aléatoire dédié stocké 0600 sur la racine LUKS (recommandé), (C) dérivé de la passphrase LUKS en cache ? 1er essai avec le passcode de test J35PRB : d'accord ? -->
-<!-- QUESTION ALBERT : un mk30 de contrôle avant J42a (pour savoir si J40/J41 l'ont déjà cassé), ou inutile si bascule ? -->
+Réponses d'Albert (2026-12-21) : (1) bascule complète vers l'uid natif 1000 ; (2) 1er essai avec J35PRB, lu dans
+`/etc/sepd/passcode` (root 0600) ; le vrai passcode (dérivé de la phrase LUKS) viendra plus tard ; (3) pas de mk30 de
+contrôle (sans objet après la bascule) ; intégration dans `sepd` (`sepd enroll`, `sepd serve`).

@@ -27,6 +27,7 @@
 //!   before (`write_atomic` of the SAVE before the ACK, `.avant-save` for a superseded vault locker);
 //! - a `journal` file: the persistent epoch store (`epoch.rs`, `docs/store_persistant.md`): intent journaled, new
 //!   content in `<file>.next` before the ACK, switch (`Daemon::commit`) once the reply is in the kernel.
+pub mod enroll;
 pub mod epoch;
 pub mod serve;
 

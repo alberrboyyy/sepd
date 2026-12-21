@@ -5436,3 +5436,23 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
   `build_native_kbc_frame`, `check_native_passcode` ; 6 tests ; sep-proto 149, sbiod, sks-setenv, sepd verts
   (step5_57 déjà rouge) ; le module noyau compile. Câblage noyau 33/34, sks_setenv, sbiod, scripts : en attente des
   questions (bascule, passcode). Doc : `docs/native_enroll_j42.md`.
+
+## 2026-12-21 — J42 câblé dans sepd : `sepd enroll` (J42a, allow_sks=33) et `sepd serve` natif (J42b, allow_sks=34) (driver, hors matériel, Opus 5.5)
+- Décisions d'Albert appliquées : bascule complète sur l'uid natif 1000 (mk30/501 retiré du nouveau `sepd serve`,
+  binaires mk30 figés dans `~/kbuild/mk30`) ; passcode = `/etc/sepd/passcode` (root 0600), J35PRB pour le 1er essai,
+  épinglé par le noyau ; intégration dans `sepd` au lieu de scripts.
+- Noyau : 33 et 34 ajoutés à TOUS les ensembles/match de niveaux (leçon J21) ; 33 = J41 + `J41Gate::new_j42a`
+  (finalisation 13 pas, tolérance TAG 0xff, délai 60 s), blob keybag de copy_keybag remis après les 10 enregistrements de
+  /dev/sep_sks (seule exception au caviardage EP 0x12) ; 34 = 25 sur l'uid 1000 (`match_uid()` : lockState, porte de
+  match, chaîne keybag), 2e 0x6d d'uid 1000, blob du 0x18 épinglé J35PRB ; `xart_gate::ack_level` (25, 31-34). Tête du
+  0x54 tronquée à l'uid dans le journal (id de gabarit jamais journalisé). Build 7.3.7 sans avertissement.
+- FUITE J41 corrigée : `sks_setenv` n'écrit plus aucun `*_request.bin`, ne décrit plus create_keybag/change_lock_state
+  (blob = passcode) aux niveaux épinglés, ne journalise plus de sha d'un corps contenant le passcode (0x8c, 0x18).
+  Les fichiers J41 existants (`logs/20261221-195902_j41-native-enroll/sks_*_request.bin`, `sks_j38.log`) contiennent
+  encore le passcode de TEST J35PRB : non modifiés (logs bruts), à effacer par Albert s'il le souhaite.
+- Code : `sks_setenv --passcode-stdin / --keybag-out / --native-chain` ; sbiod `enroll_j42a` + `j42a_finalize`
+  (export écrit AVANT son 0x37, HRLB contrôlé puis gardé), `MATCH_UID` = 1000 ; sepd `enroll.rs` (dossier
+  /var/lib/sepd-enroll, MANIFEST en dernier, contrôle au service), `sepd enroll`, `sepd serve` natif (lance lui-même
+  sks_setenv, passcode par stdin). Tests : sep-proto 149, sbiod 29+18, sks-setenv 18+3+4, sepd 3+7+4+6 (step5_57
+  déjà rouge). Binaires `~/kbuild/j42` (SHA256SUMS.j42, .ko 9480644b). Scripts `pending/j42_enroll.sh`,
+  `pending/sepd_go.sh` (selftests OK). Rien joué sur matériel.

@@ -151,6 +151,11 @@ pub trait Sep {
     fn keep_biolockout(&mut self, _rec: &[u8]) -> Result<String, String> {
         Err("aucun fichier de sortie (--biolockout-out absent)".into())
     }
+    /// J42a : écrit durablement un export de la finalisation (`catacomb_uid_*.bin`) AVANT le 0x37 qui le confirme.
+    /// Rend où il a été écrit. Err = la finalisation s'arrête avant le 0x37 (rien de scellé pour ce pas).
+    fn persist_enroll(&mut self, _name: &str, _data: &[u8]) -> Result<String, String> {
+        Err("aucun dossier d'enrôlement (sepd enroll seulement)".into())
+    }
     /// Next event within `ms` (None = nothing in that time). Never sends anything.
     fn listen(&mut self, _ms: u64) -> Result<Option<SepEvent>, String> {
         Err("écoute non prise en charge".into())
@@ -228,6 +233,10 @@ pub enum Upto {
     /// enrolment poses (`enroll_j41`) until the SEP says complete, then up to 3 token-less match passes of uid 1000, then
     /// one 0x0b. REQUIRES A FINGER (Albert).
     EnrollJ41,
+    /// J42a (kernel `allow_sks=33`, `docs/native_enroll_j42.md`): as EnrollJ41 up to « complete », then the catacomb
+    /// save of a first finger (`J42A_FINALIZE`, exports written through `Sep::persist_enroll` before their 0x37, HRLB
+    /// through `Sep::keep_biolockout`), then one 0x0b. No match pass. REQUIRES A FINGER. Library only (`sepd enroll`).
+    EnrollJ42a,
     /// J31 (kernel `allow_catacomb=1`): then push the macOS biometric catacomb back into the SEP — the two 0x6d
     /// LoadCatacomb (uid 0xffffffff then the user uid, daemon::import_order), each a sha-validated LTFC blob of the
     /// store, fragmented AP -> SEP exactly like 0x5b. STOP after the empty `< fc TYPE 0x6d` ack of both — NO finger,
@@ -283,6 +292,8 @@ pub enum Verdict {
     MatchPasses { imported: usize, asked: u32, done: u32, lines: Vec<String>, stop: String },
     /// `Upto::EnrollJ41`: final state of the J41 gate (counts only), one line per capture / pass, why it ended.
     EnrollJ41 { gate: sbio_gate::J41Gate, lines: Vec<String>, stop: String },
+    /// `Upto::EnrollJ42a`: `saved` = the two exports were persisted before their 0x37 and the HRLB of the 0x70 kept.
+    EnrollJ42a { gate: sbio_gate::J41Gate, lines: Vec<String>, stop: String, saved: bool },
     /// Stopped (fail-closed) before or during the push, with the reason.
     Stopped(String),
 }
@@ -336,6 +347,18 @@ impl Verdict {
                 g.passes,
                 g.matches,
                 g.refus,
+                lines.join(" || ")
+            ),
+            Verdict::EnrollJ42a { gate: g, lines, stop, saved } => format!(
+                "VERDICT J42a : {} capture(s), {} pose(s) intégrée(s), enrôlement {} ; finalisation {}/{} pas, exports uid {} système {}, {} ; fin : {stop} || {}",
+                g.attempts,
+                g.folds,
+                if g.enrolled { "COMPLET" } else { "NON complet" },
+                g.fin,
+                sbio_gate::J42A_FINALIZE.len(),
+                g.exported_user,
+                g.exported_system,
+                if *saved { "PERSISTÉE (catacombes + HRLB)" } else { "NON persistée" },
                 lines.join(" || ")
             ),
             Verdict::Stopped(why) => format!("VERDICT : arrêt (fail-closed) : {why}"),
@@ -1397,8 +1420,9 @@ pub const MATCH_FINGER_TIMEOUT_MS: u64 = LISTEN_MS;
 /// for 0x65. The real image is 0x7200; residual ready states (e.g. identity, 0x1b bytes) are well below this and are
 /// IGNORED so we never relay a small blob as the image. Tunable once the live image size is confirmed on hardware.
 pub const MATCH_IMAGE_MIN: usize = 0x1000;
-/// uid the match targets (the macOS enrolled account whose catacomb we imported).
-pub const MATCH_UID: u32 = 0x1f5;
+/// uid the match targets. J42 (bascule, `docs/native_enroll_j42.md`) : l'uid NATIF 1000 (keybag et catacombe natifs,
+/// noyau allow_sks=34). L'uid macOS 501 de mk30 n'est plus servi par ce code (binaires mk30 figés dans ~/kbuild/mk30).
+pub const MATCH_UID: u32 = sbio_gate::J36_ENROLL_UID;
 /// Session correlation handle put in 0x06 +0x40 (echoed by the SEP in 0x07 +0x44). A live, non-secret correlation id;
 /// fixed non-zero for now, to be refined from the capture if 0x07 still fails (docs/match_0x191.md §3/§5).
 pub const MATCH_SESSION_HANDLE: u64 = 1;
@@ -1893,7 +1917,7 @@ pub fn verdict_line(info: &[u8]) -> String {
     match sm.uid {
         Some(uid) => {
             let what = match uid {
-                MATCH_UID => "MATCH uid 501",
+                MATCH_UID => "MATCH uid natif",
                 sbio_gate::MATCH_NO_MATCH_UID => "doigt NON reconnu",
                 _ => "uid inattendu",
             };
@@ -1962,7 +1986,7 @@ pub fn run_p<S: Sensor>(
     if upto != Upto::Bit2Match && *mv != sbio_gate::MatchVariant::default() {
         return Verdict::Stopped("variante de passe de match : admise seulement avec --upto bit2-match".into());
     }
-    if matches!(upto, Upto::Calib | Upto::Pass2 | Upto::EnrollStart | Upto::EnrollProbe(_) | Upto::EnrollGate | Upto::EnrollGateJ39 | Upto::EnrollJ41 | Upto::ImportCatacomb | Upto::MatchProbe | Upto::Bit2Match) {
+    if matches!(upto, Upto::Calib | Upto::Pass2 | Upto::EnrollStart | Upto::EnrollProbe(_) | Upto::EnrollGate | Upto::EnrollGateJ39 | Upto::EnrollJ41 | Upto::EnrollJ42a | Upto::ImportCatacomb | Upto::MatchProbe | Upto::Bit2Match) {
         match calib.map(check_calib) {
             Some(Ok(())) => {}
             Some(Err(e)) => return Verdict::Stopped(e),
@@ -2027,6 +2051,12 @@ pub fn run_p<S: Sensor>(
         }
         return enroll_j41(sep, m);
     }
+    if upto == Upto::EnrollJ42a {
+        if let Err(e) = j39_catacomb_init(sep, m.log) {
+            return Verdict::Stopped(format!("J39 init catacombe : {e} (0x03 NON envoyé)"));
+        }
+        return enroll_j42a(sep, m);
+    }
     enroll_start(sep, m)
 }
 
@@ -2043,6 +2073,7 @@ pub fn success(upto: Upto, v: &Verdict) -> bool {
         Upto::EnrollProbe(_) | Upto::EnrollGate | Upto::EnrollGateJ39 => matches!(v, Verdict::EnrollProbe { decided: true, .. }),
         // J41: the enrolment completed (the match passes are the measurement that follows, whatever they say).
         Upto::EnrollJ41 => matches!(v, Verdict::EnrollJ41 { gate, .. } if gate.enrolled),
+        Upto::EnrollJ42a => matches!(v, Verdict::EnrollJ42a { saved: true, .. }),
         // Both catacomb blobs pushed and acked.
         Upto::ImportCatacomb => matches!(v, Verdict::CatacombImported { n } if *n == sbio_gate::CATACOMB_IMPORTS),
         // The match pass ran to the verdict (whatever it is: match, no-match — both are a successful measurement).
@@ -2103,7 +2134,10 @@ pub fn j41_capture(sep: &mut dyn Sep, log: &mut dyn FnMut(&str), g: &mut sbio_ga
             other => return Err(format!("capture {n} : 0x08 → {other:?}")),
         };
     }
-    j41_cmd(sep, log, g, sbio_gate::OP_BGOPS_ENABLE, &[]).map_err(j41_fatal)?;
+    // J42a : après le 0x08 « complete », macOS enchaîne 0x2b 0x39 0x22 (le 0x22 est le 3e pas de la finalisation).
+    if g.phase != sbio_gate::J41Phase::Finalize {
+        j41_cmd(sep, log, g, sbio_gate::OP_BGOPS_ENABLE, &[]).map_err(j41_fatal)?;
+    }
     Ok(format!("CAPTURE {n} : {what}"))
 }
 
@@ -2143,6 +2177,44 @@ pub fn j41_match_pass(sep: &mut dyn Sep, log: &mut dyn FnMut(&str), g: &mut sbio
     Ok(Some(format!("PASSE {k} : {what}")))
 }
 
+/// J41/J42a : les poses d'enrôlement jusqu'à « complete » (le SEP décide du nombre ; ENR 7, 2F 10), au plus
+/// `J41_MAX_ATTEMPTS`. Rend la raison d'arrêt (vide = complet, ou budget épuisé sans arrêt anormal).
+fn j41_poses<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>, g: &mut sbio_gate::J41Gate, lines: &mut Vec<String>) -> String {
+    let mut stop = String::new();
+    // Phase 1 : poses jusqu'à « complete » (le SEP décide du nombre ; ENR 7, 2F 10).
+    while !g.enrolled && g.phase == sbio_gate::J41Phase::Enroll {
+        if g.attempts >= sbio_gate::J41_MAX_ATTEMPTS {
+            stop = format!("{} captures sans « complete » (budget J41)", g.attempts);
+            break;
+        }
+        let n = g.attempts + 1;
+        let window = if n == 1 { J41_FIRST_WINDOW_MS } else { J41_POSE_WINDOW_MS };
+        (m.log)(&format!(">>>>>>>>>> ENRÔLEMENT pose {n} : POSE LE DOIGT (toujours le même), à plat, puis attends « RETIRE LE DOIGT » (fenêtre {} s) <<<<<<<<<<", window / 1000));
+        let image = match m.read_finger_image(window) {
+            Ok(i) => i,
+            Err(e) => {
+                stop = format!("pose {n} : doigt non détecté ({e})");
+                break;
+            }
+        };
+        match j41_capture(sep, m.log, g, &image, u64::from(n)) {
+            Ok(l) => {
+                (m.log)(&format!("J41 {l}"));
+                lines.push(l);
+            }
+            Err(e) => {
+                stop = format!("enrôlement arrêté : {e}");
+                break;
+            }
+        }
+        if let Err(e) = m.rest_after_pose(SensorStop::EndCapture41, REST_TIMEOUT_MS) {
+            stop = format!("après la pose {n} : {e}");
+            break;
+        }
+    }
+    stop
+}
+
 /// J41 : le 0x03 (comme J39/J40), puis, s'il est accepté, les poses d'enrôlement jusqu'à « complete », puis au plus
 /// `J41_MAX_PASSES` passes de match, puis UN 0x0b. Toute réponse hors forme arrête la série (fail-closed) et ne laisse
 /// que le 0x0b. DOIGT = Albert : un seul et même doigt pour tout le run.
@@ -2161,38 +2233,7 @@ pub fn enroll_j41<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>) -> Verdict 
     if !ack {
         return Verdict::EnrollJ41 { gate: g, lines, stop: format!("0x03 non accepté : {answer} — aucune pose") };
     }
-    let mut stop = String::new();
-    // Phase 1 : poses jusqu'à « complete » (le SEP décide du nombre ; ENR 7, 2F 10).
-    while !g.enrolled && g.phase == sbio_gate::J41Phase::Enroll {
-        if g.attempts >= sbio_gate::J41_MAX_ATTEMPTS {
-            stop = format!("{} captures sans « complete » (budget J41)", g.attempts);
-            break;
-        }
-        let n = g.attempts + 1;
-        let window = if n == 1 { J41_FIRST_WINDOW_MS } else { J41_POSE_WINDOW_MS };
-        (m.log)(&format!(">>>>>>>>>> ENRÔLEMENT pose {n} : POSE LE DOIGT (toujours le même), à plat, puis attends « RETIRE LE DOIGT » (fenêtre {} s) <<<<<<<<<<", window / 1000));
-        let image = match m.read_finger_image(window) {
-            Ok(i) => i,
-            Err(e) => {
-                stop = format!("pose {n} : doigt non détecté ({e})");
-                break;
-            }
-        };
-        match j41_capture(sep, m.log, &mut g, &image, u64::from(n)) {
-            Ok(l) => {
-                (m.log)(&format!("J41 {l}"));
-                lines.push(l);
-            }
-            Err(e) => {
-                stop = format!("enrôlement arrêté : {e}");
-                break;
-            }
-        }
-        if let Err(e) = m.rest_after_pose(SensorStop::EndCapture41, REST_TIMEOUT_MS) {
-            stop = format!("après la pose {n} : {e}");
-            break;
-        }
-    }
+    let mut stop = j41_poses(sep, m, &mut g, &mut lines);
     // Phase 2 : passes de match token-less de l'uid enrôlé.
     if g.enrolled && g.phase == sbio_gate::J41Phase::Match {
         (m.log)("J41 : ENRÔLEMENT COMPLET — passes de match (le même doigt)");
@@ -2243,6 +2284,101 @@ pub fn enroll_j41<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>) -> Verdict 
         g.attempts, g.folds, g.enrolled, g.passes, g.matches, g.refus
     ));
     Verdict::EnrollJ41 { gate: g, lines, stop }
+}
+
+/// J42a : la finalisation d'un 1er doigt (`sbio_gate::J42A_FINALIZE`, charges construites par
+/// `j42a_finalize_payload` = la porte du noyau). Chaque export `0x6c` est gardé en mémoire puis écrit par
+/// `Sep::persist_enroll` AVANT le `0x37` qui le confirme (le `0x37` système déclenche les SAVE xART : le SEP scelle) ;
+/// le HRLB du `0x70` passe par `check_biolockout_record` puis `Sep::keep_biolockout`. Journal : opcodes, longueurs,
+/// sha256/8 ; jamais un octet de catacombe, de HRLB ni l'identifiant de gabarit. Err = arrêt (0x0b à faire par l'appelant).
+pub fn j42a_finalize(sep: &mut dyn Sep, log: &mut dyn FnMut(&str), g: &mut sbio_gate::J41Gate) -> Result<String, String> {
+    if g.phase != sbio_gate::J41Phase::Finalize {
+        return Err(format!("porte J42a en phase {:?} (finalisation attendue)", g.phase));
+    }
+    let (mut user, mut system): (Option<Vec<u8>>, Option<Vec<u8>>) = (None, None);
+    let mut hrlb = String::new();
+    for rank in 0..sbio_gate::J42A_FINALIZE.len() {
+        let mut buf = [0u8; sbio_gate::FIN_ARG_MAX];
+        let (op, n) = sbio_gate::j42a_finalize_payload(rank as u8, g.uid, &g.tid, &mut buf).ok_or("finalisation : rang hors table")?;
+        let arg = sbio_gate::J42A_FINALIZE[rank].1;
+        if op == sbio_gate::OP_CATACOMB_SAVED {
+            let (name, blob) = match arg {
+                sbio_gate::FinArg::CatUser => (format!("catacomb_uid_{}.bin", g.uid), user.as_deref()),
+                _ => ("catacomb_uid_none.bin".to_string(), system.as_deref()),
+            };
+            let blob = blob.ok_or_else(|| format!("pas {rank} : 0x37 sans export 0x6c conforme avant lui"))?;
+            let w = sep.persist_enroll(&name, blob).map_err(|e| format!("pas {rank} : {name} NON écrit ({e}) : 0x37 NON envoyé"))?;
+            log(&format!("J42a : {name} ({:#x} o, sha256/8 {}) écrit AVANT le 0x37 : {w}", blob.len(), hex(&sha256::sha256(blob)[..8])));
+        }
+        let (r, ev) = j41_cmd(sep, log, g, op, &buf[..n]).map_err(j41_fatal)?;
+        match ev {
+            sbio_gate::J41Event::Exported { system: false, len } => {
+                log(&format!("J42a : pas {rank} 0x6c → export catacombe uid {} LTFC {len:#x} o", g.uid));
+                user = Some(r);
+            }
+            sbio_gate::J41Event::Exported { system: true, len } => {
+                log(&format!("J42a : pas {rank} 0x6c → export catacombe SYSTÈME LTFC {len:#x} o"));
+                system = Some(r);
+            }
+            sbio_gate::J41Event::Hrlb(len) => {
+                sbio_gate::check_biolockout_record(&r).map_err(|e| format!("0x70 : HRLB {len:#x} o non conforme ({e}) : NON gardé"))?;
+                hrlb = sep.keep_biolockout(&r).map_err(|e| format!("0x70 : HRLB NON écrit ({e})"))?;
+                log(&format!("J42a : pas {rank} 0x70 → HRLB {len:#x} o écrit {hrlb}"));
+            }
+            sbio_gate::J41Event::FinStep(_) if g.phase == sbio_gate::J41Phase::Finalize => {}
+            other => return Err(format!("pas {rank} ({op:#04x}) : réponse {} o hors forme ({other:?})", r.len())),
+        }
+    }
+    if !(g.exported_user && g.exported_system) || hrlb.is_empty() {
+        return Err("finalisation incomplète (exports ou HRLB manquants)".into());
+    }
+    Ok(format!("FINALISATION : catacombes uid {} et système écrites avant leur 0x37, HRLB {hrlb}", g.uid))
+}
+
+/// J42a : le 0x03 (comme J41), les poses jusqu'à « complete », puis `j42a_finalize` au lieu des passes de match, puis
+/// UN 0x0b. DOIGT = Albert. Le blob keybag (EP 0x12) est écrit par `sks_setenv --keybag-out`, pas ici.
+pub fn enroll_j42a<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>) -> Verdict {
+    let indata = sbio_gate::build_enroll_gate();
+    (m.log)(&format!("J42a : SEP> 0x03 commandStartEnroll ({} o, uid {}, credential substitué par le noyau, jamais journalisé)", indata.len(), sbio_gate::J36_ENROLL_UID));
+    let reply = match sep.bio_start(&indata) {
+        Ok(r) => r,
+        Err(e) => return Verdict::Stopped(format!("0x03 (J42a) : {e} (EPERM = 0x03 non admis par le noyau, voir dmesg)")),
+    };
+    let (answer, _) = classify_probe(&reply);
+    (m.log)(&format!("SEP< 0x03 (J42a) : {answer}"));
+    let ack = matches!(&reply, StartReply::Answer(w) if sbio_gate::decode_enroll_reply(w.tag, &w.b8) == sbio_gate::EnrollReply::Ack);
+    let mut g = sbio_gate::J41Gate::new_j42a(sbio_gate::J36_ENROLL_UID);
+    let mut lines: Vec<String> = Vec::new();
+    if !ack {
+        return Verdict::EnrollJ42a { gate: g, lines, stop: format!("0x03 non accepté : {answer} — aucune pose"), saved: false };
+    }
+    let mut stop = j41_poses(sep, m, &mut g, &mut lines);
+    let mut saved = false;
+    if g.phase == sbio_gate::J41Phase::Finalize {
+        (m.log)("J42a : ENRÔLEMENT COMPLET — finalisation (sauvegarde catacombe), plus de doigt");
+        match j42a_finalize(sep, m.log, &mut g) {
+            Ok(l) => {
+                (m.log)(&format!("J42a {l}"));
+                lines.push(l);
+                saved = true;
+                stop = "finalisation complète".into();
+            }
+            Err(e) => stop = format!("finalisation arrêtée : {e}"),
+        }
+    } else if stop.is_empty() {
+        stop = format!("pas de « complete » (phase {:?})", g.phase);
+    }
+    if g.phase != sbio_gate::J41Phase::Closed {
+        match j41_cmd(sep, m.log, &mut g, sbio_gate::OP_CANCEL, &[]) {
+            Ok(_) => (m.log)("J42a : 0x0b de clôture ACQUITTÉ"),
+            Err(e) => (m.log)(&format!("J42a : 0x0b de clôture non abouti ({})", j41_fatal(e))),
+        }
+    }
+    (m.log)(&format!(
+        "J42a BILAN : {} capture(s), {} pose(s) intégrée(s), enrôlé {}, finalisation {}/{} pas, exports uid {} système {}, persistée {saved} ; fin : {stop}",
+        g.attempts, g.folds, g.enrolled, g.fin, sbio_gate::J42A_FINALIZE.len(), g.exported_user, g.exported_system
+    ));
+    Verdict::EnrollJ42a { gate: g, lines, stop, saved }
 }
 
 /// Number of steps of the kernel whitelist (sanity for the tests: the daemon uses all of them, in order).
@@ -2510,7 +2646,7 @@ mod catacomb_tests {
         let mut m = vec![0xabu8; sbio_gate::MATCH_INFO_LEN];
         m[..4].copy_from_slice(&MATCH_UID.to_le_bytes());
         let l = verdict_line(&m);
-        assert!(l.contains("uid +0x00 = 0x000001f5 (MATCH uid 501)") && l.contains("reste 3230 o sha256/8 "), "{l}");
+        assert!(l.contains("uid +0x00 = 0x000003e8 (MATCH uid natif)") && l.contains("reste 3230 o sha256/8 "), "{l}");
         assert!(!l.contains("abab"), "{l}");
         m[..4].copy_from_slice(&0xffff_ffffu32.to_le_bytes());
         assert!(verdict_line(&m).contains("0xffffffff (doigt NON reconnu)"));
@@ -2800,7 +2936,7 @@ mod multipass_tests {
         assert_eq!(sep.kept, 3); // un HRLB par passe, le dernier remplace
         let Verdict::MatchPasses { asked: 3, done: 3, lines: pl, stop, .. } = &v else { panic!("{v:?}") };
         assert_eq!(pl.len(), 3);
-        assert!(pl.iter().enumerate().all(|(i, l)| l.starts_with(&format!("PASSE {}/3 : doigt détecté", i + 1)) && l.contains("MATCH uid 0x1f5")));
+        assert!(pl.iter().enumerate().all(|(i, l)| l.starts_with(&format!("PASSE {}/3 : doigt détecté", i + 1)) && l.contains("MATCH uid 0x3e8")));
         assert!(stop.contains("3 passe(s) jouée(s)"));
         assert!(success(Upto::Bit2Match, &v));
         // ligne rouge : ni le match_info_t (c7…, 3d…), ni le HRLB (77…), ni la réponse du 0x21 (9e…) dans le journal
@@ -3329,5 +3465,91 @@ mod j41_tests {
         let mut g = sbio_gate::J41Gate::new(1000);
         assert!(j41_capture(&mut sep, &mut log, &mut g, &image[..0x100], 1).is_err());
         assert_eq!(sep.sent.iter().map(|x| x.0).collect::<Vec<_>>(), vec![0x23, 0x06]);
+    }
+}
+
+#[cfg(test)]
+mod j42a_tests {
+    use super::*;
+
+    /// SEP synthétique de la finalisation : réponses de forme VU (aucun octet capturé), journal des envois et des écritures.
+    struct FinSep {
+        sent: Vec<u8>,
+        events: Vec<String>,
+        fail_persist: bool,
+    }
+    fn ltfc(uid: u32, n: usize) -> Vec<u8> {
+        let mut b = vec![0x5au8; n];
+        b[..4].copy_from_slice(&sbio_gate::CATACOMB_MAGIC);
+        b[4..8].copy_from_slice(&0x0au32.to_le_bytes());
+        b[8..12].copy_from_slice(&uid.to_le_bytes());
+        b
+    }
+    impl Sep for FinSep {
+        fn cmd(&mut self, op: u8, payload: &[u8]) -> Result<Vec<u8>, String> {
+            self.sent.push(op);
+            self.events.push(format!("send {op:#04x}"));
+            Ok(match (op, payload.first()) {
+                (sbio_gate::OP_PREPARE_SAVE_CATACOMB, Some(0xff)) => ltfc(sbio_gate::CATACOMB_UID_NONE, 0x11c),
+                (sbio_gate::OP_PREPARE_SAVE_CATACOMB, _) => ltfc(1000, 0x2cb4),
+                (sbio_gate::OP_SAVE_BIOLOCKOUT, _) => {
+                    let mut h = vec![0x77u8; sbio_gate::BIOLOCKOUT_LEN];
+                    h[..4].copy_from_slice(&sbio_gate::BIOLOCKOUT_MAGIC);
+                    h[4..8].copy_from_slice(&1u32.to_le_bytes());
+                    h
+                }
+                (sbio_gate::OP_CANCEL, _) | (sbio_gate::OP_BGOPS_ENABLE, _) | (sbio_gate::OP_CATACOMB_SAVED, _) => Vec::new(),
+                _ => vec![1; 0x10],
+            })
+        }
+        fn keep_biolockout(&mut self, rec: &[u8]) -> Result<String, String> {
+            self.events.push(format!("hrlb {}", rec.len()));
+            Ok("store".into())
+        }
+        fn persist_enroll(&mut self, name: &str, data: &[u8]) -> Result<String, String> {
+            if self.fail_persist {
+                return Err("disque".into());
+            }
+            self.events.push(format!("persist {name} {}", data.len()));
+            Ok(name.into())
+        }
+    }
+    fn finalizing() -> sbio_gate::J41Gate {
+        let mut g = sbio_gate::J41Gate::new_j42a(1000);
+        g.enrolled = true;
+        g.phase = sbio_gate::J41Phase::Finalize;
+        g.tid = [0xa5; sbio_gate::TEMPLATE_ID_LEN]; // id de gabarit d'EXEMPLE
+        g
+    }
+
+    #[test]
+    fn j42a_files_are_written_before_their_0x37_and_nothing_secret_is_logged() {
+        let mut sep = FinSep { sent: Vec::new(), events: Vec::new(), fail_persist: false };
+        let mut g = finalizing();
+        let mut log = Vec::new();
+        let r = j42a_finalize(&mut sep, &mut |l| log.push(l.to_string()), &mut g);
+        assert!(r.is_ok(), "{r:?}");
+        assert_eq!(sep.sent, [0x2b, 0x39, 0x22, 0x54, 0x6b, 0x79, 0x6c, 0x37, 0x33, 0x36, 0x6c, 0x37, 0x70]);
+        let pos = |e: &str| sep.events.iter().position(|x| x == e).unwrap_or_else(|| panic!("{e} absent : {:?}", sep.events));
+        let sends37: Vec<usize> = sep.events.iter().enumerate().filter(|(_, e)| *e == "send 0x37").map(|(i, _)| i).collect();
+        assert!(pos("persist catacomb_uid_1000.bin 11444") < sends37[0]);
+        assert!(pos("persist catacomb_uid_none.bin 284") < sends37[1] && sends37[0] < pos("persist catacomb_uid_none.bin 284"));
+        assert!(pos("hrlb 105") > sends37[1]);
+        assert!(g.exported_user && g.exported_system && g.phase == sbio_gate::J41Phase::Closing);
+        let all = log.join("\n");
+        assert!(!all.contains("5a5a") && !all.contains("a5a5") && !all.contains("7777"), "{all}");
+    }
+
+    #[test]
+    fn j42a_persist_failure_stops_before_the_0x37() {
+        let mut sep = FinSep { sent: Vec::new(), events: Vec::new(), fail_persist: true };
+        let mut g = finalizing();
+        let r = j42a_finalize(&mut sep, &mut |_| {}, &mut g);
+        assert!(r.unwrap_err().contains("0x37 NON envoyé"));
+        assert_eq!(sep.sent, [0x2b, 0x39, 0x22, 0x54, 0x6b, 0x79, 0x6c], "aucun 0x37 après un échec d'écriture");
+        // pas en finalisation : rien n'est envoyé
+        let mut sep = FinSep { sent: Vec::new(), events: Vec::new(), fail_persist: false };
+        let mut g = sbio_gate::J41Gate::new_j42a(1000);
+        assert!(j42a_finalize(&mut sep, &mut |_| {}, &mut g).is_err() && sep.sent.is_empty());
     }
 }
