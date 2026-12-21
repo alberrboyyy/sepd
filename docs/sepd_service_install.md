@@ -30,7 +30,7 @@ Commandes pour fish ; en bash, `$?` remplace `$status`.
    ```
 2. Après un reboot, un run à la main, qui sert de preuve à l'installeur :
    ```
-   cd ~/Desktop/sep-touchid && git pull --rebase
+   cd ~/Desktop/sep-touchid && git pull --ff-only
    pending/sepd_go.sh --selftest
    sudo pending/sepd_go.sh                                    # attendre « init OK »
    sudo ~/kbuild/j43/sepctl verify; echo $status              # 2e terminal, doigt enrôlé → 0
