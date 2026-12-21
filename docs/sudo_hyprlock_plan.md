@@ -1,7 +1,7 @@
 # Plan : sudo + hyprlock sur empreinte (objectif du 2026-12-20 au soir)
 
 Point de départ : mk29 (`pending/mk29_reduced_go.sh`, .ko 8c618c2e) fait des matchs natifs reproductibles.
-Store valable = le dernier `state/store-linux-*` (au 2026-12-20 : `store-linux-20261220-025557`).
+Store valable = `/var/lib/sepd-epoch`, unique. Les anciens `state/store-linux-*` sont périmés, ne jamais les servir.
 Ne plus copier les stores sur le PC.
 
 ## Environnement constaté (ALARM)
