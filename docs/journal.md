@@ -5297,3 +5297,11 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
   (vermagic 7.3.7-1-1-ARCH), binaires `~/kbuild/j37/SHA256SUMS.j37`.
 - Script : `pending/j37_native_enroll_gate.sh` (selftest OK) ; classe neuve (scrd TAG 1, 0x8c à handle SEP) → go Albert.
   Doc : `docs/native_enroll_gate_j37.md`.
+
+## 2026-12-21 15:48 — J37 (logs/20261221-154840_j37-native-enroll-gate) — 🔓 scrd ContextCreate natif RÉUSSI
+- VU : chaîne J35 OK, verify_secret 0x7c PARAM 0 (13 ms), 1 SAVE master différé 112 ms après ; scrd INIT écho TAG 1 ;
+  **scrd ContextCreate en TAG 1 (uid 1000) → info 0, 21 o, handle 16 o** (caviardé, gardé noyau). J20 (TAG 3, sans
+  passcode) = err 94 : le mur 94 est TOMBÉ (TAG 1 et/ou contexte passcode validé — non séparés).
+- VU : verify_secret 0x8c avec ce handle comme credential → PARAM −1 (14 ms) ; 0x03 non envoyé. Store de prod inchangé.
+- Lecture (HYPOTHÈSE) : le handle doit d'abord être « nourri » — macOS joue 2 échanges scrd autour du 0x8c
+  (requête 0x33 → réponse 0x18, puis 0x18 → 0) : probablement ajout du credential passcode au contexte ACM. Suite = J38.
