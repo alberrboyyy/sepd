@@ -5511,3 +5511,12 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - Livré par des sous-agents, rien joué sur matériel : service au boot (`sepd.service`, `sepd-boot.sh`,
   `pending/install_sepd_service.sh`, à relire), `docs/passcode_reel_plan.md` (recommande un secret aléatoire et non dérivé de LUKS,
   décision d'Albert), ETAT/TODO/INDEX réécrits.
+
+## 2026-12-21 (nuit) — sepd : arrêt propre ; Mac prêt pour J42b (agent principal et driver, PC, Opus 5.6, hors matériel)
+- Code (commit d2c24cd) : SIGTERM, SIGINT et SIGHUP attendent la fin d'une réponse xART, d'une écriture HRLB ou d'enrôlement
+  (`sepd/src/stop.rs`) ; `serve` et `enroll` refusent un store avec un SAVE ouvert ; bascule du SAVE avant toute ligne de log ;
+  capteur éteint à toute sortie normale. 26 tests sepd verts, dont 6 neufs avec le vrai binaire sur un faux périphérique.
+- Pas couvert : SIGKILL, coupure de courant, panique noyau. Un arrêt au milieu d'une passe peut laisser un HRLB en retard.
+- Build croisé `~/kbuild/out/d2c24cd` (sepd 9c6259cb), jamais joué. Le 1er J42b se fait avec les binaires du Mac, sepd 7cb67cba, SANS ce
+  correctif : consigne Ctrl-C de `docs/file_attente_mac.md` toujours valable. À livrer pour le n° 3 ou le n° 4 de la file.
+- VU par l'agent du Mac, 22:32 : boot de 22:18, `sep_native` non chargé, aucun J42b joué, selftest sans root OK.
