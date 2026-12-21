@@ -33,7 +33,7 @@ Attendre « init OK », puis dans un 2e terminal, sous fish :
 sudo ~/kbuild/j42/sepctl verify; echo $status
 ```
 
-**Ctrl-C : jamais dans les 10 s qui suivent « init OK » ou un `verify`.** Le service écrit alors peut-être l'état scellé, et
+**Ctrl-C ou fermeture du terminal : jamais dans les 10 s qui suivent « init OK » ou un `verify`.** Le service écrit alors peut-être l'état scellé, et
 une coupure à ce moment demanderait une réparation à la main. Même règle pour le reboot : Ctrl-C d'abord, reboot ensuite.
 
 Attendu : 0. Codes : 1 refus, 2 image à refaire, 3 pas de doigt, 4 indisponible, 5 verrouillé, 6 service injoignable.

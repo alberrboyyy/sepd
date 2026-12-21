@@ -17,33 +17,69 @@
 //!     enrolment DIR (MANIFEST last). Seals OUR system catacomb in xART.
 //!   sepd reset-failures DIR   grants ONE attempt after 3 consecutive refusals (refused at 4), next start of serve
 //!
+//! Stop: SIGTERM, SIGINT and SIGHUP end the process at once, except during a xART SAVE (reply + switch), a HRLB write or an
+//! enrolment write, which finish first (`stop.rs`). Exit code 128 + signal (143, 130, 129), sensor powered off.
+//!
 //! Store tool (no device, no SEP):
 //!   sepd store init FROM TO   creates the epoch store TO from a sealed state/store-linux-* FROM (read only)
 //!   sepd store status DIR     journal, generation, manifest, HRLB, recovery notes (read only)
 //!   sepd store verify DIR     files == journal ? exit 0 : exit 1 (read only)
 use sep_proto::xart::op_name;
 use sep_proto::xart_gate::{RecHdr, REC_MAX};
-use sepd::{enroll, epoch, parse_uuid, Daemon, Store, DEFAULT_DEV, DEFAULT_STORE, DEFAULT_UUID_FILE};
+use sepd::{enroll, epoch, parse_uuid, stop, Daemon, Store, DEFAULT_DEV, DEFAULT_STORE, DEFAULT_UUID_FILE};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::exit;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 struct Log(Option<File>);
 
+fn stamp(s: &str) -> String {
+    let t = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    format!("{}.{:03} {s}", t.as_secs(), t.subsec_millis())
+}
+
+/// One line on stderr. A closed stderr is ignored (`eprintln!` would panic, possibly between an ACK and its commit).
+fn err_line(l: &str) {
+    let _ = writeln!(std::io::stderr(), "{l}");
+}
+
+/// Every exit once a device may be open: waits for the sections in progress (`stop`), then turns the sensor off.
+fn quit(code: i32) -> ! {
+    let _closing = stop::closing();
+    sensor_off();
+    exit(code)
+}
+
+/// SIGTERM / SIGINT / SIGHUP handled from here on. To call before any thread and any device.
+fn handle_stop() {
+    stop::watch(stop::block(), |sig| {
+        let name = match sig {
+            stop::SIGINT => "SIGINT",
+            stop::SIGHUP => "SIGHUP",
+            _ => "SIGTERM",
+        };
+        ts_line(&format!("{name} reçu : arrêt dès la fin de l'écriture en cours, s'il y en a une"));
+        let _closing = stop::closing();
+        sensor_off();
+        ts_line(&format!("STOP: arrêt propre sur {name} (code {})", 128 + sig));
+        exit(128 + sig)
+    });
+}
+
 impl Log {
     fn line(&mut self, s: &str) {
-        let t = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-        let l = format!("{}.{:03} {s}", t.as_secs(), t.subsec_millis());
-        eprintln!("{l}");
+        let l = stamp(s);
+        err_line(&l);
         if let Some(f) = self.0.as_mut() {
             let _ = writeln!(f, "{l}").and_then(|()| f.sync_data());
         }
     }
     fn die(&mut self, code: i32, s: &str) -> ! {
         self.line(&format!("STOP: {s}"));
-        exit(code)
+        quit(code)
     }
 }
 
@@ -142,6 +178,7 @@ fn main() {
         }
     }
     let mut log = Log(None);
+    handle_stop();
     // Fail-closed: no UUID configured, no daemon (nothing is guessed).
     let uuid = match std::fs::read_to_string(&uuid_file).map_err(|e| e.to_string()).and_then(|s| parse_uuid(&s)) {
         Ok(u) => u,
@@ -195,6 +232,8 @@ fn xart_loop(d: &mut Daemon, f: &mut File, log: &mut Log) -> (i32, String) {
             "< seq {} TAG {:#04x} TYPE {:#04x} ({}) PARAM {:#04x} DATA {:#010x} B {} o",
             h.seq, w.tag, w.ty, op_name(w.ty).unwrap_or("?"), w.param, w.data, b.len()
         ));
+        // From here to the end of the switch, a stop waits (a SAVE: ACK sent = the SEP is ahead of the store).
+        let _section = stop::section();
         let r = match d.answer(&w, b) {
             Ok(r) => r,
             Err(e) => return (4, format!("seq {}: {e} (no reply sent)", h.seq)),
@@ -204,14 +243,16 @@ fn xart_loop(d: &mut Daemon, f: &mut File, log: &mut Log) -> (i32, String) {
         if let Err(e) = f.write_all(&rec) {
             return (5, format!("write seq {}: {e} (reply refused by the kernel? see dmesg)", h.seq));
         }
+        // Switched before anything is logged: a blocked stderr must not keep the SAVE open.
+        let switched = d.commit();
         log.line(&format!(
             "> seq {} TYPE {:#04x} PARAM {:#04x} DATA {:#010x} A {} o : {}",
             h.seq, r.w.ty, r.w.param, r.w.data, r.a.len(), r.what
         ));
-        match d.commit() {
+        match switched {
             Ok(Some(l)) => log.line(&format!("  seq {}: {l}", h.seq)),
             Ok(None) => {}
-            Err(e) => return (6, format!("seq {}: {e} (ACK sent; the next start resolves this SAVE)", h.seq)),
+            Err(e) => return (6, format!("seq {}: {e} (ACK sent, SAVE left open: docs/store_persistant.md §4)", h.seq)),
         }
     }
 }
@@ -224,17 +265,34 @@ fn now_ms() -> u64 {
 }
 
 fn ts_line(s: &str) {
-    let t = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-    eprintln!("{}.{:03} {s}", t.as_secs(), t.subsec_millis());
+    err_line(&stamp(s));
 }
 
-/// Powers the sensor off when dropped (every path out of `serve`, panics included).
-struct PowerOff<'a>(&'a sbiod::hw::Line);
-impl Drop for PowerOff<'_> {
-    fn drop(&mut self) {
-        let r = self.0.set(false);
+/// Power line of the sensor while it is on: turned off once, by `PowerOff` or by the exit of the process.
+static SENSOR: Mutex<Option<Arc<sbiod::hw::Line>>> = Mutex::new(None);
+
+/// Turns the sensor off if it is on. The lock is held until the end: an exit waits for a power-off in progress.
+fn sensor_off() {
+    let mut sensor = SENSOR.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(l) = sensor.take() {
+        let r = l.set(false);
         std::thread::sleep(std::time::Duration::from_millis(sbiod::hw::PWR_OFF_MS));
         ts_line(&format!("sbio: capteur éteint (gpio0 {} = 0) : {r:?}", sbiod::hw::PWR_LINE));
+    }
+}
+
+/// Turns the sensor on. In a section: once a stop has turned the sensor off, nothing turns it on again.
+fn sensor_on(pwr: &Arc<sbiod::hw::Line>) -> Result<(), String> {
+    let _section = stop::section();
+    *SENSOR.lock().unwrap_or_else(PoisonError::into_inner) = Some(pwr.clone());
+    pwr.set(true)
+}
+
+/// Powers the sensor off when dropped (end of the enrolment, panics included).
+struct PowerOff;
+impl Drop for PowerOff {
+    fn drop(&mut self) {
+        sensor_off();
     }
 }
 
@@ -264,11 +322,13 @@ impl sbiod::Sep for EpochSep<'_> {
         self.dev.bio_start(payload)
     }
     fn keep_biolockout(&mut self, rec: &[u8]) -> Result<String, String> {
+        let _section = stop::section();
         epoch::put_hrlb(&self.store, rec).map_err(|e| format!("{}: {e}", self.store.join(epoch::HRLB).display()))?;
         Ok(format!("{} (précédent -> {})", self.store.join(epoch::HRLB).display(), epoch::HRLB_PREV))
     }
     fn persist_enroll(&mut self, name: &str, data: &[u8]) -> Result<String, String> {
         let dir = self.enroll.as_ref().ok_or("pas de dossier d'enrôlement (sepd serve)")?;
+        let _section = stop::section();
         enroll::persist(dir, name, data)
     }
 }
@@ -316,6 +376,13 @@ fn common_checks(log: &mut Log, a: &NativeArgs) -> ([u8; 16], Store, Vec<u8>, Pa
         log.die(1, &format!("{}: not an epoch store (no journal) ; `sepd store init` first", a.store.display()));
     }
     let rep = epoch::inspect(&a.store).unwrap_or_else(|e| log.die(1, &format!("store {}: {e}", a.store.display())));
+    // Before `Store::load`, which would serve the OLD content (and note it in `recovery`) without asking.
+    if let Some(o) = &rep.open {
+        log.die(1, &format!(
+            "store {} : SAVE xART non soldé (rang {}, {}) : le SEP a peut-être déjà avancé. Rien servi, rien envoyé ; décision humaine, docs/store_persistant.md §4",
+            a.store.display(), o.rank, o.file
+        ));
+    }
     if let Err(e) = &rep.ok {
         log.die(1, &format!("store {} : {e}", a.store.display()));
     }
@@ -349,11 +416,10 @@ fn spawn_xart(log: &mut Log, d: Daemon) -> std::sync::Arc<std::sync::atomic::Ato
 /// `sks_setenv` (EP 0x12), the passcode on its stdin (never in its arguments), its output to our stderr (journald).
 fn spawn_sks(log: &mut Log, sks: &Path, args: &[&str], passcode: &[u8]) -> std::process::Child {
     use std::process::{Command, Stdio};
-    let mut c = Command::new(sks)
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
+    let mut c = Command::new(sks);
+    c.args(args).stdin(Stdio::piped()).stdout(Stdio::inherit()).stderr(Stdio::inherit());
+    stop::unblock_in_child(&mut c);
+    let mut c = c
         .spawn()
         .unwrap_or_else(|e| log.die(2, &format!("{}: {e}", sks.display())));
     let mut pin = c.stdin.take().unwrap_or_else(|| log.die(2, "sks_setenv : pas d'entrée standard"));
@@ -369,7 +435,7 @@ fn spawn_sks(log: &mut Log, sks: &Path, args: &[&str], passcode: &[u8]) -> std::
 }
 
 /// /dev/sep_sbio, spidev, gpio : the hardware of the sbio side (nothing sent).
-fn open_sbio() -> Result<(File, sbiod::hw::Spi, Option<sbiod::hw::Line>, sbiod::hw::Line), String> {
+fn open_sbio() -> Result<(File, sbiod::hw::Spi, Option<sbiod::hw::Line>, Arc<sbiod::hw::Line>), String> {
     let t0 = std::time::Instant::now();
     while !Path::new(SBIO_DEV).exists() && t0.elapsed().as_millis() < u128::from(SBIO_WAIT_MS) {
         std::thread::sleep(std::time::Duration::from_millis(100));
@@ -384,16 +450,21 @@ fn open_sbio() -> Result<(File, sbiod::hw::Spi, Option<sbiod::hw::Line>, sbiod::
     let spi = sbiod::hw::Spi::open(&spidev)?;
     let ready = sbiod::hw::Line::request(&gpio, sbiod::hw::READY_LINE, None).ok();
     let pwr = sbiod::hw::Line::request(&gpio, sbiod::hw::PWR_LINE, Some(false))?;
-    Ok((devf, spi, ready, pwr))
+    Ok((devf, spi, ready, Arc::new(pwr)))
 }
 
 /// J42a — `sepd enroll` (`docs/native_enroll_j42.md`, kernel allow_sks=33). One run per boot, FINGER of Albert.
 fn enroll_cmd(args: &[String]) -> ! {
     let a = native_args("enroll", args);
+    handle_stop();
     let mut log = Log(None);
     let (uuid, st, calib, sks, rep) = common_checks(&mut log, &a);
     let passcode = enroll::load_passcode(&a.passcode).unwrap_or_else(|e| log.die(1, &e));
-    if let Err(e) = enroll::prepare_dir(&a.enroll) {
+    let prepared = {
+        let _section = stop::section();
+        enroll::prepare_dir(&a.enroll)
+    };
+    if let Err(e) = prepared {
         log.die(1, &e);
     }
     log.line(&format!(
@@ -414,8 +485,8 @@ fn enroll_cmd(args: &[String]) -> ! {
             }
             Ok((devf, spi, ready, pwr)) => {
                 std::thread::sleep(std::time::Duration::from_millis(sbiod::hw::PWR_PRE_MS));
-                let _off = PowerOff(&pwr);
-                if let Err(e) = pwr.set(true) {
+                let _off = PowerOff;
+                if let Err(e) = sensor_on(&pwr) {
                     log.line(&format!("sbio: alimentation capteur : {e} ; rien envoyé"));
                     false
                 } else {
@@ -445,6 +516,7 @@ fn enroll_cmd(args: &[String]) -> ! {
     }
     let mut ok = false;
     if saved {
+        let _section = stop::section();
         let generation = epoch::inspect(&a.store).map(|r| r.generation).unwrap_or(0);
         match enroll::write_manifest(&a.enroll, generation) {
             Ok(t) => {
@@ -472,6 +544,7 @@ fn enroll_cmd(args: &[String]) -> ! {
 
 fn serve_cmd(args: &[String]) -> ! {
     let a = native_args("serve", args);
+    handle_stop();
     let mut log = Log(None);
     // ---- everything checked BEFORE any device is opened (nothing sent on error) ----
     let sock = Path::new(sepd::serve::SOCK);
@@ -523,10 +596,10 @@ fn serve_cmd(args: &[String]) -> ! {
             })
         }
     };
-    // Power on (mesa_power_on): low 40 ms, high, 60 ms ; off on every exit (PowerOff).
+    // Power on (mesa_power_on): low 40 ms, high, 60 ms ; off on every exit (`quit`, stop signal, PowerOff on a panic).
     std::thread::sleep(std::time::Duration::from_millis(sbiod::hw::PWR_PRE_MS));
-    let _off = PowerOff(&pwr);
-    if let Err(e) = pwr.set(true) {
+    let _off = PowerOff;
+    if let Err(e) = sensor_on(&pwr) {
         serve.dead = Some(format!("alimentation capteur : {e}"));
     }
     std::thread::sleep(std::time::Duration::from_millis(sbiod::hw::PWR_ON_MS));

@@ -119,9 +119,13 @@ doigt n'a jamais été émis en natif (VU sous macOS à la clôture d'une opéra
 
 ## 6. Plafonds
 
-- `match_passes=20` (`sbio_gate::MATCH_PASSES_MAX`, 8 avant mk30). Une reprise compte comme une passe. Le budget de
-  SAVE vaut `save_budget(20)` = 48 (`MAX_SAVES`) ; attendu au plus 3 + 2 × 20 = 43. `sepd` garde ses 48 par
-  processus. Une fois 20 passes faites, la réponse est `unavailable` jusqu'au reboot.
+- Passes : `sbio_gate::MATCH_PASSES_MAX` = 10 000 par boot (20 dans mk30, 8 avant). `sepd serve` prend cette valeur ; le
+  noyau applique son paramètre `match_passes`, que les scripts mettent aussi à 10000. Une reprise compte comme une
+  passe. Au-delà, la réponse est `unavailable` jusqu'au reboot.
+- SAVE en service : pas de plafond fixe. Le noyau tient un budget vivant, `xart_gate::save_budget_live` = 8 + 4 par passe
+  commencée, et `sepd serve` lève le sien (`max_saves = None`). Un emballement sans passe ouverte reste donc arrêté.
+- SAVE ailleurs : `sepd enroll` et `sepd` seul gardent 48 par processus (`MAX_SAVES`) ; pour l'enrôlement, le noyau
+  s'arrête avant, à 24 (`J41_MAX_SAVES`, `allow_sks=33`).
 - Toute erreur (Halt, capteur, xART arrêté, init ratée) met la session hors service : toute demande reçoit ensuite
   `unavailable`. Jamais de relance : un reboot est nécessaire (Albert).
 
@@ -175,7 +179,8 @@ Root 0700, fichiers 0600, chaque écriture = fichier temporaire, fsync, rename, 
 | `MANIFEST` | `sepd` | EN DERNIER, si la finalisation et le HRLB sont complets : `sepd-enroll v1 uid 1000`, `epoch_generation N`, sha256 des 3 fichiers |
 
 Le HRLB du `0x70` va dans le store d'époque (`hrlb.bin`, `epoch::put_hrlb`), comme mk30. `sepd enroll` refuse si un
-MANIFEST existe (ré-enrôler = déplacer le dossier à la main) et efface les fichiers d'un run sans MANIFEST.
+MANIFEST existe (ré-enrôler = déplacer le dossier à la main). Les fichiers d'un run sans MANIFEST ne sont pas effacés :
+ils passent dans `prev/` (0700, inutilisables, gardés pour diagnostic), qui ne garde que le dernier run inachevé.
 `sepd serve` refuse sans MANIFEST, si un sha diffère, si une catacombe n'est pas un LTFC de l'uid attendu, ou si la
 génération du store est inférieure à celle du MANIFEST (époque antérieure à l'enrôlement).
 
@@ -205,3 +210,37 @@ lockState uid 1000 en 0x02xx. Le reste (socket, refus, délais) est inchangé (�
 Tout le §10 : les 13 pas de finalisation, la remise du blob keybag, `load_keybag` d'un keybag natif, le
 `device_state_transition` avec notre passcode, les `0x6d` de nos exports, le match uid 1000 au boot suivant, le
 lancement de `sks_setenv` par `sepd`.
+
+## 11. Arrêt propre et SAVE ouvert
+
+2026-12-21, agent driver, hors matériel : testé avec le vrai binaire sur un faux périphérique, jamais sur le Mac.
+Code : `driver/rust/sepd/src/stop.rs`, `main.rs`. Tests : `driver/rust/sepd/tests/stop.rs`.
+
+### 11.1 SIGTERM, SIGINT et SIGHUP
+
+Entre l'ACK d'un SAVE et la fin de sa bascule (`Daemon::commit`), le SEP est en avance sur le store. `sepd` finit donc
+ce qui ne doit pas être coupé, puis sort :
+
+- chaque réponse xART, de `Daemon::answer` à la fin de `commit` ;
+- la rotation du HRLB (`put_hrlb`) ;
+- les écritures de `sepd` dans le dossier d'enrôlement : rangement dans `prev/`, catacombes, MANIFEST.
+
+Hors de ces écritures, l'arrêt est immédiat, même au milieu d'une passe. Code de sortie 143 (SIGTERM), 130 (SIGINT) ou 129 (SIGHUP, terminal fermé),
+dernière ligne `STOP: arrêt propre sur SIGTERM (code 143)`. Le capteur est éteint avant la sortie. Les sorties sur
+erreur attendent aussi ces écritures et éteignent le capteur.
+
+- Un SIGINT ignoré par le parent (`sepd &` dans un script) reste ignoré.
+- `sks_setenv` reçoit un masque de signaux normal, mais `sepd` ne l'arrête pas quand il est lui-même arrêté.
+- La socket reste en place : `sepd serve` refuse de repartir dans le même boot (le SEP est déjà chargé).
+- Une ligne de log impossible à écrire (stderr fermé) est ignorée. La bascule d'un SAVE est faite avant les lignes de log
+  de la réponse : l'heure de la ligne `>` comprend donc la bascule, pas seulement l'ACK.
+
+Pas couvert : SIGKILL, coupure de courant, panique du noyau. Un arrêt au milieu d'une
+passe peut aussi laisser un HRLB en retard d'un SAVE (`daemon_plan.md` §3.5, jamais testé au `0x71`) : mieux vaut
+attendre la fin de la demande en cours avant d'envoyer SIGTERM.
+
+### 11.2 SAVE ouvert
+
+`sepd serve` et `sepd enroll` refusent, avant tout périphérique, un store dont le dernier SAVE n'est pas soldé : code 1,
+message `SAVE xART non soldé`, rien d'écrit dans le store. La suite est une décision humaine (`store_persistant.md` §4).
+`sepd` seul (`sepd --store …`) garde la reprise automatique de `Epoch::open`.
