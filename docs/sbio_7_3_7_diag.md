@@ -2,6 +2,8 @@
 
 Date : 2026-12-09. Auteur : agent reverse (analyse sur dossier, aucun matériel, aucun build).
 But : trouver POURQUOI l'ouverture sbio échoue en 7.3.7 (blocage J31, D2 + Route B) et proposer un fix driver minimal.
+**Note 2026-12-21** : la cause « noyau 7.3.7 » est contredite. Les logs J14 et J17 du 2026-12-06, en 7.3.7 d'après le journal,
+contiennent l'annonce 0x1d, et le paquet noyau ne fournit pas le firmware SEP. Cause inconnue. Voir `docs/noyau_7_3_9_plan.md`.
 Statut : tout ce qui suit est **VU** (lu dans les logs cités) ou **hypothèse** (interprété). Rien n'est `vérifié`.
 
 Fichiers lus :

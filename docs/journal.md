@@ -5573,3 +5573,8 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - sudo : `install_sudo_hyprlock.sh --sudo` pose une ligne bornée par `timeout`, 12 s au pire ; `--sudo-undo` revient en arrière.
 - Essayé sur le PC seulement : vrai `sepd` x86 et faux périphérique ; installeur en bac à sable. Selftests de l'installeur et de sudo repassés à la relecture.
 - Non testé : tout j43 sur le Mac, le service réel, une passe coupée entre ses SAVE et le `0x70`.
+
+## 2026-12-21 (nuit) — Noyau 7.3.9 : étude faite, rien d'installé (PC, hors matériel)
+- cfea802 compile contre 7.3.9 sans patch ; mailbox, rtkit, spi-apple, DART et DTS Apple identiques ; DTB `-sep` identique à l'octet.
+- **Ne pas installer** avant d'avoir un retour arrière : paquet 7.3.7 retiré de la release, et `tools/tethered_boot.sh` vise encore l'ancien
+  LUKS `123dfd25…` (celui de `docs/dfu.md` est `1612c7e5…`). Détail et étapes : `docs/noyau_7_3_9_plan.md`.
