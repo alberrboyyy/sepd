@@ -5556,3 +5556,9 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
   rôle propre de la catacombe système et du HRLB, la version du SEPOS natif (13.5 ou 13.7.8, documents contradictoires).
 - Prédictions ratées : 8 SAVE annoncés pour J42a, 5 observés ; HRLB 0x69 attendu, 0x7e rendu.
 - Relectures de logs demandées à l'agent du Mac : `0x71` en J41, ordre SAVE / `0x37(−1)`, `TAG 0x02` après le 2e `0x6d`, sha du sepfw.
+
+## 2026-12-21 (nuit) — Relecture des logs J41, J42a, J42b par l'agent du Mac (aucun run)
+- VU J41 : aucun `0x71` ni `0x6d` avant les 3 matchs. VU J42a n° 2 et n° 3 : les 2 SAVE arrivent après l'envoi du `0x37(−1)`, le 1er à
+  environ 115 ms, et la réponse du `0x37` attend leurs ACK. VU J42b ×2 : `TAG 0x02` uid 1000 une fois, entre l'envoi du 2e `0x6d` et son ACK.
+- VU : zone `sep-firmware` de 0x60c000 o au boot de 22:42, compatible avec l'im4p public 13.5 de J314c (6 326 510 o, IPSW 22G74).
+- Conséquences dans `docs/hypotheses.md`, D2, D4, D5, D6.

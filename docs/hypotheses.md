@@ -2160,6 +2160,8 @@ après dans la même session, exclut un capteur ou un SEP bloqué.
   1138 o au plus ; notifications de l'uid dès l'import (attendu d'après 2F).
 - Expérience la moins chère, **sans run** (AUTO, lecture des logs J42b sur le Mac) : la notification `< TAG 0x02` pour l'uid 1000 arrive-t-elle
   APRÈS le 2e `0x6d`, et jamais avant ? Si vraie : le SEP apprend l'existence du gabarit par le fichier. Si elle précède : D2 tombe.
+- **MAJ 2026-12-21, relecture des logs par l'agent du Mac** : une seule notification `TAG 0x02` pour l'uid 1000 par boot, 2 boots sur 2,
+  entre l'envoi du 2e `0x6d` et son acquittement, jamais avant. D2 **fortement soutenue** : le SEP apprend le gabarit par notre fichier.
 - Omettre le `0x6d(1000)` trancherait, mais demande un script neuf (go) sur l'unique époque : gain faible, **déconseillé**.
 
 ## D3 — La catacombe système (`0x6d(−1)`) est nécessaire et doit correspondre à l'xART
@@ -2173,6 +2175,8 @@ après dans la même session, exclut un capteur ou un SEP bloqué.
 - Statut : ouverte. Vu : il lève le bit2 (mk24) ; il a été rejoué à chaque boot rechargé.
 - Contre la nécessité absolue : en J41, 3 matchs dans la session d'enrôlement, dont la porte exclut `0x71` après le `0x03`. À confirmer dans
   `kernel.log` J41 : aucun `0x71` avant non plus. L'état y est différent (`0x2d`, pas d'import).
+- **MAJ 2026-12-21, relecture des logs par l'agent du Mac** : aucun `0x71` ni `0x6d` dans tout le log J41 jusqu'au 3e match, lockState `0x0015`
+  relu sous l'étiquette « uid 501 ». Donc le `0x71` **n'est pas exigé** pour matcher dans la session d'enrôlement. Au boot rechargé : inconnu.
 - 0x7e contre 0x69 o : sens inconnu. « Un enregistrement par utilisateur » n'est pas soutenu (un seul uid en natif, forme longue).
 - Expérience : lecture du log J41 (AUTO). L'omission au boot demanderait un script neuf : inutile, le service l'envoie toujours.
 
@@ -2183,6 +2187,9 @@ après dans la même session, exclut un capteur ou un SEP bloqué.
 - Expérience (AUTO, logs J42a sur le Mac) : le 1er des 2 SAVE arrive-t-il avant ou après l'envoi du `0x37(−1)` ? Avant : c'est l'export qui
   le déclenche, et le tableau des pannes de `native_enroll_j42.md` §2.3 est à revoir. Après : le `0x37` le déclenche.
 
+- **MAJ 2026-12-21, relecture des logs par l'agent du Mac** : dans les deux runs, le 1er SAVE arrive environ 115 ms **après** l'envoi du `0x37(−1)`, et
+  sa réponse n'arrive qu'après l'ACK du 2e. C'est donc le `0x37` qui les déclenche, pas l'export. Le contenu scellé reste DÉDUIT.
+
 ## D6 — Le SEPOS natif est un 13.5 ; l'écart avec macOS 13.7.8 est expliqué
 - Statut : ouverte. Pour 13.5 : `asahi,os-fw-version`, et aucun SAVE au `0x6c(−1)` ni au `0x70`, comme C11. Contre : HRLB de 0x7e o, forme vue
   seulement en 13.7.8.
@@ -2191,6 +2198,10 @@ après dans la même session, exclut un capteur ou un SEP bloqué.
   **version et contexte sont confondus** dans toutes nos comparaisons.
 - Expérience la moins chère (AUTO, hors SEP) : sha256 de l'image sepfw réellement chargée, comparé à celui du sepfw des IPSW publics 13.5 et
   13.7.8. Si vraie : égal au 13.5, l'écart vient du contexte. Si fausse : relire toutes les conclusions « comme C11 ».
+
+- **MAJ 2026-12-21, relecture des logs par l'agent du Mac** : sha impossible sans root, mais zone `sep-firmware` = 0x60c000 o. L'im4p
+  public 13.5 pour J314c fait 6 326 510 o ; avec un manifeste de quelques Ko, arrondi à 16 Kio, on tombe exactement sur 0x60c000. Avant le DFU en 13.5, la
+  zone faisait 0x5b0000. D6 **soutenue** ; pas exclusive, la taille du 13.7.8 n'est pas connue ici.
 
 ## D7 — Le compteur de refus ne casse rien à travers un reboot
 - Statut : ouverte. Vu : un HRLB rendu après refus PUIS match se recharge. Jamais : un arrêt sur un refus non soldé.
