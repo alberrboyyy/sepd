@@ -1,4 +1,9 @@
-# sepd serve (mk30) : le service Touch ID
+# sepd serve : le service Touch ID
+
+> **2026-12-21, J42 : le service est NATIF (uid 1000).** `sepd serve` n'a plus de chemin mk30 (uid 501, catacombe et
+> chaîne keybag de macOS) : il exige l'enrôlement natif écrit par `sepd enroll` et lance lui-même `sks_setenv`. Voir
+> §10 ; les §1-§9 décrivent mk30 et restent valables pour la boucle de service (socket, refus, délais, plafonds, store).
+> Les binaires mk30 restent dans `~/kbuild/mk30` (`pending/mk30_serve_go.sh`), inutilisables après J42a.
 
 2026-12-20, agent driver, hors matériel. Rien de ce document n'est `vérifié` sur matériel. Le service rejoue la
 séquence mk29 (`pending/mk29_reduced_go.sh`, matchs natifs reproductibles) sous forme de service.
@@ -143,3 +148,60 @@ doigt, plus de 8 passes, les délais longs entre deux passes, le `0x0b` au 3e re
 - `sepd` : `tests/serve.rs`, 7 tests (requêtes, réponses, codes de sortie, fichier `failures` et `reset-failures`,
   aller-retour client/serveur pour chaque résultat, requête invalide, fermeture = annulation, `sepd` muet). Les 17 tests
   existants sont aussi verts.
+
+## 10. J42 : enrôlement persistant et service natif (uid 1000)
+
+2026-12-21, agent driver, hors matériel. Protocole : `docs/native_enroll_j42.md`. Rien n'est `vérifié` sur matériel.
+
+### 10.1 Commandes
+
+| commande | noyau | rôle |
+|---|---|---|
+| `sepd enroll --store DIR --calib FILE [--enroll DIR] [--passcode FILE]` | `allow_sks=33` | J42a : enrôlement d'un doigt puis finalisation (sauvegarde des catacombes), écrit le dossier d'enrôlement. Doigt. Une fois. |
+| `sepd serve --store DIR --calib FILE [--enroll DIR] [--passcode FILE]` | `allow_sks=34` | J42b : service natif, à chaque boot |
+
+Défauts : `--enroll /var/lib/sepd-enroll`, `--passcode /etc/sepd/passcode`. `--catacomb` n'existe plus (usage, code 64).
+Scripts : `pending/j42_enroll.sh` (insmod 33 puis `sepd enroll`), `pending/sepd_go.sh` (insmod 34 puis `sepd serve`).
+
+### 10.2 Dossier d'enrôlement `/var/lib/sepd-enroll`
+
+Root 0700, fichiers 0600, chaque écriture = fichier temporaire, fsync, rename, fsync du dossier.
+
+| fichier | écrit par | quand |
+|---|---|---|
+| `keybag-1000.bin` | `sks_setenv --keybag-out` | fin de la chaîne EP 0x12 (avant le 0x03) ; blob de `copy_keybag` remis par le noyau |
+| `catacomb_uid_1000.bin` | `sepd` (`Sep::persist_enroll`) | après le `0x6c(1000)`, AVANT le `0x37(1000)` ; refusé si le keybag de ce run est absent |
+| `catacomb_uid_none.bin` | `sepd` | après le `0x6c(-1)`, AVANT le `0x37(-1)` (celui qui déclenche les SAVE) |
+| `MANIFEST` | `sepd` | EN DERNIER, si la finalisation et le HRLB sont complets : `sepd-enroll v1 uid 1000`, `epoch_generation N`, sha256 des 3 fichiers |
+
+Le HRLB du `0x70` va dans le store d'époque (`hrlb.bin`, `epoch::put_hrlb`), comme mk30. `sepd enroll` refuse si un
+MANIFEST existe (ré-enrôler = déplacer le dossier à la main) et efface les fichiers d'un run sans MANIFEST.
+`sepd serve` refuse sans MANIFEST, si un sha diffère, si une catacombe n'est pas un LTFC de l'uid attendu, ou si la
+génération du store est inférieure à celle du MANIFEST (époque antérieure à l'enrôlement).
+
+### 10.3 Passcode
+
+`/etc/sepd/passcode` : fichier régulier du propriétaire du service (root), aucun droit groupe/autres, 6 octets ASCII
+imprimables (fin de ligne admise). Absent ou mal formé : refus avant tout périphérique. `sepd` le passe à `sks_setenv`
+par son entrée standard (`--passcode-stdin`), jamais en argument ; il n'apparaît dans aucun journal, aucun fichier de
+`logs/`. Le noyau l'épingle à J35PRB (33 : create_keybag, change_lock_state, verify_secret ; 34 : device_state_transition)
+: un autre passcode est refusé sans rien envoyer. Brancher le vrai passcode = retirer cet épinglage + nouvel
+enrôlement (le `change_secret` natif rend −13).
+
+### 10.4 Déroulé
+
+`sepd enroll` : contrôles (store sans SAVE ouvert, passcode, calibration, dossier, `sks_setenv` à côté de `sepd`), fil
+xART, `sks_setenv run --enroll-gate-j38 --uid 1000 --handle-y 1 --cpx 2 --keybag-out … --passcode-stdin`, puis sbio
+`Upto::EnrollJ42a` (2 passes, init catacombe J39, 0x03, poses, finalisation, 0x0b), MANIFEST, puis attente du calme EP
+0x13 (5 s, au plus 40 s). Code 0 = MANIFEST écrit.
+
+`sepd serve` : contrôles (dont MANIFEST et passcode), fil xART, `sks_setenv run --native-chain keybag-1000.bin
+--passcode-stdin --uid 1000`, puis l'init mk30 avec nos imports (`0x6d(-1)`, `0x6d(1000)`), le `0x71` (`hrlb.bin`) ; le
+noyau joue la chaîne de login native après le `0x71` ; les passes attendent la chaîne (5 trames PARAM 0) et le
+lockState uid 1000 en 0x02xx. Le reste (socket, refus, délais) est inchangé (§2-§7), `MATCH_UID` = 1000.
+
+### 10.5 Jamais testé sur matériel
+
+Tout le §10 : les 13 pas de finalisation, la remise du blob keybag, `load_keybag` d'un keybag natif, le
+`device_state_transition` avec notre passcode, les `0x6d` de nos exports, le match uid 1000 au boot suivant, le
+lancement de `sks_setenv` par `sepd`.
