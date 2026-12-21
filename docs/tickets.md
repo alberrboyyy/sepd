@@ -21,3 +21,5 @@ Une fois les tickets créés, GitHub fait foi et ce fichier disparaît. Les runs
 | T14 | Sceller `/cryptkey.bin` par le SEP | idée | T5 | — |
 | T15 | Livrer sur le Mac `sepd` à arrêt propre, codé en d2c24cd | mac | — | Ctrl-C pendant un `verify` : arrêt propre, store sans SAVE ouvert |
 | T16 | sudo : borner l'attente à 12 s si `sepd` est figé, environ 40 s aujourd'hui | pc, mac | — | mot de passe demandé en moins de 15 s avec un `sepd` bloqué |
+| T17 | Déverrouiller Touch ID après 3 refus sans commande ni reboot, par exemple après un mot de passe réussi ; prévoir une issue à 4 refus | pc, mac | — | 3 refus, mot de passe, puis bon doigt reconnu, sans jamais atteindre le 5e refus côté SEP |
+| T18 | Veille et réveil avec `sepd.service` actif | mac | — | Touch ID répond après un réveil, ou échoue proprement vers le mot de passe |
