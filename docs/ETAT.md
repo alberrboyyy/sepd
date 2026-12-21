@@ -60,5 +60,5 @@ Seul script SEP à lancer aujourd'hui : `pending/sepd_go.sh`, selon `docs/file_a
 - Revenir à macOS ou à l'uid 501 = DFU, accepté par Albert. Procédure : `docs/dfu.md`.
 - Compteur de refus : 3 d'affilée et le service se verrouille, même après un reboot. Un match le remet à zéro. Détail :
   `docs/sepd_serve.md` §4.
-- Prochaine version : `~/kbuild/j43` sur le PC, commit cfea802, arrêt propre ; jamais chargée sur le Mac.
+- Prochaine version : `~/kbuild/j43` sur le PC, commit cfea802, arrêt propre ; 1er run réussi sur le Mac le 2026-12-21 à 23:07.
 - Binaires de J42 : `~/kbuild/j42` sur le Mac, `.ko` 34903dd5, `sepd` 7cb67cba. Noyau du Mac figé en 7.3.7.
