@@ -5562,3 +5562,14 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
   environ 115 ms, et la réponse du `0x37` attend leurs ACK. VU J42b ×2 : `TAG 0x02` uid 1000 une fois, entre l'envoi du 2e `0x6d` et son ACK.
 - VU : zone `sep-firmware` de 0x60c000 o au boot de 22:42, compatible avec l'im4p public 13.5 de J314c (6 326 510 o, IPSW 22G74).
 - Conséquences dans `docs/hypotheses.md`, D2, D4, D5, D6.
+
+## 2026-12-21 (nuit) — Livraison j43 : arrêt propre, service au boot, sudo borné (PC, hors matériel)
+- `~/kbuild/j43` = build croisé de cfea802 + calibration, identique à l'octet à `~/kbuild/out/cfea802`. **Jamais chargé sur le Mac** :
+  1er run = go d'Albert.
+- `pending/sepd_go.sh` : l'ancienne fin perdait la fin du journal, car `tee` mourait avant `sepd` (12 essais sur 12 sur le PC). Le script
+  attend maintenant `sepd` puis `tee`, et change Ctrl-C en SIGTERM : code attendu 143.
+- Service au boot et installeur relus : mêmes sha et mêmes arguments que `sepd_go.sh`, preuve d'un J42b avec j43 exigée, refus si l'ancien
+  `sep-touchid.service` est activé.
+- sudo : `install_sudo_hyprlock.sh --sudo` pose une ligne bornée par `timeout`, 12 s au pire ; `--sudo-undo` revient en arrière.
+- Essayé sur le PC seulement : vrai `sepd` x86 et faux périphérique ; installeur en bac à sable. Selftests de l'installeur et de sudo repassés à la relecture.
+- Non testé : tout j43 sur le Mac, le service réel, une passe coupée entre ses SAVE et le `0x70`.

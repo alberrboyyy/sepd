@@ -1,5 +1,5 @@
 #%PAM-1.0
-auth		sufficient	pam_exec.so quiet stdout /usr/local/bin/sepctl verify
+auth		sufficient	pam_exec.so quiet stdout /usr/bin/timeout -k 1 12 /usr/local/bin/sepctl verify --timeout-ms 8000
 auth		include		system-auth
 account		include		system-auth
 session		include		system-auth

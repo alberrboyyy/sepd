@@ -6,7 +6,7 @@
 #         - refus si le store porte un SAVE non soldé (sepd servirait l'ANCIEN contenu sans demander) ;
 #         - attente de la mailbox et de la DART du SEP avant insmod (sinon probe différé, SEP démarré sans sepd) ;
 #         - contenu des .dtbo relu après copie dans /lib/firmware ;
-#         - à l'arrêt, sepd n'est tué qu'hors d'un SAVE xART.
+#         - à l'arrêt, la demande en cours finit avant que sepd reçoive SIGTERM.
 # RISQUE : écriture SEP, la même que sepd_go.sh (0x13 SAVE acquittés, 0x12 chaîne de login, 0x08). Script neuf :
 #       1er boot = go d'Albert. Toute erreur = Touch ID indisponible jusqu'au reboot ; mot de passe toujours possible.
 # RÉSULTAT ATTENDU : `journalctl -u sepd` montre « init OK » puis « socket /run/sepd/sock ».
@@ -17,10 +17,10 @@ set -euo pipefail
 export LC_ALL=C
 
 J=/usr/local/lib/sepd-serve
-WANT_KO_SHA=34903dd525660f9be8c45119a98d6668bc28203714451bcffbdca65f1c7853cb
-WANT_SEPD_SHA=7cb67cba30b17d32d4d6b2f6d2b44db3122b2ec713d714c9f0c9f8cab333a026
-WANT_SEPCTL_SHA=499fa216723236edda9f7879ae04f657f9e1b5f9779cb449af83ad9fb0fbd60c
-WANT_SKS_SHA=a76db7d5eead5824cb87038ecf8850ce8e0d0cdb1ce9925a118cd709f2420b4a
+WANT_KO_SHA=52680362415c01655b5e10ae63b361e909d66c56f0d36a10ffac818d532a3498
+WANT_SEPD_SHA=9b2b66cfc1f7b6cea3bf6e4d325708f1724f70cf7ca5d17127eb16158b0cfa21
+WANT_SEPCTL_SHA=0d16146f32861265207c527534714e6c28e670da7e3f61f7cc172cedf207a9e6
+WANT_SKS_SHA=c225ed6c75e9eaae91763875bbe105274c21f4d43b320619fbc238ff3ff9de75
 WANT_CALIB_SHA=d5a6117dc8b5482320ab4d86c94148f190a7b08530c6235735636b9abd23ddda
 WANT_MESADTBO=9ef18640b12c0a17c2f58297cd0ebe3994f711d41dc4994c5199536ace746174
 EPOCH=/var/lib/sepd-epoch
@@ -30,8 +30,8 @@ CALIB=$J/calib_c12.bin
 SOCK=/run/sepd/sock
 INSMOD_ARGS="allow_boot=1 allow_xart=1 allow_xart_save_ack=1 allow_sbio=1 allow_sbio_relay=1 sbio_open=1 allow_sbio_params=3 allow_sbio_bio=0 allow_catacomb=1 allow_sbio_match=1 allow_sks=34 bit2_steps=2 match_variant=112 xart_save_policy=2 match_passes=10000"
 DISABLED=/etc/sepd/disabled
-CALME_S=5        # journal du store immobile depuis N s = plus de SAVE en cours (même durée que `sepd enroll`)
-ARRET_MAX=75     # attente maximale à l'arrêt ; doit rester < TimeoutStopSec de sepd.service
+# Attente maximale de la demande en cours (60 s au plus, et sa fin de passe) ; doit rester < TimeoutStopSec de sepd.service.
+ARRET_MAX=75
 
 say() { echo "sepd-boot: $*"; }
 fail() { echo "sepd-boot: REFUS (fail-closed) : $*" >&2; exit 1; }
@@ -90,39 +90,38 @@ validate_boot() {   # rien ne doit avoir touché le SEP depuis ce démarrage
     return 0
 }
 
-# --- arrêt : sepd ne traite pas SIGTERM (mort immédiate). Entre l'ACK d'un SAVE et la ligne « acked » du journal, cela
-# laisserait le SEP en avance sur le store. On coupe donc les nouvelles demandes, puis on attend un moment calme. ------
+# --- arrêt : sur SIGTERM, sepd finit seul l'écriture xART en cours et éteint le capteur (docs/sepd_serve.md §11.1). Mais
+# une passe coupée entre ses SAVE et le 0x70 laisse un HRLB en retard, jamais testé au boot suivant : on coupe donc les
+# nouvelles demandes et on laisse finir celle en cours. ------
 SEPD=
 retire_socket() { rm -f /run/sepd/sock; }   # = $SOCK
-demande_en_cours() {   # connexion établie sur la socket = une passe peut encore déclencher des SAVE
-    awk -v s="$SOCK" '$6 == "03" && $8 == s { n = 1 } END { exit !n }' /proc/net/unix
-}
-save_ouvert() { grep -q " phase=intent " <<<"$(tail -n1 "$EPOCH/journal")"; }
-calme() {
-    ! demande_en_cours && ! save_ouvert && [ $(( $(date +%s) - $(stat -c %Y "$EPOCH/journal") )) -ge "$CALME_S" ]
+demande_en_cours() {   # connexion sur la socket, acceptée (03) ou en file (02) ; 01 = la socket d'écoute elle-même
+    awk -v s="$SOCK" '$6 != "01" && $8 == s { n = 1 } END { exit !n }' /proc/net/unix
 }
 sepd_vivant() { [ -n "$SEPD" ] && kill -0 "$SEPD" 2>/dev/null; }
 bilan() {
     retire_socket
-    if save_ouvert; then
-        say "ATTENTION : SAVE xART non soldé dans $EPOCH/journal : le prochain démarrage refusera (décision humaine)"
+    local out; out=$("$J/sepd" store status "$EPOCH" 2>&1) || true
+    echo "$out"
+    if grep -q "^SAVE NOT FINISHED" <<<"$out"; then
+        say "ATTENTION : SAVE xART non soldé dans $EPOCH : le prochain démarrage refusera (décision humaine)"
     fi
-    "$J/sepd" store status "$EPOCH" 2>&1 || true
     say "SEP chargé : reboot avant tout autre run"
 }
 arret() {
     trap '' TERM INT HUP
-    local fin=$((SECONDS + ARRET_MAX))
+    local rc=0 fin=$((SECONDS + ARRET_MAX))
     if sepd_vivant; then
-        say "arrêt demandé : plus de nouvelle demande, attente d'un moment sans SAVE (au plus $ARRET_MAX s)"
+        say "arrêt demandé : plus de nouvelle demande, fin de celle en cours (au plus $ARRET_MAX s)"
         while sepd_vivant && [ "$SECONDS" -lt "$fin" ]; do
-            retire_socket
-            calme && break
-            sleep 0.5
+            retire_socket   # à chaque tour : sepd la crée à la fin de son init
+            demande_en_cours || break
+            sleep 0.2
         done
-        calme || say "ATTENTION : pas de moment calme en $ARRET_MAX s, sepd arrêté quand même"
+        if demande_en_cours; then say "ATTENTION : demande encore en cours après $ARRET_MAX s, sepd arrêté quand même"; fi
         kill -TERM "$SEPD" 2>/dev/null || true
-        wait "$SEPD" 2>/dev/null || true
+        wait "$SEPD" 2>/dev/null || rc=$?
+        say "sepd arrêté, rc=$rc (143 = arrêt propre)"
         bilan
     fi
     exit 0
@@ -177,8 +176,6 @@ run_boot() {
     insmod "$J/sep_native.ko" $INSMOD_ARGS &
     for _ in $(seq 1 300); do [ -e /dev/sep_native ] && break; sleep 0.1; done
     [ -e /dev/sep_native ] || fail "boot SEPOS/probe échoué (journalctl -k | grep sep_native)"
-    # Sortie directe vers journald, sans tube : si un tee mourait, sepd paniquerait à sa ligne de log suivante, qui
-    # peut tomber entre l'ACK d'un SAVE et sa bascule.
     "$J/sepd" serve --store "$EPOCH" --calib "$CALIB" &
     SEPD=$!
     rc=0; wait "$SEPD" || rc=$?

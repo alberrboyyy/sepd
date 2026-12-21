@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# !!! À N'INSTALLER QU'APRÈS UN J42b RÉUSSI (`sudo pending/sepd_go.sh`, puis `sepctl verify` → 0 avec le doigt enrôlé).
-#     Au 2026-12-21, J42b n'a JAMAIS été joué. L'installation cherche la preuve dans logs/*_j42-serve et refuse sinon.
+# !!! À N'INSTALLER QU'APRÈS UN J42b RÉUSSI AVEC j43 (`sudo pending/sepd_go.sh`, puis `sepctl verify` → 0 avec le doigt
+#     enrôlé). Les 2 démarrages réussis du 2026-12-21 étaient avec j42, sans arrêt propre : ils ne comptent pas.
+#     L'installation cherche la preuve, avec les mêmes sha, dans logs/*_j42-serve et refuse sinon.
 #
 # BUT : installer sepd.service (Touch ID natif au boot, uid 1000, allow_sks=34) sur ALARM, à la place du lancement à la
-#       main de pending/sepd_go.sh : binaires de ~/kbuild/j42 copiés dans /usr/local/lib/sepd-serve, unité systemd.
+#       main de pending/sepd_go.sh : binaires de ~/kbuild/j43 copiés dans /usr/local/lib/sepd-serve, unité systemd.
 #       Rien n'est activé sans --enable ; rien n'est jamais démarré tout de suite.
 # ENDPOINTS TOUCHÉS : aucun pendant l'installation. Une fois activé, à chaque boot : ceux de sepd_go.sh (0xFF/0xFE, 0x00,
 #       0x13 avec SAVE acquittés, 0x12 chaîne de login, 0x08).
@@ -22,10 +23,12 @@ export LC_ALL=C
 umask 022
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 SRC=$REPO/driver/linux/service
-BIN=/home/albert/kbuild/j42
+BIN=/home/albert/kbuild/j43
 LIB=/usr/local/lib/sepd-serve
 UNIT=/etc/systemd/system/sepd.service
 FILES="sep_native.ko sep_native_ovl.ko sep-native.dtbo mesa_ovl.ko mesa-spi2.dtbo sepd sepctl sks_setenv calib_c12.bin"
+
+OLD=sep-touchid.service   # ancien service de boot : même SEP, en conflit
 
 die() { echo "STOP : $*" >&2; exit 1; }
 
@@ -45,9 +48,9 @@ check_sources() {
 }
 check_bins() {
     local f
-    ( cd "$BIN" && sha256sum --quiet -c SHA256SUMS.j42 ) || die "un binaire de $BIN ne correspond pas à SHA256SUMS.j42"
+    ( cd "$BIN" && sha256sum --quiet -c SHA256SUMS.j43 ) || die "un binaire de $BIN ne correspond pas à SHA256SUMS.j43"
     for f in $FILES; do
-        [ "$(grep -cE "^[0-9a-f]{64} [ *]$f\$" "$BIN/SHA256SUMS.j42")" = 1 ] || die "SHA256SUMS.j42 ne liste pas $f"
+        [ "$(grep -cE "^[0-9a-f]{64} [ *]$f\$" "$BIN/SHA256SUMS.j43")" = 1 ] || die "SHA256SUMS.j43 ne liste pas $f"
     done
     echo "binaires de $BIN OK"
 }
@@ -63,11 +66,16 @@ j42b_reussi() {   # un run de sepd_go.sh avec CE sep_native.ko et CE sepd a rend
     return 1
 }
 
+OLD_CMD="sudo systemctl disable $OLD"
+# Même retenu par /etc/sep-touchid/disabled : au boot, systemd peut écarter l'un des deux services en conflit, donc sepd.
+ancien_active() { systemctl is-enabled --quiet "$OLD" 2>/dev/null; }
+
 selftest() {
     echo "=== SELFTEST : rien n'est écrit, rien n'est chargé ==="
     check_sources
     if [ -d "$BIN" ]; then check_bins; else echo "NON VÉRIFIÉ : $BIN absent de cette machine"; fi
-    j42b_reussi || echo "NON VÉRIFIÉ : pas de J42b réussi dans $REPO/logs (l'installation refuserait)"
+    j42b_reussi || echo "NON VÉRIFIÉ : pas de J42b réussi avec ces binaires dans $REPO/logs (l'installation refuserait)"
+    if ancien_active; then echo "À FAIRE AVANT : $OLD est activé (l'installation refuserait) : $OLD_CMD"; fi
     echo "installerait : $FILES"
     echo "               + SHA256SUMS, sepd-boot.sh, sepd_service_install.md dans $LIB ; unité $UNIT"
     echo "=== SELFTEST OK ==="
@@ -78,16 +86,14 @@ install_service() {   # install_service ENABLE
     # 1. contrôles, avant toute écriture
     check_sources; check_bins
     j42b_reussi || die "aucun J42b réussi avec ces binaires dans $REPO/logs/*_j42-serve : rien installé"
-    if pgrep -x sepd >/dev/null; then die "un sepd tourne (le store peut changer) : reboot d'abord"; fi
+    if pgrep -x sepd >/dev/null; then die "un sepd tourne (le store peut changer) : l'arrêter d'abord (Ctrl-C dans son terminal)"; fi
     if [ -e "$UNIT" ] || [ -e "$LIB" ]; then die "déjà installé ($UNIT ou $LIB) : --uninstall d'abord"; fi
-    if [ "$1" = 1 ] && systemctl is-enabled --quiet sep-touchid.service 2>/dev/null; then
-        die "sep-touchid.service est activé et les deux services sont en conflit : « systemctl disable sep-touchid.service » d'abord"
-    fi
+    if ancien_active; then die "$OLD est activé, en conflit avec sepd.service. Lancer d'abord : $OLD_CMD"; fi
     # 2. fichiers
     install -d -m 0755 "$LIB"
     for f in $FILES; do
         install -m 0644 "$BIN/$f" "$LIB/$f"
-        grep -E "^[0-9a-f]{64} [ *]$f\$" "$BIN/SHA256SUMS.j42"
+        grep -E "^[0-9a-f]{64} [ *]$f\$" "$BIN/SHA256SUMS.j43"
     done > "$LIB/SHA256SUMS"
     chmod 0755 "$LIB/sepd" "$LIB/sepctl" "$LIB/sks_setenv"
     install -m 0755 "$SRC/sepd-boot.sh" "$LIB/sepd-boot.sh"
@@ -108,7 +114,7 @@ install_service() {   # install_service ENABLE
 }
 
 uninstall_service() {
-    # Arrêt AVANT de retirer l'unité : sans elle, systemd oublierait KillMode=mixed et tuerait sepd directement.
+    # Arrêt AVANT de retirer l'unité : sans elle, systemd oublierait KillMode=mixed et couperait la demande en cours.
     if [ -e "$UNIT" ]; then
         systemctl disable sepd.service
         systemctl stop sepd.service
