@@ -5548,3 +5548,11 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - Bilan J42b : 2 démarrages sur 2, 6 matchs pour 6 `0x09` du bon doigt, 1 refus pour 1 `0x09` d'un autre doigt.
 - Tranché : l'époque ET le HRLB avancés par une session se rechargent au boot suivant ; un HRLB rendu après un refus puis un match aussi.
 - Non testé : compteur de refus non nul à travers un reboot ; plus d'un autre doigt ; codes retour de `sepctl` non relevés.
+
+## 2026-12-21 (nuit) — Revue du sceptique sur J35 à J42b (PC, hors matériel)
+- `verification_status.md` et `hypotheses.md` remis à jour, 13 hypothèses closes. Passent `vérifié`, au sens « le SEP accepte » :
+  match natif, chaîne keybag, enrôlement natif complet, finalisation, rechargement après reboot et match uid 1000 (2 boots, 6 sur 6).
+- Restent `hypothèse` : le refus d'un autre doigt (n=1), l'enrôlement jusqu'au MANIFEST (n=1), tout ce qui dit « le SEP exige », le
+  rôle propre de la catacombe système et du HRLB, la version du SEPOS natif (13.5 ou 13.7.8, documents contradictoires).
+- Prédictions ratées : 8 SAVE annoncés pour J42a, 5 observés ; HRLB 0x69 attendu, 0x7e rendu.
+- Relectures de logs demandées à l'agent du Mac : `0x71` en J41, ordre SAVE / `0x37(−1)`, `TAG 0x02` après le 2e `0x6d`, sha du sepfw.

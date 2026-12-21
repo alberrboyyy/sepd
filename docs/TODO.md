@@ -7,8 +7,8 @@ Priorités : **P0** = bloque la suite · **P1** = usage réel · **P2** = consom
 
 ## P0 — rien ne bloque
 
-- J42b réussi sur 2 démarrages le 2026-12-21, contre-épreuve comprise. Passage du sceptique et mise à jour de
-  `docs/verification_status.md` en cours.
+- J42b réussi sur 2 démarrages le 2026-12-21, contre-épreuve comprise, statuts revus par le sceptique.
+- Pour consolider : une série de doigts annoncée d'avance, et un refus suivi d'un reboot. `docs/hypotheses.md`, revue J42.
 
 ## P1 — usage réel
 
