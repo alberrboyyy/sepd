@@ -5583,3 +5583,6 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - VU : 3e démarrage avec l'enrôlement natif, binaires issus de la compilation croisée. Store reparti à 236, fin de la session précédente. init OK en 4,5 s.
 - VU : 2 passes, 2 matchs uid 1000, SAVE rangs 237 à 243 sans trou, HRLB écrit à chaque passe. Total natif rechargé : 3 démarrages, 8 matchs sur 8.
 - Arrêt propre pas encore observé : `sepd` tournait toujours au moment du relevé. Le service au boot attend cette preuve.
+- 23:11, Ctrl-C au repos : capteur éteint, « arrêt propre sur SIGTERM (code 143) », script rc=143, fin du journal gardée, store à 243,
+  7 SAVE sur 7 acquittés, aucun SAVE ouvert. Arrêt pendant un SAVE : non testé sur le Mac. La socket reste après l'arrêt de `sepd_go.sh` ;
+  `sepd-boot.sh` la retire lui-même, et `/run` est vidé au reboot.
