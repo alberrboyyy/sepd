@@ -5578,3 +5578,8 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - cfea802 compile contre 7.3.9 sans patch ; mailbox, rtkit, spi-apple, DART et DTS Apple identiques ; DTB `-sep` identique à l'octet.
 - **Ne pas installer** avant d'avoir un retour arrière : paquet 7.3.7 retiré de la release, et `tools/tethered_boot.sh` vise encore l'ancien
   LUKS `123dfd25…` (celui de `docs/dfu.md` est `1612c7e5…`). Détail et étapes : `docs/noyau_7_3_9_plan.md`.
+
+## 2026-12-21 23:07 — 1er run de j43 (relevé de l'agent du Mac, logs/20261221-230732_j42-serve)
+- VU : 3e démarrage avec l'enrôlement natif, binaires issus de la compilation croisée. Store reparti à 236, fin de la session précédente. init OK en 4,5 s.
+- VU : 2 passes, 2 matchs uid 1000, SAVE rangs 237 à 243 sans trou, HRLB écrit à chaque passe. Total natif rechargé : 3 démarrages, 8 matchs sur 8.
+- Arrêt propre pas encore observé : `sepd` tournait toujours au moment du relevé. Le service au boot attend cette preuve.
