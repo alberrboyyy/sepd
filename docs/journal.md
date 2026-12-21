@@ -5383,3 +5383,12 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
   `logs/<run>/epoch_froid_avant` (ANALYSE, pas rollback ; ignorée par git), écoute 10 s après le 0x03, calme EP 0x13 5 s
   avant l'arrêt de sepd, génération avant/après. 1er run d'un script neuf + ACK sous chaîne native = go Albert.
   Doc : `docs/native_enroll_gate_j40.md`. Après le run, mk30 repart du store avancé (effet INCONNU, signes listés §6).
+
+## 2026-12-21 19:28 — J40 (logs/20261221-192822_j40-native-enroll-gate-ack) — 🎯 0x03 commandStartEnroll ACCEPTÉ (ack 0xfc)
+- VU : init catacombe 0x2d ; 0x7c PARAM 0 → fenêtre d'ACK ouverte → 3 SAVE (master 857 o, locker 127 o, master 857 o)
+  persistés AVANT ACK dans /var/lib/sepd-epoch (rangs 195-197, store verify OK) ; ContextCreate/VerifyPolicy/Externalize ;
+  0x8c PARAM 0 ; **0x03 (uid 1000, credential = handle ACM) → TAG 0xfc ACK vide** : le SEP entre en mode enrôlement
+  sous notre keybag NATIF. Arrêt immédiat, aucune pose.
+- Conclusion : le mur J26 (code 1) = catacombe système non initialisée ; le silence J39 = SAVE non acquitté. Toute la
+  chaîne d'autorisation d'enrôlement est désormais 100 % native (passcode natif, contexte ACM natif, aucun artefact macOS).
+- Époque Linux avancée 194 → 197 ; prochain boot mk30 à vérifier (init + match uid 501).
