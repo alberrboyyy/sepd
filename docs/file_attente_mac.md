@@ -13,9 +13,8 @@ Règles de la file :
 | n° | quoi | SEP | doigt | dépend de | état |
 |---|---|---|---|---|---|
 | 4b' | Reboot avec le service actif : l'arrêt laisse-t-il le store propre ? Lire `journalctl -b -1 -u sepd.service` | oui | oui | au prochain reboot normal | prêt |
-| 4c | sudo : attente bornée, `sudo driver/linux/service/install_sudo_hyprlock.sh --sudo` | non | oui | — | prêt |
 | 5 | Relevés en lecture seule, `docs/passcode_reel_plan.md` §2.3 | non | non | seulement si la dérivation LUKS est retenue | en attente de décision |
-| 6 | polkit, puis greetd quelques jours après, `docs/polkit_greetd_plan.md` | oui | oui | 4b', 4c | plan écrit, fichiers à préparer |
+| 6 | polkit, puis greetd quelques jours après, `docs/polkit_greetd_plan.md` | oui | oui | 4b' | plan écrit, fichiers à préparer |
 
 ## Lancer le service à la main
 
@@ -39,3 +38,4 @@ Ctrl-C arrête proprement `sepd`, à tout moment. Après un `verify`, attendre l
 | 2026-12-21 22:51 | n° 3, 2e démarrage | réussi, 3 matchs, 1 image à refaire, `logs/20261221-225144_j42-serve` |
 | 2026-12-21 23:07 | 4a, j43 à la main | réussi, 2 matchs sur 2, arrêt propre code 143, `logs/20261221-230732_j42-serve` |
 | 2026-12-21 23:30 | 4b, `sepd.service` au démarrage | réussi, init OK en 5,4 s, 4 matchs sur 4, sudo et shim fprintd compris |
+| 2026-12-22 00:28 | 4c, sudo à attente bornée | réussi : doigt en 2 s environ ; sans doigt, mot de passe demandé après 8 s |

@@ -5593,3 +5593,10 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
   11 sur 11 acquittés. Total natif rechargé : 4 démarrages, 12 matchs sur 12.
 - La ligne sudo est encore l'ancienne, sans borne ; `/usr/local/bin/sepctl` est la copie du 2026-12-20, compatible.
 - Non testé : arrêt du service à l'extinction, 2e démarrage avec le service, veille et réveil.
+
+## 2026-12-22 00:28 — sudo à attente bornée (relevé de l'agent du Mac)
+- Installé par Albert. Ligne 1 de `/etc/pam.d/sudo` : `pam_exec` → `timeout -k 1 12 sepctl verify --timeout-ms 8000` ; sauvegarde `/root/sudo.pam.avant`.
+- VU avec le doigt : passe 6, match uid 1000, sudo ouvert environ 2 s après la demande, SAVE rangs 257 et 258.
+- VU sans doigt : fin à 8,0 s, « rien envoyé au SEP », `sepctl` code 3, puis sudo ouvert au mot de passe. Aucun SAVE, pas compté comme refus.
+- Non testé : la borne de 12 s avec un `sepd` figé ; ici ce sont les 8 s de `sepctl` qui ont joué.
+- Non relevé : la passe 5 et les SAVE 255 et 256, entre le relevé de 23:30 et celui-ci.
