@@ -6,19 +6,26 @@
 #   device_state_transition avec le passcode de /etc/sepd/passcode), puis passes de match de l'uid 1000.
 #   Noyau allow_sks=34 (= 25 de mk30 sur l'uid 1000). Doc : docs/sepd_serve.md §10, docs/native_enroll_j42.md §3.
 #
-# BUT : 1er boot après J42a. Vérifier : init → « init OK » ; `sepctl verify` → match (code 0) avec le doigt enrôlé.
+# BINAIRES : ~/kbuild/j43 = build croisé du commit cfea802 (tools/cross_build.sh) + calibration. Même code que j42, qui a
+#   réussi J42b sur 2 démarrages, plus l'arrêt propre de sepd et un libellé du noyau. JAMAIS chargés sur le Mac.
+#
+# BUT : relancer J42b avec j43 (preuve exigée par pending/install_sepd_service.sh). Vérifier : init → « init OK » ; `sepctl verify` → match (code 0) avec le doigt enrôlé.
 #
 # RISQUE : ÉCRITURE xART comme mk30 (SAVE au login et par passe ; l'époque avance dans /var/lib/sepd-epoch).
-#   JAMAIS JOUÉ sur matériel : load_keybag d'un keybag natif, device_state_transition avec notre passcode, 0x6d de nos
-#   exports, match uid 1000 sur un gabarit rechargé. 1er run = GO ALBERT. Reboot et doigt = Albert. Fail-closed : toute
-#   erreur = `unavailable` jusqu'au reboot. Le service mk30 (uid 501) n'existe plus (catacombe macOS jamais servie).
+#   Séquence SEP déjà VUE sur 2 démarrages avec j42 ; binaires neufs, donc 1er run de j43 = GO ALBERT. Reboot et doigt =
+#   Albert. Fail-closed : toute erreur = `unavailable` jusqu'au reboot. Le service mk30 (uid 501) n'existe plus (catacombe macOS jamais servie).
 #   LIGNE ROUGE SECRET : aucune réponse EP 0x12, aucun contenu de SAVE / HRLB / catacombe ; passcode jamais journalisé
 #   (passé à sks_setenv par son entrée standard).
 #
 # RÉSULTAT ATTENDU : « sepd serve: init OK » puis « socket /run/sepd/sock » ; dans un 2e terminal
-#   `sudo ~/kbuild/j42/sepctl verify; echo $?` → « Touch ID : posez le doigt », doigt, 0. Sans doigt 10 s → 3.
+#   `sudo ~/kbuild/j43/sepctl verify; echo $status` (fish ; `$?` en bash) → « Touch ID : posez le doigt », doigt, 0. Sans doigt 10 s → 3.
 #   dmesg : « chaîne keybag #4 … » PARAM 0, « LOCKSTATE T3 » (lockState uid du match en 0x02xx), « VERDICT 0x09 … MATCH uid
 #   1000 (natif) ». Ctrl-C ici arrête le service (le SEP reste chargé : reboot avant tout autre run).
+#
+# ARRÊT : Ctrl-C, SIGTERM ou fermeture du terminal, à tout moment : sepd finit l'écriture xART en cours, éteint le capteur,
+#   puis sort (docs/sepd_serve.md §11.1). Le script et `tee` l'attendent. À éviter seulement pendant un verify, tant que
+#   « fin de passe » n'est pas dans le journal : le HRLB peut rester en retard d'un SAVE, cas jamais testé au boot suivant.
+#   Rien ne protège d'un kill -9 ni d'une coupure de courant.
 #
 # Usage :
 #   pending/sepd_go.sh --selftest     # ne touche RIEN (en root : contrôle aussi store, enrôlement, passcode, chaîne)
@@ -26,11 +33,11 @@
 set -euo pipefail
 
 REPO=/home/albert/Desktop/sep-touchid
-J=/home/albert/kbuild/j42
-WANT_KO_SHA=34903dd525660f9be8c45119a98d6668bc28203714451bcffbdca65f1c7853cb
-WANT_SEPD_SHA=7cb67cba30b17d32d4d6b2f6d2b44db3122b2ec713d714c9f0c9f8cab333a026
-WANT_SEPCTL_SHA=499fa216723236edda9f7879ae04f657f9e1b5f9779cb449af83ad9fb0fbd60c
-WANT_SKS_SHA=a76db7d5eead5824cb87038ecf8850ce8e0d0cdb1ce9925a118cd709f2420b4a
+J=/home/albert/kbuild/j43
+WANT_KO_SHA=52680362415c01655b5e10ae63b361e909d66c56f0d36a10ffac818d532a3498
+WANT_SEPD_SHA=9b2b66cfc1f7b6cea3bf6e4d325708f1724f70cf7ca5d17127eb16158b0cfa21
+WANT_SEPCTL_SHA=0d16146f32861265207c527534714e6c28e670da7e3f61f7cc172cedf207a9e6
+WANT_SKS_SHA=c225ed6c75e9eaae91763875bbe105274c21f4d43b320619fbc238ff3ff9de75
 WANT_CALIB_SHA=d5a6117dc8b5482320ab4d86c94148f190a7b08530c6235735636b9abd23ddda
 WANT_MESADTBO=9ef18640b12c0a17c2f58297cd0ebe3994f711d41dc4994c5199536ace746174
 EPOCH=/var/lib/sepd-epoch
@@ -47,10 +54,10 @@ fail() { echo "REFUS (fail-closed) : $*" >&2; exit 1; }
 sha_of() { sha256sum "$1" | cut -d' ' -f1; }
 
 validate_bins() {
-    for b in sep_native.ko sep_native_ovl.ko sep-native.dtbo mesa_ovl.ko mesa-spi2.dtbo sepd sepctl sks_setenv calib_c12.bin SHA256SUMS.j42; do
+    for b in sep_native.ko sep_native_ovl.ko sep-native.dtbo mesa_ovl.ko mesa-spi2.dtbo sepd sepctl sks_setenv calib_c12.bin SHA256SUMS.j43; do
         [ -e "$J/$b" ] || fail "$J/$b absent"
     done
-    ( cd "$J" && sha256sum --quiet -c SHA256SUMS.j42 ) || fail "SHA256SUMS.j42 : un binaire de $J ne correspond pas"
+    ( cd "$J" && sha256sum --quiet -c SHA256SUMS.j43 ) || fail "SHA256SUMS.j43 : un binaire de $J ne correspond pas"
     [ "$(sha_of "$J/sep_native.ko")" = "$WANT_KO_SHA" ] || fail "sep_native.ko : sha != $WANT_KO_SHA"
     [ "$(sha_of "$J/sepd")" = "$WANT_SEPD_SHA" ] || fail "sepd : sha"
     [ "$(sha_of "$J/sepctl")" = "$WANT_SEPCTL_SHA" ] || fail "sepctl : sha"
@@ -102,7 +109,7 @@ if [ "$SELFTEST" = 1 ]; then
     echo "  sepd serve --store $EPOCH --calib $CALIB   (avant-plan)"
     echo "    xART servi ; sks_setenv run --native-chain $ENROLL/keybag-1000.bin --passcode-stdin --uid 1000"
     echo "    sbio : 0x73, 2 passes, 0x6d(-1), 0x6d(1000), 0x71 (hrlb.bin) ; chaîne de login native (5 trames) ; socket $SOCK"
-    echo "  puis, 2e terminal : sudo $J/sepctl verify ; echo \$?"
+    echo "  puis, 2e terminal : sudo $J/sepctl verify ; echo \$status"
     echo "=== SELFTEST OK ==="
     exit 0
 fi
@@ -119,7 +126,7 @@ LOG="$REPO/logs/${TS}_j42-serve"
 mkdir -p "$LOG"
 { echo "=== J42b SERVE — $(date -Iseconds)"; show; } | tee "$LOG/stores.txt"
 ( cd "$J" && sha256sum * ) > "$LOG/binaires.sha256"
-cleanup() { set +e; pkill -x sks_setenv 2>/dev/null; journalctl -k -b -o short-precise --no-pager | grep sep_native > "$LOG/kernel.log" 2>/dev/null; "$J/sepd" store status "$EPOCH" > "$LOG/store_apres.txt" 2>&1; echo "journaux : $LOG. SEP chargé : reboot (Albert) avant tout autre run."; }
+cleanup() { set +e; trap '' INT TERM HUP; pkill -x sks_setenv 2>/dev/null; journalctl -k -b -o short-precise --no-pager | grep sep_native > "$LOG/kernel.log" 2>/dev/null; "$J/sepd" store status "$EPOCH" > "$LOG/store_apres.txt" 2>&1; echo "journaux : $LOG. SEP chargé : reboot (Albert) avant tout autre run."; }
 trap cleanup EXIT
 
 # --- capteur (spidev) AVANT tout contact SEP ---
@@ -154,10 +161,25 @@ echo
 echo "############################################################"
 echo "#  sepd serve (natif uid 1000) : journal $LOG/sepd.log"
 echo "#  Attendre « init OK », puis dans un autre terminal :"
-echo "#     sudo $J/sepctl verify; echo \$?"
-echo "#  (0 match, 1 refus, 2 retry, 3 timeout, 4 indisponible, 5 verrouillé, 6 injoignable). Ctrl-C = arrêt,"
-echo "#  mais JAMAIS dans les 10 s qui suivent « init OK » ou un verify (SAVE xART en cours)."
+echo "#     sudo $J/sepctl verify; echo \$status"
+echo "#  (0 match, 1 refus, 2 retry, 3 timeout, 4 indisponible, 5 verrouillé, 6 injoignable)."
+echo "#  Ctrl-C = arrêt propre, à tout moment. Après un verify, attendre d'abord la ligne « fin de passe »."
 echo "############################################################"
+# --- service : sepd et tee survivent à un signal envoyé à tout le groupe (Ctrl-C, SIGTERM, terminal fermé) ---
+# sepd traite SIGTERM et SIGHUP lui-même ; lancé par « & », il ignore SIGINT : le script lui envoie SIGTERM à la place.
+# tee ignore les trois signaux (SIGINT par -i, car bash le rétablit au moment du exec) et finit quand plus personne
+# n'écrit : la fin du journal est gardée.
+SEPD=; STOP=0
+arret() { STOP=1; if [ -n "$SEPD" ]; then kill -TERM "$SEPD" 2>/dev/null; fi; }
 set +e
-"$J/sepd" serve --store "$EPOCH" --calib "$CALIB" 2>&1 | tee "$LOG/sepd.log"
-echo "sepd serve terminé rc=${PIPESTATUS[0]}"
+trap arret INT TERM HUP
+exec 3> >(trap '' TERM HUP; exec tee -i "$LOG/sepd.log"); TEE=$!
+"$J/sepd" serve --store "$EPOCH" --calib "$CALIB" >&3 2>&1 3>&- &
+SEPD=$!
+exec 3>&-
+[ "$STOP" = 1 ] && arret                                # signal reçu avant que SEPD soit connu
+while kill -0 "$SEPD" 2>/dev/null; do wait "$SEPD"; done  # un signal interrompt wait : on y retourne
+wait "$SEPD"; RC=$?
+pkill -x sks_setenv 2>/dev/null                         # il écrit aussi dans tee
+wait "$TEE"
+echo "sepd serve terminé rc=$RC (143 = arrêt propre demandé)"

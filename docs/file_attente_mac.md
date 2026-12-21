@@ -12,22 +12,23 @@ Règles de la file :
 
 | n° | quoi | SEP | doigt | dépend de | état |
 |---|---|---|---|---|---|
-| 4 | Service `sepd` au démarrage, `pending/install_sepd_service.sh` | oui | oui | version à arrêt propre livrée (T15) | en préparation |
+| 4a | J42b avec les binaires de `~/kbuild/j43`, arrêt propre : `docs/sepd_service_install.md`, étapes 1 et 2 | oui | oui | copie de j43 depuis le PC | prêt |
+| 4b | Service `sepd` au démarrage, même document, étape 3 | oui | oui | 4a | prêt |
+| 4c | sudo : attente bornée, `sudo driver/linux/service/install_sudo_hyprlock.sh --sudo` | non | oui | 4b | prêt |
 | 5 | Relevés en lecture seule, `docs/passcode_reel_plan.md` §2.3 | non | non | seulement si la dérivation LUKS est retenue | en attente de décision |
-| 6 | polkit, puis greetd quelques jours après, `docs/polkit_greetd_plan.md` | oui | oui | 4 | plan écrit, fichiers à préparer |
+| 6 | polkit, puis greetd quelques jours après, `docs/polkit_greetd_plan.md` | oui | oui | 4b, 4c | plan écrit, fichiers à préparer |
 
 ## Lancer le service à la main
 
 Après un reboot : `sudo ~/Desktop/sep-touchid/pending/sepd_go.sh`, attendre « init OK », puis dans un 2e terminal :
 
 ```
-sudo ~/kbuild/j42/sepctl verify; echo $status
+sudo ~/kbuild/j43/sepctl verify; echo $status
 ```
 
 Codes : 0 reconnu, 1 refus, 2 image à refaire, 3 pas de doigt, 4 indisponible, 5 verrouillé, 6 service injoignable.
 
-**Avec les binaires de `~/kbuild/j42`, ni Ctrl-C ni fermeture du terminal dans les 10 s qui suivent « init OK » ou un `verify`** : une
-coupure pendant une écriture de l'état scellé demanderait une réparation à la main. Ctrl-C d'abord, reboot ensuite.
+Ctrl-C arrête proprement `sepd`, à tout moment. Après un `verify`, attendre la ligne « fin de passe ». Reboot ensuite.
 
 ## Fait
 

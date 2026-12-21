@@ -16,7 +16,7 @@
   gardé, MANIFEST écrit (génération 216), 5 SAVE acquittés. NE PAS relancer j42_enroll.sh (il refuse : MANIFEST présent).
   **🎯 J42b RÉUSSI (22:35, logs/20261221-223518_j42-serve)** : enrôlement natif rechargé après reboot, 2 matchs uid 1000 sur 2,
   init 4,5 s. **Contre-épreuve : doigt non enrôlé refusé (n=1). 2e démarrage réussi** (22:51, 3 matchs, store reparti à 227).
-  PROCHAIN : livrer `sepd` à arrêt propre, puis le service au boot, `docs/file_attente_mac.md`.
+  PROCHAIN : runs 4a, 4b, 4c de `docs/file_attente_mac.md` avec `~/kbuild/j43` (arrêt propre, prêt sur le PC, jamais chargé).
   Binaires ~/kbuild/j42 : .ko 34903dd5, sepd 7cb67cba.
   ⚠️ J42a scelle notre catacombe système : retour à mk30/uid 501 = DFU (accepté par Albert, bascule uid 1000).
 

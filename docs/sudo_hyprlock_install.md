@@ -10,8 +10,8 @@ pour sudo, configuration hyprlock. Le démon `sepd serve` et `sepctl` sont décr
 | `fprintd_shim.py` | `/usr/local/lib/sepd/fprintd_shim.py` | publie `net.reactivated.Fprint` sur le bus système, relaie chaque vérification vers `/run/sepd/sock` |
 | `net.reactivated.Fprint.conf` | `/etc/dbus-1/system.d/` | seul root prend le nom ; tout le monde peut appeler |
 | `sepd-fprintd-shim.service` | `/etc/systemd/system/` | unité `Type=dbus`, activée au boot, confinée (AF_UNIX seul, système en lecture seule) |
-| `install_sudo_hyprlock.sh` | — | installe / met à jour les trois fichiers ci-dessus ; `--uninstall` les retire |
-| `pam.d-sudo.example` | — | `/etc/pam.d/sudo` tel qu'il doit être après l'édition à la main |
+| `install_sudo_hyprlock.sh` | — | installe / met à jour les trois fichiers ci-dessus ; `--uninstall` les retire ; `--sudo` et `--sudo-undo` : ligne PAM de sudo |
+| `pam.d-sudo.example` | — | `/etc/pam.d/sudo` tel qu'il doit être après `--sudo` |
 | `test/fake_sepd.py`, `test/test_shim.py` | — | test hors ligne (faux sepd + bus de session jetable) |
 
 ## Ce qu'hyprlock appelle (sources v0.9.7 et v0.9.8, `src/auth/Fingerprint.cpp`)
@@ -48,12 +48,22 @@ Le shim n'émet jamais `finger-present` (sepd ne le signale pas) : `present_mess
 
 ## sudo : ligne PAM
 
-À ajouter à la main en tête de `/etc/pam.d/sudo`, avec un shell root ouvert à côté (fichier complet :
-`driver/linux/service/pam.d-sudo.example`) :
+Posée ou mise à jour par le script, avec un shell root ouvert à côté (`sudo -i`) :
 
 ```
-auth		sufficient	pam_exec.so quiet stdout /usr/local/bin/sepctl verify
+sudo driver/linux/service/install_sudo_hyprlock.sh --sudo        # pose la ligne, ou remplace l'ancienne
+sudo driver/linux/service/install_sudo_hyprlock.sh --sudo-undo   # remet le fichier précédent
 ```
+
+La ligne posée, première ligne `auth` de `/etc/pam.d/sudo` (fichier complet : `driver/linux/service/pam.d-sudo.example`) :
+
+```
+auth		sufficient	pam_exec.so quiet stdout /usr/bin/timeout -k 1 12 /usr/local/bin/sepctl verify --timeout-ms 8000
+```
+
+`timeout` borne l'attente : 8 s sans doigt, 12 s si `sepd` est figé, puis le mot de passe. L'ancienne ligne, sans `timeout`,
+faisait attendre 40 s dans ce dernier cas. Le script garde l'ancien fichier dans `/root/sudo.pam.avant`. Il refuse, sans rien
+changer, s'il trouve plusieurs lignes `sepctl` ou s'il ne trouve pas `auth include system-auth` après la sienne.
 
 Comportement de `pam_exec` (lu dans `modules/pam_exec/pam_exec.c`, Linux-PAM 1.7.3, version installée) :
 - **stdin** : un tube vide (fin de fichier immédiate). `sepctl` ne doit rien lire sur stdin.
@@ -64,8 +74,8 @@ Comportement de `pam_exec` (lu dans `modules/pam_exec/pam_exec.c`, Linux-PAM 1.7
   réception de `{"ev":"armed"}`, la vider (flush), et ne rien écrire d'autre en fonctionnement normal.
 - **`quiet`** : supprime le message « … failed: exit code N » affiché sur échec. La ligne reste dans le journal
   (pas de `quiet_log`).
-- **Pas de délai** : pam_exec attend la fin du programme sans limite. `sepctl` doit borner lui-même son attente
-  (délai de socket), même si sepd ne répond plus.
+- **Pas de délai** : pam_exec attend la fin du programme sans limite. C'est `timeout` qui borne l'attente ; `sepctl` seul
+  irait jusqu'à son délai + 30 s.
 - **Identité** : sans `seteuid`, pam_exec ne change pas d'uid ; `sepctl` hérite de celles de sudo pendant
   l'authentification. Lu dans le code ; quelles uid exactes sudo a à ce moment = non vérifié.
 - **Environnement** : seulement la liste PAM (`PAM_USER`, `PAM_RUSER`, `PAM_SERVICE`, `PAM_TTY`, `PAM_TYPE`), sans

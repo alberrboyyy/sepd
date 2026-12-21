@@ -1,5 +1,5 @@
 # sepd.service : démarre `sepd serve` natif (Touch ID, uid 1000, allow_sks=34) au boot. Doc : docs/sepd_service_install.md.
-# Installé par pending/install_sepd_service.sh, NON activé sans --enable. À n'installer qu'après un J42b réussi.
+# Installé par pending/install_sepd_service.sh, NON activé sans --enable. À n'installer qu'après un J42b réussi avec j43.
 # Couper : créer /etc/sepd/disabled, ou « sep_touchid=off » sur la ligne de commande du noyau (coupe aussi sep-touchid).
 [Unit]
 Description=Touch ID natif : SEP, capteur et sepd serve (sep-touchid J42b)
@@ -19,8 +19,8 @@ Type=simple
 ExecStart=/usr/local/lib/sepd-serve/sepd-boot.sh boot
 # Jamais de relance : le SEP a déjà été touché, une erreur dure jusqu'au reboot.
 Restart=no
-# SIGTERM au script SEUL : il attend la fin d'un SAVE xART avant d'arrêter sepd (qui, lui, ne traite pas SIGTERM).
-# TimeoutStopSec doit rester > ARRET_MAX (75 s) de sepd-boot.sh, sinon SIGKILL possible en plein SAVE.
+# SIGTERM au script SEUL : il laisse finir la demande en cours, puis envoie SIGTERM à sepd, qui s'arrête proprement.
+# TimeoutStopSec doit rester > ARRET_MAX (75 s) de sepd-boot.sh, sinon SIGKILL possible en pleine écriture xART.
 KillMode=mixed
 TimeoutStopSec=90
 SyslogIdentifier=sepd-boot
