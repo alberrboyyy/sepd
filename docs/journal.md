@@ -5520,3 +5520,20 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - Build croisé `~/kbuild/out/d2c24cd` (sepd 9c6259cb), jamais joué. Le 1er J42b se fait avec les binaires du Mac, sepd 7cb67cba, SANS ce
   correctif : consigne Ctrl-C de `docs/file_attente_mac.md` toujours valable. À livrer pour le n° 3 ou le n° 4 de la file.
 - VU par l'agent du Mac, 22:32 : boot de 22:18, `sep_native` non chargé, aucun J42b joué, selftest sans root OK.
+
+## 2026-12-21 22:35 — ⭐ J42b run n°1 (logs/20261221-223518_j42-serve, sur le Mac) — 🎯🎯 TOUCH ID NATIF RECHARGÉ APRÈS REBOOT
+- Source : extraits de sepd.log et de `journalctl -k -b` envoyés par l'agent du Mac ; logs bruts sur le Mac, non relus ici. Boot de
+  22:18, run lancé par Albert, binaires de `~/kbuild/j42` (.ko 34903dd5, sepd 7cb67cba).
+- VU : `0x6d` système (0x114 o) puis uid 1000 (0x2cb4 o) acquittés ; `0x71` avec notre HRLB de 0x7e o acquitté ; init OK en 4,5 s ;
+  chaîne de login native 5/5 PARAM 0 (`load_keybag` de notre blob, make_system, unload, change_lock_state, `0x18` avec notre passcode),
+  notification 0xfffffc18 ; lockState 0x0228.
+- VU : 2 `verify`, 2 passes, **2 × `0x09` match uid 1000** ; 2,0 s et 2,3 s
+  entre la demande et le verdict, attente du doigt comprise.
+- VU : 7 SAVE reçus, persistés, acquittés, rangs 217 à 223 : 3 au login (master, locker, master), puis 2 par passe (avant la réponse du
+  `0x09`, puis au `0x70`). Aucune erreur.
+- Conclusion : Touch ID sous Linux ne dépend plus de macOS ni pour enrôler, ni pour garder l'enrôlement, ni pour reconnaître.
+  Statut : VU sur un démarrage.
+- PAS ENCORE PROUVÉ : le refus d'un doigt non enrôlé avec l'uid 1000 (file n° 2) ; un 2e démarrage qui recharge l'époque et le HRLB avancés
+  par ce run (file n° 3). Ensuite, passage du sceptique pour « vérifié ».
+- Libellé corrigé dans le noyau : « LOCKSTATE T3 » affichait « uid 0x1f5 » en dur. La valeur, elle, est filtrée sur `match_uid()`, donc
+  bien celle de l'uid 1000 (`sep_native.rs`, `on_relay`).

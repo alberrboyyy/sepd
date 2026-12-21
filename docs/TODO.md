@@ -7,8 +7,8 @@ Priorités : **P0** = bloque la suite · **P1** = usage réel · **P2** = consom
 
 ## P0 — prouver la persistance
 
-- **J42b** : l'enrôlement natif se recharge-t-il après un reboot ? Jamais joué. T1, file d'attente n° 1 à 3, avec la contre-épreuve
-  du doigt non enrôlé. Lecture des échecs et variantes prévues : `docs/native_enroll_j42.md` §7.
+- **J42b** : réussi une fois le 2026-12-21. Restent la contre-épreuve du doigt non enrôlé et un 2e démarrage. T1, file d'attente
+  n° 2 et 3.
 - Après J42b : faire passer le sceptique sur l'enrôlement et le match natifs, et mettre à jour `docs/verification_status.md`, dont
   la dernière mise à jour date du 2026-12-07.
 

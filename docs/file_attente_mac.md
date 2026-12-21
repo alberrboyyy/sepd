@@ -12,9 +12,8 @@ Règles de la file :
 
 | n° | quoi | SEP | doigt | dépend de | état |
 |---|---|---|---|---|---|
-| 1 | J42b : le service recharge l'enrôlement après reboot, bon doigt | oui | oui | J42a (fait) | **prêt**, jamais joué |
-| 2 | Même session que 1 : un doigt NON enrôlé | oui | oui | 1 donne 0 | prêt |
-| 3 | J42b une 2e fois, après un nouveau reboot | oui | oui | 1 donne 0 | prêt |
+| 2 | Même session que 1 : un doigt NON enrôlé, puis le bon | oui | oui | 1 (fait) | **prêt, à faire maintenant** |
+| 3 | J42b une 2e fois, après un nouveau reboot | oui | oui | 2 | prêt |
 | 4 | Service `sepd` au démarrage, `pending/install_sepd_service.sh` | oui | oui | 1, 3 et arrêt propre de `sepd` (T15) | écrit, à relire |
 | 5 | Relevés en lecture seule, `docs/passcode_reel_plan.md` §2.3 | non | non | seulement si la dérivation LUKS est retenue | en attente de décision |
 | 6 | polkit, puis greetd quelques jours après, `docs/polkit_greetd_plan.md` | oui | oui | 4 | plan écrit, fichiers à préparer |
@@ -55,3 +54,4 @@ démarrage se recharge lui aussi.
 | date | quoi | résultat |
 |---|---|---|
 | 2026-12-21 22:13 | J42a, enrôlement natif persistant | réussi, `logs/20261221-221332_j42-enroll` |
+| 2026-12-21 22:35 | n° 1, J42b, bon doigt après reboot | réussi, 2 matchs sur 2, `logs/20261221-223518_j42-serve` |
