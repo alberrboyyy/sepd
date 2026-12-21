@@ -5410,3 +5410,29 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
   rouge). `.ko` 2a86ecd7 (vermagic 7.3.7-1-1-ARCH), `~/kbuild/j41/SHA256SUMS.j41`.
 - Script : `pending/j41_native_enroll.sh` (selftest OK) ; classes neuves (0x06 Enroll, 0x08, match uid natif) → go
   Albert, doigt = Albert. Doc : `docs/native_enroll_j41.md` (questions persistance / passcode / mk30 de contrôle).
+
+## 2026-12-21 19:59 — J41 (logs/20261221-195902_j41-native-enroll) — 🎯🎯 ENRÔLEMENT 100 % NATIF + 3/3 MATCH, du premier coup
+- VU : chaîne J40 → 0x03 ack 0xfc → 7 captures (0x23 0x06-Enroll 0x65 0x07 0x28 0x08 0x22), 7 poses intégrées,
+  progression 0x3d→0x7a→0xb0→0xf0→0xf2→0xf5→0xff, « complete » pour uid 1000 ; notifs lockState uid 1000
+  0x0004 → 0x0200 → 0x0208 ; puis 3 passes de match (forme mk30 sans jeton) → **3 × Match uid 1000**, 0 refus ; 0x0b.
+- SAVE : 3 au login keystore + 1 master USER-xART (1138 o) pendant le 1er 0x09 ; tous persistés avant ACK,
+  store 197 → 201, verify OK. Rien d'exporté côté AP (pas de 0x27/0x6c/0x37/0x70) : gabarit perdu au reboot.
+- Conclusion : Touch ID Linux ne dépend plus de macOS pour l'enrôlement. Reste : persistance (keybag natif +
+  catacombe 0x6c + HRLB 0x70 → rechargés au boot) = J42.
+
+## 2026-12-21 — J42 préparé (protocole) : persistance de l'enrôlement natif (driver, hors matériel, Opus 5.5)
+- Sources : ENR L3136-L4635 (EP 0x12) et L6331-L6725 (sbio) ; 2F L540-L1115 (boot suivant) ; C11 L526-L584 et
+  L2355-L2415 (13.5) ; J41 `kernel.log`. En-têtes `gt_packet_t`, mots de structure, sha256 et égalités seulement.
+- VU : réponse `copy_keybag` = longueur @0x58 + blob @0x5c (`DATA`), 5/5 ; le blob de la dernière `copy_keybag` d'ENR
+  (L4635, 0x614 o, AVANT l'enrôlement) est octet pour octet celui que 2F charge au boot suivant (L1074, PARAM 0) ;
+  aucune `copy_keybag` pendant/après l'enrôlement (ENR) ni en 2F.
+- VU : finalisation ENR (1er doigt) = `0x2b 0x39 0x22 0x54 0x6b 0x79 0x6c(uid) [copy_keybag_uuid] 0x37(uid) 0x33 0x36
+  0x6c(−1) 0x37(−1) 0x70` puis 2e tour avec `0x27`/`0x7d` ; SAVE xART seulement pendant les pas de la catacombe système
+  (1er `0x6c(−1)` après `0x2d`, chaque `0x37(−1)`) et le `0x70`, jamais pour l'uid ; mêmes formes en 13.5 (C11).
+- DÉDUIT : J42a (finalisation tour 1 + export keybag/catacombes) scelle NOTRE catacombe système → mk30 (501) ne
+  matchera plus ; recommandation : bascule complète vers l'uid 1000. Fuite à corriger avant un vrai passcode : les
+  dumps de requêtes de `sks_setenv` (J41 : createkeybag et change_lock_state contiennent le passcode de test).
+- Code (sep-proto seulement) : porte `J41Gate::new_j42a` + `J42A_FINALIZE`, `copy_keybag_blob`,
+  `build_native_kbc_frame`, `check_native_passcode` ; 6 tests ; sep-proto 149, sbiod, sks-setenv, sepd verts
+  (step5_57 déjà rouge) ; le module noyau compile. Câblage noyau 33/34, sks_setenv, sbiod, scripts : en attente des
+  questions (bascule, passcode). Doc : `docs/native_enroll_j42.md`.
