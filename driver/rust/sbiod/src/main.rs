@@ -111,7 +111,7 @@ fn main() {
         (None::<u32>, None::<u32>, None::<String>, None::<String>, None::<u64>);
     let usage = || -> ! {
         eprintln!(
-            "usage: sbiod preflight|run|power-off [--dev /dev/sep_sbio] [--log FILE] [--upto patch|params|calib|pass2|enroll-start|enroll-probe|import-catacomb|match-probe|bit2-match] [--uid N] [--calib FILE] [--catacomb DIR] [--biolockout FILE] [--m06-postpone 0|1] [--m06-uid 1f5|ffffffff] [--m06-flags 0|1] [--skip-28 0|1] [--biolockout-out FILE] [--passes 1..8 [--max-refus 1..4] [--interpass macos|mk27] [--sensor-stop 41|30] [--pass-window 10..120]]\n       sbiod calib-prepare --from DIR --out FILE"
+            "usage: sbiod preflight|run|power-off [--dev /dev/sep_sbio] [--log FILE] [--upto patch|params|calib|pass2|enroll-start|enroll-probe|enroll-gate|import-catacomb|match-probe|bit2-match] [--uid N] [--calib FILE] [--catacomb DIR] [--biolockout FILE] [--m06-postpone 0|1] [--m06-uid 1f5|ffffffff] [--m06-flags 0|1] [--skip-28 0|1] [--biolockout-out FILE] [--passes 1..8 [--max-refus 1..4] [--interpass macos|mk27] [--sensor-stop 41|30] [--pass-window 10..120]]\n       sbiod calib-prepare --from DIR --out FILE"
         );
         exit(64)
     };
@@ -166,6 +166,8 @@ fn main() {
                     "enroll-start" => Upto::EnrollStart,
                     // uid filled in after the loop (--uid may come in any order; required for enroll-probe).
                     "enroll-probe" => Upto::EnrollProbe(0),
+                    // J36 : uid 1000 et credential de test FIXES (sbio_gate), --uid refusé.
+                    "enroll-gate" => Upto::EnrollGate,
                     "import-catacomb" => Upto::ImportCatacomb,
                     "match-probe" => Upto::MatchProbe,
                     "bit2-match" => Upto::Bit2Match,
@@ -174,6 +176,9 @@ fn main() {
             }
             _ => usage(),
         }
+    }
+    if upto == Upto::EnrollGate && enroll_uid.is_some() {
+        usage();
     }
     if let Upto::EnrollProbe(_) = upto {
         match enroll_uid {
@@ -213,7 +218,7 @@ fn main() {
         "run" => {
             // Calibration file checked before anything is opened (nothing sent on error).
             let calib = match (upto, &calibf) {
-                (Upto::Calib | Upto::Pass2 | Upto::EnrollStart | Upto::EnrollProbe(_) | Upto::ImportCatacomb | Upto::MatchProbe | Upto::Bit2Match, None) => die(2, "--upto calib|pass2|enroll-start|enroll-probe|import-catacomb|match-probe|bit2-match exige --calib FILE"),
+                (Upto::Calib | Upto::Pass2 | Upto::EnrollStart | Upto::EnrollProbe(_) | Upto::EnrollGate | Upto::ImportCatacomb | Upto::MatchProbe | Upto::Bit2Match, None) => die(2, "--upto calib|pass2|enroll-start|enroll-probe|enroll-gate|import-catacomb|match-probe|bit2-match exige --calib FILE"),
                 (_, Some(f)) => {
                     let b = std::fs::read(f).unwrap_or_else(|e| die(2, &format!("{} : {e}", f.display())));
                     check_calib(&b).unwrap_or_else(|e| die(2, &e));

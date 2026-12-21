@@ -304,8 +304,38 @@ pub static ENROLL_START: Step = Step {
     reply_min: 0,
     reply_max: 0,
 };
-/// Highest value of `allow_sbio_bio` (0 = nothing, 1 = E-ENROLL-START all-zero probe, 2 = J26 faithful enroll probe).
-pub const BIO_LEVEL_MAX: u32 = 2;
+// --- J36 enroll GATE (bio level 3, kernel allow_sks=27), docs/native_enroll_gate_j36.md ----------------------------
+// macOS (trace 20261206-012002, VU by byte equality, values never printed): the 16 bytes of the 0x03 CredentialSet
+// (003329_08_A.bin +0x2c) are the SAME 16 bytes as blob#2 of the verify_secret 0x8c that precedes it (003319_12_A.bin
+// +0x74, PARAM 0), and the 0x03 userID (502) is the uid of the keybag that verify_secret targets (neg_uid -502). The
+// credential appears in NO SEP->AP buffer of EP 0x08/0x12 (it is an AP input, acm_token.md §7.2/§8.1). J36 replays that
+// coupling on OUR keybag: uid 1000 and a pinned 16-byte TEST credential, the same in verify_secret and in the 0x03.
+/// uid of the J36 native keybag (neg_uid 0xfffffc18), = the 0x03 userID.
+pub const J36_ENROLL_UID: u32 = 1000;
+/// 16-byte TEST CredentialSet of J36 (NOT a secret, NOT an ACM credential): AP-chosen, as macOS's is. The kernel pins it
+/// in BOTH the verify_secret 0x8c blob#2 and the 0x03 +0x10.
+pub const J36_ENROLL_CRED: [u8; ENROLL_TOKEN_LEN] = *b"J36-ENROLL-GATE!";
+
+/// The J36 bio step (bio level 3): the faithful 0x03 with uid 1000 and the J36 credential, admitted once right after
+/// the 2nd pass, and (kernel side) only once the deferred verify_secret 0x8c carrying the same credential replied PARAM 0.
+pub static ENROLL_GATE: Step = Step {
+    op: OP_ENROLL_START,
+    name: "startEnrollGate",
+    cmd_len: ENROLL_INDATA_LEN,
+    cmd_fixed: None,
+    frag_in: false,
+    reply_min: 0,
+    reply_max: 0,
+};
+
+/// Builds the J36 `enroll_indata_v2_t` (uid 1000, J36 credential).
+pub fn build_enroll_gate() -> [u8; ENROLL_INDATA_LEN] {
+    build_enroll_indata(J36_ENROLL_UID, &J36_ENROLL_CRED).unwrap_or([0u8; ENROLL_INDATA_LEN])
+}
+
+/// Highest value of `allow_sbio_bio` (0 = nothing, 1 = E-ENROLL-START all-zero probe, 2 = J26 faithful enroll probe,
+/// 3 = J36 enroll gate after verify_secret 0x8c).
+pub const BIO_LEVEL_MAX: u32 = 3;
 
 /// Gate of one relay command with the bio level: at `next == LIMIT_PASS2` (2nd pass finished, kernel level 3) and
 /// `bio == 1`, ONLY the 0x03 with `ENROLL_INDATA_MIN`; everywhere else `check_cmd`. After the 0x03 (`next >
@@ -332,6 +362,15 @@ pub fn check_next(next: usize, limit: usize, bio: u32, op: u8, payload: &[u8]) -
             return Err(Error::Unexpected("sbio relay: after the 2nd pass only 0x03 (J26 enroll probe) is admitted"));
         }
         check_enroll_probe(payload)?;
+        return Ok(s);
+    }
+    // J36 (bio level 3): the FAITHFUL 0x03 with uid 1000 and the J36 credential, nothing else, once.
+    if bio == 3 && limit == LIMIT_PASS2 && next == LIMIT_PASS2 {
+        let s = &ENROLL_GATE;
+        if op != s.op {
+            return Err(Error::Unexpected("sbio relay: after the 2nd pass only 0x03 (J36 enroll gate) is admitted"));
+        }
+        check_enroll_indata(payload, J36_ENROLL_UID, &J36_ENROLL_CRED)?;
         return Ok(s);
     }
     check_cmd(next, limit, op, payload)
@@ -1304,6 +1343,25 @@ mod tests {
         dirty[0x40] = 1;
         assert!(check_enroll_indata(&dirty, 0x1f6, &token).is_err());
         assert!(build_enroll_indata(0, &[0u8; 15]).is_err());
+    }
+
+    #[test]
+    fn j36_enroll_gate_frame() {
+        let f = build_enroll_gate();
+        assert_eq!(&f[0x04..0x08], &1000u32.to_le_bytes());
+        assert_eq!(&f[0x0c..0x10], &16u32.to_le_bytes());
+        assert_eq!(&f[0x10..0x20], b"J36-ENROLL-GATE!");
+        assert!(f[0x20..].iter().all(|&x| x == 0) && f[..4] == [0; 4] && f[8..12] == [0; 4]);
+        assert!(core::ptr::eq(check_next(LIMIT_PASS2, LIMIT_PASS2, 3, 0x03, &f).unwrap(), &ENROLL_GATE));
+        // the J26 probe credential, another uid, another op, or bio 3 before the end of pass 2: refused
+        assert!(check_next(LIMIT_PASS2, LIMIT_PASS2, 3, 0x03, &build_enroll_probe(1000)).is_err());
+        assert!(check_next(LIMIT_PASS2, LIMIT_PASS2, 3, 0x03, &build_enroll_indata(501, &J36_ENROLL_CRED).unwrap()).is_err());
+        assert!(check_next(LIMIT_PASS2, LIMIT_PASS2, 3, 0x23, &f).is_err());
+        assert!(check_next(LIMIT_PASS2, LIMIT_PASS2, 2, 0x03, &f).is_err());
+        assert!(check_next(LIMIT_PASS2, LIMIT_PASS2, 4, 0x03, &f).is_err());
+        let mut tail = f;
+        tail[0x30] = 1;
+        assert!(check_next(LIMIT_PASS2, LIMIT_PASS2, 3, 0x03, &tail).is_err());
     }
 
     #[test]

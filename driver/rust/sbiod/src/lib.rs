@@ -216,6 +216,10 @@ pub enum Upto {
     /// probe CredentialSet), read its reply (ack 0xfc vs error 0xff + code), and STOP — NO finger, NO pose loop. The
     /// u32 is the account uid put at `enroll_indata_v2_t +0x04`.
     EnrollProbe(u32),
+    /// J36 (kernel `allow_sks=27` + `allow_sbio_bio=3`, `docs/native_enroll_gate_j36.md`): then ONE FAITHFUL 0x03 with
+    /// uid 1000 and the J36 test credential (the kernel holds it until its deferred verify_secret 0x8c with the same
+    /// credential replied PARAM 0), read its reply (ack 0xfc vs error 0xff + code), and STOP — NO finger, NO pose loop.
+    EnrollGate,
     /// J31 (kernel `allow_catacomb=1`): then push the macOS biometric catacomb back into the SEP — the two 0x6d
     /// LoadCatacomb (uid 0xffffffff then the user uid, daemon::import_order), each a sha-validated LTFC blob of the
     /// store, fragmented AP -> SEP exactly like 0x5b. STOP after the empty `< fc TYPE 0x6d` ack of both — NO finger,
@@ -1226,6 +1230,31 @@ pub fn enroll_probe<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>, uid: u32)
     Verdict::EnrollProbe { answer, decided }
 }
 
+/// J36 enroll GATE (kernel `allow_sks=27` + `allow_sbio_bio=3`). Same reading as J26, but the 0x03 carries uid 1000 and
+/// the J36 test credential (`sbio_gate::build_enroll_gate`), i.e. the SAME 16 bytes the kernel presented in verify_secret
+/// 0x8c just before (macOS coupling, trace 003319 -> 003329). The write blocks in the kernel until that verify_secret is
+/// read; if it was not PARAM 0 the kernel sends nothing (EPERM). Reads the reply and STOPS: no finger, no pose.
+pub fn enroll_gate<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>) -> Verdict {
+    let indata = sbio_gate::build_enroll_gate();
+    (m.log)(&format!(
+        "J36 : SEP> 0x03 commandStartEnroll, enroll_indata_v2_t {} o = {} (usingAuthToken 0, uid {}, tokenLength 0x10, CredentialSet 16 o = credential de TEST J36, le même que dans le verify_secret 0x8c ; pas un secret)",
+        indata.len(),
+        hex(&indata),
+        sbio_gate::J36_ENROLL_UID
+    ));
+    let reply = match sep.bio_start(&indata) {
+        Ok(r) => r,
+        Err(e) => return Verdict::Stopped(format!("0x03 (J36) : {e} (EPERM = le noyau n'a pas admis le 0x03 : verify_secret 0x8c non accepté, voir dmesg)")),
+    };
+    let (answer, decided) = classify_probe(&reply);
+    (m.log)(&format!("SEP< 0x03 (J36) : {answer}"));
+    if let StartReply::Answer(w) = &reply {
+        dump(m.log, "B8 réponse 0x03", &w.b8);
+    }
+    (m.log)("J36 : ARRÊT immédiat après lecture du 0x03 — AUCUN doigt, AUCUNE pose.");
+    Verdict::EnrollProbe { answer, decided }
+}
+
 /// Loads the catacomb store DIR into the import order of `daemon::init_plan`: reads every `*.bin`, validates each as
 /// an LTFC container (magic + container version + uid, via `BlobStore::on_export`), and returns the 0x6d payloads in
 /// the order the import plays them (uid 0xffffffff first, then the user uids — `daemon::import_order`). The per-uid
@@ -1874,7 +1903,7 @@ pub fn run_p<S: Sensor>(
     if upto != Upto::Bit2Match && *mv != sbio_gate::MatchVariant::default() {
         return Verdict::Stopped("variante de passe de match : admise seulement avec --upto bit2-match".into());
     }
-    if matches!(upto, Upto::Calib | Upto::Pass2 | Upto::EnrollStart | Upto::EnrollProbe(_) | Upto::ImportCatacomb | Upto::MatchProbe | Upto::Bit2Match) {
+    if matches!(upto, Upto::Calib | Upto::Pass2 | Upto::EnrollStart | Upto::EnrollProbe(_) | Upto::EnrollGate | Upto::ImportCatacomb | Upto::MatchProbe | Upto::Bit2Match) {
         match calib.map(check_calib) {
             Some(Ok(())) => {}
             Some(Err(e)) => return Verdict::Stopped(e),
@@ -1924,6 +1953,9 @@ pub fn run_p<S: Sensor>(
     if let Upto::EnrollProbe(uid) = upto {
         return enroll_probe(sep, m, uid);
     }
+    if upto == Upto::EnrollGate {
+        return enroll_gate(sep, m);
+    }
     enroll_start(sep, m)
 }
 
@@ -1937,7 +1969,7 @@ pub fn success(upto: Upto, v: &Verdict) -> bool {
         // The experiment went through: 0x03 sent, its answer recorded (whatever it is), listening complete.
         Upto::EnrollStart => matches!(v, Verdict::EnrollStart { halted: None, .. }),
         // J26 success = a definite verdict was read (ack 0xfc OR error 0xff + code). We WANT to see the refusal too.
-        Upto::EnrollProbe(_) => matches!(v, Verdict::EnrollProbe { decided: true, .. }),
+        Upto::EnrollProbe(_) | Upto::EnrollGate => matches!(v, Verdict::EnrollProbe { decided: true, .. }),
         // Both catacomb blobs pushed and acked.
         Upto::ImportCatacomb => matches!(v, Verdict::CatacombImported { n } if *n == sbio_gate::CATACOMB_IMPORTS),
         // The match pass ran to the verdict (whatever it is: match, no-match — both are a successful measurement).
