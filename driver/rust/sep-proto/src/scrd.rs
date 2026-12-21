@@ -143,6 +143,155 @@ pub fn parse_context_create_reply(b: &[u8]) -> Option<[u8; CTX_CREATE_HANDLE_LEN
 /// Maximum number of words J20-A ever sends to scrd: the INIT then the ContextCreate. VU §12.5 (init 1×) + §12.6.
 pub const SCRD_MAX_WORDS: u8 = 2;
 
+// --- J38 (`docs/native_enroll_gate_j38.md`) : VerifyPolicy « TouchIdEnrollment » et ExternalizeContext -----------------
+// Identification des deux échanges scrd que macOS joue autour du verify_secret 0x8c (trace ENR, 51 o → 24 o et
+// 24 o → 0). Source : table `_cmdTable` d'AppleCredentialManager (`macos/kernel.macho` @0xfffffe000b886068, 13.7.8,
+// source: kext) — catégorie 3 = `kCmdVerifyPolicy`, 0x13 = `kCmdExternalizeContext` ; cadre de VerifyPolicy lu dans
+// `_SerializeVerifyPolicy` @0xfffffe00092df76c / `_GetSerializedVerifyPolicySize` @0xfffffe00092df468 ; handler
+// ExternalizeContext @0xfffffe00092b0490 (`inSize == sizeof(ACMHandle)`, aucune sortie) ; `handleExists`
+// @0xfffffe00092abca8 rend −1 si le contexte n'est pas externalisé (bit 0 de l'état du contexte, posé par
+// `externalizeContext` @0xfffffe00092abec4). Formes VU ; l'appariement « 51 o = VerifyPolicy(TouchIdEnrollment) » est
+// DÉDUIT de la taille (26 + 17 octets de nom, 0 paramètre) ; les valeurs `preflight` et `maxUsage` de macOS sont
+// INCONNUES (OOL scrd non capturé). Rien n'est copié de code Apple : seuls offsets, tailles et constantes.
+
+/// Catégorie (+0x04) de VerifyPolicy = `kCmdVerifyPolicy` (3). VU table `_cmdTable`.
+pub const CAT_VERIFY_POLICY: u8 = 0x03;
+/// Catégorie (+0x04) d'ExternalizeContext = `kCmdExternalizeContext` (0x13). VU table `_cmdTable` ; le client
+/// `ACMContextGetExternalForm` émet cette catégorie avec le handle 16 o pour seule charge (`acm_token.md` §9.1).
+pub const CAT_EXTERNALIZE_CONTEXT: u8 = 0x13;
+/// Nom de politique (sans NUL) dont la longueur (17) donne exactement les 51 o observés. VU : chaîne comparée par
+/// `verifyPolicy` @0xfffffe00092a522c ; c'est la SEULE branche qui pose le bit 1 de l'état du contexte. Seule autre
+/// chaîne de 17 caractères de la liste : `DoublePressBypass` (hors sujet pour un enrôlement).
+pub const POLICY_TOUCHID_ENROLLMENT: &[u8; 17] = b"TouchIdEnrollment";
+/// `maxCredentialUsageCount` (u32 du cadre après l'octet `preflight`) : valeur par défaut que le client noyau
+/// `LibCall_ACMGlobalContextVerifyPolicyEx` passe (`mov w7,#-1`) = pas de limite. VU (défaut) ; valeur macOS INCONNUE.
+pub const VP_MAX_USAGE_ANY: u32 = 0xffff_ffff;
+/// Longueur du cadre VerifyPolicy : en-tête 8 + handle 16 + nom 17 + NUL + preflight u8 + u32 + nombre de paramètres
+/// u32 (0) = 51 = 0x33. VU (sérialiseur) ; = longueur de la requête macOS (trace ENR, `> EP 0x0a TAG 1 TYPE 0x33`).
+pub const VP_CMD_LEN: usize = SCRD_CMD_LEN + CTX_CREATE_HANDLE_LEN + POLICY_TOUCHID_ENROLLMENT.len() + 1 + 1 + 4 + 4;
+/// Réponse VerifyPolicy : u32 `satisfied` + exigence sérialisée (en-tête 16 o + 4 o de données) = 24 = 0x18. VU
+/// (handler cat 3 : `str w8,[out]` puis exigence à +4) ; = longueur de la réponse macOS (`< TAG 1 TYPE 0x18`).
+pub const VP_REPLY_LEN: usize = 0x18;
+/// Cadre ExternalizeContext : en-tête 8 + handle 16 = 24 = 0x18. VU (handler : `inSize == sizeof(ACMHandle)`).
+pub const EXT_CMD_LEN: usize = SCRD_CMD_LEN + CTX_CREATE_HANDLE_LEN;
+/// Réponse ExternalizeContext : aucun octet (`str wzr,[outSize]`). VU ; = macOS (`< TAG 1 TYPE 0x00`).
+pub const EXT_REPLY_LEN: usize = 0;
+/// Plus grand cadre scrd émis par le pilote (VerifyPolicy).
+pub const SCRD_MAX_CMD_LEN: usize = VP_CMD_LEN;
+/// J38 : INIT, ContextCreate, VerifyPolicy, ExternalizeContext, puis (après le 0x8c) VerifyPolicy et
+/// ExternalizeContext = 6 mots au plus vers EP 0x0a.
+pub const SCRD_MAX_WORDS_J38: u8 = 6;
+
+/// Cadre VerifyPolicy(`TouchIdEnrollment`) : `44 52 43 53 03 00 00 01` + handle 16 o + nom + NUL + `preflight` (u8)
+/// + `max_usage` (u32 LE) + 0 paramètre (u32 LE 0). Disposition VU (`_SerializeVerifyPolicy`).
+pub fn verify_policy_cmd(handle: &[u8; CTX_CREATE_HANDLE_LEN], preflight: bool, max_usage: u32) -> [u8; VP_CMD_LEN] {
+    let mut f = [0u8; VP_CMD_LEN];
+    f[..4].copy_from_slice(&SCRD_MAGIC.to_le_bytes());
+    f[4..8].copy_from_slice(&[CAT_VERIFY_POLICY, CTX_CMD, CTX_SUBCMD, CTX_VERSION]);
+    f[8..24].copy_from_slice(handle);
+    let n = POLICY_TOUCHID_ENROLLMENT.len();
+    f[24..24 + n].copy_from_slice(POLICY_TOUCHID_ENROLLMENT);
+    // f[24 + n] = 0 : NUL du nom.
+    f[25 + n] = u8::from(preflight);
+    f[26 + n..30 + n].copy_from_slice(&max_usage.to_le_bytes());
+    // f[30 + n..34 + n] = 0 : nombre de paramètres.
+    f
+}
+
+/// Cadre ExternalizeContext : `44 52 43 53 13 00 00 01` + handle 16 o. VU.
+pub fn externalize_cmd(handle: &[u8; CTX_CREATE_HANDLE_LEN]) -> [u8; EXT_CMD_LEN] {
+    let mut f = [0u8; EXT_CMD_LEN];
+    f[..4].copy_from_slice(&SCRD_MAGIC.to_le_bytes());
+    f[4..8].copy_from_slice(&[CAT_EXTERNALIZE_CONTEXT, CTX_CMD, CTX_SUBCMD, CTX_VERSION]);
+    f[8..].copy_from_slice(handle);
+    f
+}
+
+/// Champs non secrets d'une réponse VerifyPolicy de 24 o : `satisfied` (u32 @0), puis l'en-tête de l'exigence :
+/// type (u32 @4), état (u32 @8 ; 2 = satisfaite dans `verifyPolicyPasscode`), longueur de ses données (u32 @0x10).
+/// Les 4 o de données de l'exigence ne sont pas lus. VU (`_SerializeRequirement` @0xfffffe00092e1b04 : en-tête 16 o
+/// recopié, longueur à +0xc de l'en-tête).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct VpReply {
+    pub satisfied: u32,
+    pub req_type: u32,
+    pub req_state: u32,
+    pub req_data_len: u32,
+}
+
+fn le32(b: &[u8], o: usize) -> u32 {
+    u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]])
+}
+
+/// Lit une réponse VerifyPolicy (OOL B0a brut, ≥ 24 o). `None` si trop courte.
+pub fn parse_vp_reply(b: &[u8]) -> Option<VpReply> {
+    if b.len() < VP_REPLY_LEN {
+        return None;
+    }
+    Some(VpReply { satisfied: le32(b, 0), req_type: le32(b, 4), req_state: le32(b, 8), req_data_len: le32(b, 0x10) })
+}
+
+/// Les quatre opérations scrd que J38 ajoute, dans l'ordre macOS (trace ENR) : VP et EXT avant le 0x8c, puis VP et
+/// EXT après.
+pub const J38_OPS: usize = 4;
+pub const J38_VP1: usize = 0;
+pub const J38_EXT1: usize = 1;
+pub const J38_VP2: usize = 2;
+pub const J38_EXT2: usize = 3;
+
+/// Issue d'une opération J38 (aucun octet secret : mot réponse + champs non secrets de VerifyPolicy).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct J38Op {
+    pub sent: bool,
+    pub replied: bool,
+    pub info: u32,
+    pub len: u16,
+    pub vp: VpReply,
+}
+
+/// Taille d'une entrée du résumé J38 dans l'instantané d'un enregistrement (`sks_ipc::OUT_SNAP`).
+pub const J38_ENTRY: usize = 0x1c;
+/// Magie du résumé J38 (début de l'instantané).
+pub const J38_MAGIC: [u8; 4] = *b"J38S";
+
+/// Résumé des 4 opérations, encodé dans les `0x80` octets d'instantané d'un enregistrement : magie 4 o puis 4 entrées
+/// de 0x1c o {sent u8, replied u8, len u16, info u32, satisfied, req_type, req_state, req_data_len, réservé u32}.
+pub fn encode_j38(ops: &[J38Op; J38_OPS]) -> [u8; 0x80] {
+    let mut s = [0u8; 0x80];
+    s[..4].copy_from_slice(&J38_MAGIC);
+    for (i, op) in ops.iter().enumerate() {
+        let o = 4 + i * J38_ENTRY;
+        s[o] = u8::from(op.sent);
+        s[o + 1] = u8::from(op.replied);
+        s[o + 2..o + 4].copy_from_slice(&op.len.to_le_bytes());
+        s[o + 4..o + 8].copy_from_slice(&op.info.to_le_bytes());
+        s[o + 8..o + 12].copy_from_slice(&op.vp.satisfied.to_le_bytes());
+        s[o + 12..o + 16].copy_from_slice(&op.vp.req_type.to_le_bytes());
+        s[o + 16..o + 20].copy_from_slice(&op.vp.req_state.to_le_bytes());
+        s[o + 20..o + 24].copy_from_slice(&op.vp.req_data_len.to_le_bytes());
+    }
+    s
+}
+
+/// Inverse de [`encode_j38`]. `None` si la magie manque.
+pub fn decode_j38(s: &[u8]) -> Option<[J38Op; J38_OPS]> {
+    if s.len() < 4 + J38_OPS * J38_ENTRY || s[..4] != J38_MAGIC {
+        return None;
+    }
+    let mut ops = [J38Op::default(); J38_OPS];
+    for (i, op) in ops.iter_mut().enumerate() {
+        let o = 4 + i * J38_ENTRY;
+        *op = J38Op {
+            sent: s[o] != 0,
+            replied: s[o + 1] != 0,
+            len: u16::from_le_bytes([s[o + 2], s[o + 3]]),
+            info: le32(s, o + 4),
+            vp: VpReply { satisfied: le32(s, o + 8), req_type: le32(s, o + 12), req_state: le32(s, o + 16), req_data_len: le32(s, o + 20) },
+        };
+    }
+    Some(ops)
+}
+
 /// Send gate for scrd: admits the words J20-A sends (INIT then ContextCreate), ONE at a time, each exactly once, ONLY
 /// on EP 0x0a, and never more than `SCRD_MAX_WORDS` total. Mirrors the sks gates but hard-pins the endpoint to scrd and
 /// is re-armed between the init and the command — so it can only ever admit those two armed words, in order, once each.
@@ -152,17 +301,23 @@ pub struct ScrdCtxGate {
     armed: bool,
     word: Word,
     sent: u8,
+    budget: u8,
 }
 
 impl ScrdCtxGate {
     /// A gate that admits nothing.
     pub const fn closed() -> Self {
-        ScrdCtxGate { armed: false, word: Word::new(0, 0, 0, 0, 0), sent: 0 }
+        ScrdCtxGate { armed: false, word: Word::new(0, 0, 0, 0, 0), sent: 0, budget: SCRD_MAX_WORDS }
+    }
+    /// J38 : même porte, budget `budget` mots (plafonné à `SCRD_MAX_WORDS_J38`).
+    pub const fn closed_with_budget(budget: u8) -> Self {
+        let b = if budget > SCRD_MAX_WORDS_J38 { SCRD_MAX_WORDS_J38 } else { budget };
+        ScrdCtxGate { armed: false, word: Word::new(0, 0, 0, 0, 0), sent: 0, budget: b }
     }
     /// Arms the gate for exactly `word` (must be on EP 0x0a, else it will never admit). No effect once the budget of
     /// `SCRD_MAX_WORDS` is spent (fail-closed).
     pub fn arm(&mut self, word: Word) {
-        if self.sent < SCRD_MAX_WORDS {
+        if self.sent < self.budget {
             self.armed = true;
             self.word = word;
         }
@@ -170,7 +325,7 @@ impl ScrdCtxGate {
     /// `true` (and the slot is consumed) iff `w` is on EP 0x0a, equals the currently armed word, and the budget is not
     /// spent — the first time this exact word is presented.
     pub fn admit(&mut self, w: &Word) -> bool {
-        let ok = self.armed && self.sent < SCRD_MAX_WORDS && self.word.ep == EP_SCRD && *w == self.word;
+        let ok = self.armed && self.sent < self.budget && self.word.ep == EP_SCRD && *w == self.word;
         if ok {
             self.armed = false;
             self.sent += 1;
@@ -248,6 +403,82 @@ mod tests {
         // Même mot que l'INIT au TAG près : seule la longueur les distingue (INIT 8, ContextCreate 12).
         assert_eq!(scrd_word(TAG_INIT, SCRD_CMD_LEN).tag, scrd_word(TAG_CMD_MACOS, CTX_CREATE_CMD_LEN).tag);
         assert_ne!(scrd_word(TAG_INIT, SCRD_CMD_LEN), scrd_word(TAG_CMD_MACOS, CTX_CREATE_CMD_LEN));
+    }
+
+    #[test]
+    fn j38_frames_match_macos_lengths() {
+        // Longueurs VUES dans la trace ENR : `> TAG 1 TYPE 0x33` → `< 0x18` et `> TAG 1 TYPE 0x18` → `< 0`.
+        assert_eq!((VP_CMD_LEN, VP_REPLY_LEN, EXT_CMD_LEN, EXT_REPLY_LEN), (0x33, 0x18, 0x18, 0));
+        let h: [u8; 16] = core::array::from_fn(|i| 0xa0 + i as u8);
+        let vp = verify_policy_cmd(&h, false, VP_MAX_USAGE_ANY);
+        assert_eq!(&vp[..8], &[0x44, 0x52, 0x43, 0x53, 0x03, 0x00, 0x00, 0x01]);
+        assert_eq!(&vp[8..24], &h);
+        assert_eq!(&vp[24..41], b"TouchIdEnrollment");
+        assert_eq!(vp[41], 0, "NUL");
+        assert_eq!(vp[42], 0, "preflight = 0");
+        assert_eq!(&vp[43..47], &[0xff; 4], "maxCredentialUsageCount = -1");
+        assert_eq!(&vp[47..51], &[0; 4], "0 paramètre");
+        assert_eq!(verify_policy_cmd(&h, true, 7)[42], 1);
+        assert_eq!(&verify_policy_cmd(&h, true, 7)[43..47], &[7, 0, 0, 0]);
+        let ext = externalize_cmd(&h);
+        assert_eq!(&ext[..8], &[0x44, 0x52, 0x43, 0x53, 0x13, 0x00, 0x00, 0x01]);
+        assert_eq!(&ext[8..], &h);
+        // Enveloppes : mêmes mots que macOS (TAG 1, longueur en bits 16-31, DATA 0).
+        assert_eq!(scrd_word(TAG_CMD_MACOS, VP_CMD_LEN), Word::new(0x0a, 0x01, 0x33, 0x00, 0));
+        assert_eq!(scrd_word(TAG_CMD_MACOS, EXT_CMD_LEN), Word::new(0x0a, 0x01, 0x18, 0x00, 0));
+        assert_eq!(SCRD_MAX_CMD_LEN, 51);
+    }
+
+    #[test]
+    fn j38_vp_reply_and_summary_roundtrip() {
+        let mut r = [0u8; 24];
+        r[0] = 1; // satisfied
+        r[4] = 1; // type
+        r[8] = 2; // state
+        r[0x10] = 4; // data len
+        r[0x14..].copy_from_slice(&[0xde, 0xad, 0xbe, 0xef]);
+        let v = parse_vp_reply(&r).unwrap();
+        assert_eq!(v, VpReply { satisfied: 1, req_type: 1, req_state: 2, req_data_len: 4 });
+        assert!(parse_vp_reply(&r[..23]).is_none());
+        let mut ops = [J38Op::default(); J38_OPS];
+        ops[J38_VP1] = J38Op { sent: true, replied: true, info: 0, len: 0x18, vp: v };
+        ops[J38_EXT1] = J38Op { sent: true, replied: true, info: 0xffff_ffff, len: 0, vp: VpReply::default() };
+        let s = encode_j38(&ops);
+        assert_eq!(decode_j38(&s).unwrap(), ops);
+        // Les 4 o de données de l'exigence ne sont jamais recopiés dans le résumé.
+        assert!(!s.windows(4).any(|w| w == [0xde, 0xad, 0xbe, 0xef]));
+        assert!(decode_j38(&[0u8; 0x80]).is_none());
+    }
+
+    #[test]
+    fn j38_gate_budget_six() {
+        let mut g = ScrdCtxGate::closed_with_budget(SCRD_MAX_WORDS_J38);
+        let words = [
+            scrd_word(TAG_INIT, SCRD_CMD_LEN),
+            scrd_word(TAG_CMD_MACOS, CTX_CREATE_CMD_LEN),
+            scrd_word(TAG_CMD_MACOS, VP_CMD_LEN),
+            scrd_word(TAG_CMD_MACOS, EXT_CMD_LEN),
+            scrd_word(TAG_CMD_MACOS, VP_CMD_LEN),
+            scrd_word(TAG_CMD_MACOS, EXT_CMD_LEN),
+        ];
+        for w in &words {
+            assert!(!g.admit(w), "non armé");
+            g.arm(*w);
+            assert!(g.admit(w));
+            assert!(!g.admit(w), "une fois");
+        }
+        assert_eq!(g.sent(), 6);
+        g.arm(words[2]);
+        assert!(!g.admit(&words[2]), "pas de 7e mot");
+        assert_eq!(ScrdCtxGate::closed_with_budget(200), ScrdCtxGate::closed_with_budget(6));
+        // La porte J20-A/J37 garde son budget de 2.
+        let mut g2 = ScrdCtxGate::closed();
+        g2.arm(words[0]);
+        assert!(g2.admit(&words[0]));
+        g2.arm(words[1]);
+        assert!(g2.admit(&words[1]));
+        g2.arm(words[2]);
+        assert!(!g2.admit(&words[2]));
     }
 
     #[test]

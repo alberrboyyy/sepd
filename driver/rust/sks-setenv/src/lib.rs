@@ -1446,6 +1446,104 @@ pub fn j37_verdict(recs: &[u8]) -> Result<(String, i32), String> {
     Ok((s, 0))
 }
 
+/// Lignes lisibles du résumé J38 (10e enregistrement) : pour chaque opération, envoyée / réponse / info / longueur, et
+/// pour VerifyPolicy les champs non secrets (satisfied, type et état de l'exigence). `None` si le résumé est absent.
+pub fn j38_ops_lines(rec: &[u8]) -> Result<(String, Option<[scrd::J38Op; scrd::J38_OPS]>), String> {
+    let (kind, _raw, snap) = sks_ipc::decode_outcome(rec).map_err(|e| format!("résumé J38 : enregistrement illisible ({e:?})"))?;
+    if kind == sks_ipc::OUT_NOT_SENT {
+        return Ok(("J38 scrd : aucune opération VerifyPolicy/Externalize envoyée".into(), None));
+    }
+    let ops = scrd::decode_j38(snap).ok_or("résumé J38 : magie absente (pas un .ko J38 ?)".to_string())?;
+    let names = ["VerifyPolicy (1, avant 0x8c)", "ExternalizeContext (1, avant 0x8c)", "VerifyPolicy (2, après 0x8c)", "ExternalizeContext (2, après 0x8c)"];
+    let mut s = String::new();
+    for (i, op) in ops.iter().enumerate() {
+        let vp = matches!(i, scrd::J38_VP1 | scrd::J38_VP2);
+        if !op.sent {
+            let _ = writeln!(s, "J38 scrd {} : NON ENVOYÉ", names[i]);
+        } else if !op.replied {
+            let _ = writeln!(s, "J38 scrd {} : SILENCE", names[i]);
+        } else if vp && op.info == 0 {
+            let _ = writeln!(s, "J38 scrd {} : info 0, réponse {:#x} o ; satisfied {} ; exigence type {} état {} données {} o", names[i], op.len, op.vp.satisfied, op.vp.req_type, op.vp.req_state, op.vp.req_data_len);
+        } else {
+            let _ = writeln!(s, "J38 scrd {} : info {} ({:#x}), réponse {:#x} o", names[i], op.info as i32, op.info, op.len);
+        }
+    }
+    Ok((s, Some(ops)))
+}
+
+/// Verdict J38 (`docs/native_enroll_gate_j38.md` §5) sur les 8 enregistrements après getcap/set_env : les 7 de J37
+/// puis le résumé des 4 opérations scrd. rc 0 = une mesure a été LUE ; rc 1 = rien à conclure.
+pub fn j38_verdict(recs: &[u8]) -> Result<(String, i32), String> {
+    let rec = |i: usize| recs.get(sks_ipc::OUT_SIZE * i..sks_ipc::OUT_SIZE * (i + 1)).ok_or("enregistrements J38 trop courts".to_string());
+    let status = |r: &[u8]| sks_ipc::decode_outcome(r).ok().filter(|(k, _, _)| *k == sks_ipc::OUT_REPLIED).map(|(_, raw, _)| i32::from(sks_keybag::reply_word(&Word::decode(raw)).status));
+    let mut s = String::new();
+    let mut chain_ok = true;
+    for i in 0..4 {
+        let (line, _, good) = chain_step("J38", i, rec(i)?)?;
+        let _ = writeln!(s, "{line}");
+        chain_ok &= good;
+    }
+    let (l1, rd1, _) = chain_step("J38 (0x7c)", 4, rec(4)?)?;
+    let _ = writeln!(s, "{l1}");
+    let (ls, sc) = j37_scrd_step(rec(5)?)?;
+    let _ = writeln!(s, "{}", ls.replacen("J37", "J38", 1));
+    let (lo, ops) = j38_ops_lines(rec(7)?)?;
+    let _ = write!(s, "{lo}");
+    let (l2, rd2, _) = chain_step("J38 (0x8c)", 4, rec(6)?)?;
+    let _ = writeln!(s, "{l2}");
+    if !chain_ok || !rd1 {
+        let _ = writeln!(s, "J38 VERDICT : chaîne INCOMPLÈTE ou 0x7c non lu (fail-closed) — rien à conclure");
+        return Ok((s, 1));
+    }
+    let st1 = status(rec(4)?);
+    if st1 != Some(0) {
+        let _ = writeln!(s, "J38 VERDICT : 0x7c PARAM {st1:?} alors que J35/J37 rendaient 0 → à analyser ; rien d'autre joué");
+        return Ok((s, 0));
+    }
+    if !matches!(sc, J37Scrd::Handle(_)) {
+        let _ = writeln!(s, "J38 VERDICT : ContextCreate sans handle ({sc:?}) alors que J37 en avait un → à analyser ; rien d'autre joué");
+        return Ok((s, 0));
+    }
+    let Some(ops) = ops else {
+        let _ = writeln!(s, "J38 VERDICT : handle présent mais aucune opération J38 envoyée → incohérent (pilote) ; rien à conclure");
+        return Ok((s, 1));
+    };
+    let (vp1, ext1, vp2, ext2) = (ops[scrd::J38_VP1], ops[scrd::J38_EXT1], ops[scrd::J38_VP2], ops[scrd::J38_EXT2]);
+    if !(ext1.sent && ext1.replied && ext1.info == 0 && ext1.len == 0) {
+        let what = if !vp1.replied {
+            "VerifyPolicy (1) sans réponse".to_string()
+        } else if !ext1.sent {
+            format!("VerifyPolicy (1) info {} longueur {:#x} → arrêt avant l'Externalize", vp1.info as i32, vp1.len)
+        } else if !ext1.replied {
+            "ExternalizeContext (1) sans réponse".to_string()
+        } else {
+            format!("ExternalizeContext (1) info {} ({:#x}) longueur {:#x}", ext1.info as i32, ext1.info, ext1.len)
+        };
+        let _ = writeln!(s, "J38 VERDICT : {what} → 0x8c NON envoyé ; la forme/le sens de l'Externalize (cat 0x13) est à revoir");
+        return Ok((s, 0));
+    }
+    if !rd2 {
+        let _ = writeln!(s, "J38 VERDICT : Externalize (1) OK mais 0x8c NON lu (silence / non envoyé) → rien à conclure");
+        return Ok((s, 1));
+    }
+    let vp1_txt = if vp1.info == 0 { format!("VerifyPolicy (1) satisfied {} état {}", vp1.vp.satisfied, vp1.vp.req_state) } else { format!("VerifyPolicy (1) info {}", vp1.info as i32) };
+    let lecture = match status(rec(6)?) {
+        Some(0) => {
+            let tail = if ext2.sent && ext2.replied && ext2.info == 0 && ext2.len == 0 {
+                "Externalize (2) OK → le noyau admet le 0x03 (verdict : sbiod / dmesg « VERDICT sbio 0x03 »)".to_string()
+            } else {
+                "paire scrd (2) incomplète → 0x03 NON admis".to_string()
+            };
+            let vp2_txt = if vp2.replied && vp2.info == 0 { format!("VerifyPolicy (2) satisfied {} état {}", vp2.vp.satisfied, vp2.vp.req_state) } else { format!("VerifyPolicy (2) envoyé {} réponse {} info {}", vp2.sent, vp2.replied, vp2.info as i32) };
+            format!("TRANCHÉ : 0x8c PARAM 0 sur un contexte EXTERNALISÉ ({vp1_txt}) → le −1 de J37 venait de l'absence d'externalisation ; {vp2_txt} (1 = le passcode validé est lié au contexte) ; {tail}")
+        }
+        Some(-1) => format!("0x8c −1 MÊME sur un contexte externalisé ({vp1_txt}) → l'externalisation ne suffit pas : suspects suivants = keybag « system » uid 1000 vs session −502, ContextCreate sans session d'audit, valeurs preflight/maxUsage ; 0x03 NON envoyé"),
+        x => format!("0x8c PARAM {x:?} (inédit) sur un contexte externalisé ({vp1_txt}) → à analyser ; 0x03 NON envoyé"),
+    };
+    let _ = writeln!(s, "J38 VERDICT : {lecture}");
+    Ok((s, 0))
+}
+
 // --- mk25 (allow_sks=25, match_variant bit4) : chaîne keybag de login rejouée — verdicts -----------------------------
 
 /// Verdict d'une trame de la chaîne keybag (`sks_keybag::KBC_*`). La réponse n'est jamais lue ici : PARAM + résumé.
@@ -1897,6 +1995,46 @@ mod tests {
         let (t, rc) = j37_verdict(&[ckb, copy, mskb, cls, vs1_bad, encode_outcome(OUT_NOT_SENT, 0, &[0; OUT_SNAP]), encode_outcome(OUT_NOT_SENT, 0, &[0; OUT_SNAP])].concat()).unwrap();
         assert_eq!(rc, 0);
         assert!(t.contains("J35 rendait 0"));
+    }
+
+    #[test]
+    fn j38_verdict_reads_summary() {
+        let mut body = [0x5au8; OUT_SNAP];
+        body[0x58..0x5c].copy_from_slice(&1u32.to_le_bytes());
+        let red = |wh: bool| if wh { sks_keybag::redact_reply_with_handle(&body, 0x5c).encode() } else { sks_keybag::redact_reply(&body, 0x58).encode() };
+        let ckb = encode_outcome(OUT_REPLIED, Word::new(0x12, 0x81, 3, 0, 0x005c_0000).encode(), &red(true));
+        let copy = encode_outcome(OUT_REPLIED, Word::new(0x12, 0x82, 4, 0, 0x05dc_0000).encode(), &red(false));
+        let mskb = encode_outcome(OUT_REPLIED, Word::new(0x12, 0x8d, 5, 0, 0x0058_0001).encode(), &red(false));
+        let cls = encode_outcome(OUT_REPLIED, Word::new(0x12, 0x00, 1, 0, 0xffff_fc18).encode(), &red(false));
+        let vs1 = encode_outcome(OUT_REPLIED, Word::new(0x12, 0xa1, 7, 0, 0x0060_0000).encode(), &red(false));
+        let scrd_ok = encode_outcome(OUT_REPLIED, Word::new(0x0a, 0x01, 0x15, 0, 0).encode(), &sks_keybag::redact_reply(&body[..0x15], 0x15).encode());
+        let vs2_0 = encode_outcome(OUT_REPLIED, Word::new(0x12, 0xa1, 8, 0, 0x0060_0000).encode(), &red(false));
+        let vs2_m1 = encode_outcome(OUT_REPLIED, Word::new(0x12, 0xa1, 8, 0xff, 0).encode(), &red(false));
+        let not_sent = encode_outcome(OUT_NOT_SENT, 0, &[0; OUT_SNAP]);
+        let vp = |sat: u32| scrd::J38Op { sent: true, replied: true, info: 0, len: 0x18, vp: scrd::VpReply { satisfied: sat, req_type: 1, req_state: if sat == 1 { 2 } else { 1 }, req_data_len: 4 } };
+        let ext_ok = scrd::J38Op { sent: true, replied: true, info: 0, len: 0, vp: scrd::VpReply::default() };
+        let sum = |ops: [scrd::J38Op; 4]| encode_outcome(OUT_REPLIED, Word::new(0x0a, 0x01, 0, 0, 0).encode(), &scrd::encode_j38(&ops));
+        let none = scrd::J38Op::default();
+        let run = |v2: &[u8; sks_ipc::OUT_SIZE], j: &[u8; sks_ipc::OUT_SIZE]| j38_verdict(&[ckb, copy, mskb, cls, vs1, scrd_ok, *v2, *j].concat()).unwrap();
+        // 0x8c accepté, paire (2) complète → TRANCHÉ + 0x03 admis
+        let (t, rc) = run(&vs2_0, &sum([vp(0), ext_ok, vp(1), ext_ok]));
+        assert_eq!(rc, 0);
+        assert!(t.contains("TRANCHÉ") && t.contains("admet le 0x03") && t.contains("VerifyPolicy (2) satisfied 1") && !t.contains("5a5a5a5a"), "{t}");
+        // 0x8c −1 malgré l'externalisation
+        let (t, _) = run(&vs2_m1, &sum([vp(0), ext_ok, none, none]));
+        assert!(t.contains("externalisation ne suffit pas"), "{t}");
+        // Externalize (1) refusé → 0x8c non envoyé
+        let ext_bad = scrd::J38Op { sent: true, replied: true, info: 0xffff_fffd, len: 0, vp: scrd::VpReply::default() };
+        let (t, rc) = run(&not_sent, &sum([vp(0), ext_bad, none, none]));
+        assert_eq!(rc, 0);
+        assert!(t.contains("ExternalizeContext (1) info -3") && t.contains("0x8c NON envoyé"), "{t}");
+        // VerifyPolicy (1) sans réponse
+        let vp_sil = scrd::J38Op { sent: true, ..Default::default() };
+        let (t, _) = run(&not_sent, &sum([vp_sil, none, none, none]));
+        assert!(t.contains("VerifyPolicy (1) sans réponse"), "{t}");
+        // résumé absent alors que le handle existe → rc 1
+        let (_, rc) = run(&not_sent, &not_sent);
+        assert_eq!(rc, 1);
     }
 
     #[test]

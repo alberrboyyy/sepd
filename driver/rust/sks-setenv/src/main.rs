@@ -215,6 +215,10 @@ struct Opts {
     /// deux et substitue lui-même le handle rendu dans le 0x8c (l'outil écrit toujours le credential de test J36 ; il ne
     /// voit jamais le handle). 9 enregistrements (scrd = résumé caviardé).
     j37: bool,
+    /// J38 (allow_sks=29, docs/native_enroll_gate_j38.md) : `--enroll-gate-j38` = exactement --enroll-gate-j37 (qu'il
+    /// active) côté outil ; le noyau ajoute VerifyPolicy + ExternalizeContext avant et après le 0x8c. 10 enregistrements
+    /// (le 10e = résumé des 4 opérations scrd).
+    j38: bool,
     /// J29 (allow_sks=19): the native IMPORT of the REAL macOS keybag/escrow (sks_keybag_unlock.md §15). REPLAYS the
     /// captured body of `load_keybag` (0x03) then `fv_unwrap_vek` (0x41) read from `traces/` at RUNTIME (never embedded),
     /// rebuilding the IPC header and plugging the native handle. KEYSTORE ONLY (EP 0x12): NO sensor, NO 0x03, NO finger.
@@ -342,6 +346,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         passcode_probe: false,
         enroll_gate: false,
         j37: false,
+        j38: false,
         enroll_import: false,
         old_secret: None,
         gen_opt: 0,
@@ -409,6 +414,11 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--enroll-gate-j37" => {
                 o.enroll_gate = true;
                 o.j37 = true;
+            }
+            "--enroll-gate-j38" => {
+                o.enroll_gate = true;
+                o.j37 = true;
+                o.j38 = true;
             }
             "--enroll-import" => o.enroll_import = true,
             "--old-secret" => o.old_secret = Some(parse_hex(&val()?)?),
@@ -1277,7 +1287,10 @@ fn run(o: &Opts) -> Result<i32, String> {
     //    make_system_keybag); allow_sks=5/7 → 4; allow_sks=4/6 → 3; allow_sks=3 → 2.
     // J19: --unlock (A1) → 6 records (identity 5 + change_lock_state) ; --unlock-secret (A2) → 7 (+ change_secret).
     // J20-A: --acm-context → 7 records (identity 5 + change_lock_state A1 + scrd ContextCreate).
-    let records = if o.j37 {
+    let records = if o.j38 {
+        // J38 : les 9 de J37 + le résumé scrd J38.
+        10
+    } else if o.j37 {
         // J37 : identité 5 + change_lock_state + verify_secret 0x7c + scrd ContextCreate + verify_secret 0x8c.
         9
     } else if o.enroll || o.enroll_roundtrip {
@@ -1303,7 +1316,9 @@ fn run(o: &Opts) -> Result<i32, String> {
     let need = sks_ipc::OUT_SIZE * records;
     let mut rec = vec![0u8; need];
     let n = f.read(&mut rec).map_err(|e| format!("lecture du verdict : {e}"))?;
-    let outname = if o.j37 {
+    let outname = if o.j38 {
+        "sks_j38_outcome.bin"
+    } else if o.j37 {
         "sks_j37_outcome.bin"
     } else if o.enroll_gate {
         "sks_j36_outcome.bin"
@@ -1378,7 +1393,7 @@ fn run(o: &Opts) -> Result<i32, String> {
     }
     save(&o.out_dir, outname, &rec[..n]);
     if n < need {
-        let mode = if o.j37 { 28 } else if o.enroll_gate { 27 } else if o.passcode_probe { 26 } else if o.enroll_import { 19 } else if mk_level { 23 } else if o.enroll_setpass { 18 } else if o.enroll { 13 } else if o.enroll_nocs { 14 } else if o.enroll_kcwrap { 15 } else if o.enroll_roundtrip { 16 } else if o.enroll_probe { 17 } else if o.acm_context { 12 } else if o.unlock_secret { 11 } else if o.unlock { 10 } else if o.identity { 9 } else if o.keybag { 5 } else if o.loadkeybag { 7 } else if o.nulldkey { 4 } else if o.mskb { 6 } else { 3 };
+        let mode = if o.j38 { 29 } else if o.j37 { 28 } else if o.enroll_gate { 27 } else if o.passcode_probe { 26 } else if o.enroll_import { 19 } else if mk_level { 23 } else if o.enroll_setpass { 18 } else if o.enroll { 13 } else if o.enroll_nocs { 14 } else if o.enroll_kcwrap { 15 } else if o.enroll_roundtrip { 16 } else if o.enroll_probe { 17 } else if o.acm_context { 12 } else if o.unlock_secret { 11 } else if o.unlock { 10 } else if o.identity { 9 } else if o.keybag { 5 } else if o.loadkeybag { 7 } else if o.nulldkey { 4 } else if o.mskb { 6 } else { 3 };
         return Err(format!("enregistrement trop court ({n} o < {need} o) : /dev/sep_sks n'est pas dans le bon mode (allow_sks={mode})"));
     }
     let (gcv, gcraw) = getcap_verdict(&rec[..sks_ipc::OUT_SIZE])?;
@@ -1392,6 +1407,11 @@ fn run(o: &Opts) -> Result<i32, String> {
         return Ok(rc);
     }
     // J36 (--enroll-gate) : même disposition ; verdict du verify_secret 0x8c (le 0x03 est lu par sbiod / le noyau).
+    if o.j38 {
+        let (txt, rc) = sks_setenv::j38_verdict(&rec[sks_ipc::OUT_SIZE * 2..sks_ipc::OUT_SIZE * 10])?;
+        print!("{txt}");
+        return Ok(rc);
+    }
     if o.j37 {
         let (txt, rc) = sks_setenv::j37_verdict(&rec[sks_ipc::OUT_SIZE * 2..sks_ipc::OUT_SIZE * 9])?;
         print!("{txt}");
@@ -1768,7 +1788,12 @@ fn main() {
         // J37 : contrôle HORS LIGNE des trames de --enroll-gate-j37 (create_keybag, change_lock_state, verify_secret 0x7c,
         // verify_secret 0x8c) à travers les MÊMES portes que le noyau au niveau 28, plus la substitution d'un handle
         // SYNTHÉTIQUE (jamais une valeur SEP) dans le 0x8c et le 0x03. N'ouvre rien, n'écrit rien.
-        "check-j37" => (|| -> Result<i32, String> {
+        // J38 : mêmes contrôles que check-j37 (trames identiques côté outil), plus les cadres scrd J38 bâtis sur le handle
+        // SYNTHÉTIQUE (jamais une valeur SEP) : VerifyPolicy TouchIdEnrollment 51 o et ExternalizeContext 24 o.
+        "check-j37" | "check-j38" => (|| -> Result<i32, String> {
+            if cmd == "check-j38" && !o.j38 {
+                return Err("check-j38 : --enroll-gate-j38 requis".into());
+            }
             if !o.j37 || o.passcode_probe || o.account.is_some() || o.secret.is_some() || o.token.is_some() || o.unlock_handle.is_some() {
                 return Err("check-j37 : --enroll-gate-j37 requis ; --passcode-probe/--account/--secret/--token/--unlock-handle interdits".into());
             }
@@ -1801,6 +1826,19 @@ fn main() {
             println!("J37 scrd ContextCreate (noyau) : mot {:#018x} (EP 0x0a, TAG {}, longueur {:#x}, DATA 0), cadre {} (uid {})", wc.encode(), wc.tag, ctx.len(), sks_setenv::hex(&ctx), identity_uid(p));
             println!("J37 0x8c et 0x03 : substitution d'un handle 16 o synthétique OK (condensé recalculé, portes « handle » OK)");
             println!("J37 : uid {} (neg_uid {:#010x}), handle_y {:#x}, passcode de test {} o épinglé", identity_uid(p), proto_kb::neg_uid(identity_uid(p)), identity_handle_y(p), proto_kb::J35_PROBE_PASS.len());
+            if o.j38 {
+                use sep_proto::scrd;
+                let vp = scrd::verify_policy_cmd(&synth, false, scrd::VP_MAX_USAGE_ANY);
+                let ext = scrd::externalize_cmd(&synth);
+                let wv = scrd::scrd_word(scrd::TAG_CMD_MACOS, vp.len());
+                let we = scrd::scrd_word(scrd::TAG_CMD_MACOS, ext.len());
+                if (vp.len(), ext.len(), scrd::scrd_len(&wv), scrd::scrd_len(&we)) != (0x33, 0x18, 0x33, 0x18) {
+                    return Err("J38 : longueurs des cadres ≠ trace macOS (0x33 / 0x18)".into());
+                }
+                println!("J38 scrd VerifyPolicy (noyau, handle SYNTHÉTIQUE a5..) : mot {:#018x}, cadre {} o {}", wv.encode(), vp.len(), sks_setenv::hex(&vp));
+                println!("J38 scrd ExternalizeContext (noyau, handle SYNTHÉTIQUE a5..) : mot {:#018x}, cadre {} o {}", we.encode(), ext.len(), sks_setenv::hex(&ext));
+                println!("J38 : ordre noyau = INIT, ContextCreate, VerifyPolicy, Externalize, 0x8c, [si PARAM 0] VerifyPolicy, Externalize, [si info 0] 0x03 ; budget scrd {} mots", scrd::SCRD_MAX_WORDS_J38);
+            }
             Ok(0)
         })(),
         "check-j36" => (|| -> Result<i32, String> {
