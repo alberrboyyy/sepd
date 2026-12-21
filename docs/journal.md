@@ -5364,3 +5364,22 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - Lecture : le code 1 de J6a/J26/J38 = catacombe système non initialisée (0x1). Le 0x03 est maintenant ADMIS par le SEP
   mais n'aboutit pas ; même signature que mk26 (0x09 silencieux derrière un SAVE différé). HYPOTHÈSE forte : il attend
   l'ACK du SAVE master. Suite = option B (ACK cohérent dans /var/lib/sepd-epoch) → décision Albert.
+
+## 2026-12-21 — J40 préparé : J39 avec les SAVE ACQUITTÉS dans le store de production (driver, hors matériel, Opus 5.5)
+- Sources : J39 `logs/20261221-191053_j39-native-enroll-gate/kernel.log` (SAVE master 857 o à +112 ms du 0x7c, 0 avant,
+  0 après ; 0x03 silence 6 s) ; ENR `traces/20261206-012002…/sep.log` : 41 SAVE, **aucun entre L2193 et L6383** (le 0x03
+  est en L6003 ; 1er SAVE après = sauvegarde du gabarit 0x6c/0x37) ; `docs/store_persistant.md`, `pending/mk29_reduced_go.sh`
+  (calme EP 0x13).
+- Décision d'Albert (2026-12-21) appliquée : ACK des SAVE uniquement dans `/var/lib/sepd-epoch` (store d'époque, journal
+  intent/acked, persistance avant ACK), jamais dans une copie ; avance de l'époque Linux et keybag de test uid 1000
+  persistant acceptés.
+- Code : `allow_sks=31` (= 30, 31 ajouté à tous les ensembles/match de 30 sauf la clause policy 1 de 27..30) ; exige
+  `allow_xart_save_ack=1 xart_save_policy=2` (`j40_save_params_ok`) ; fenêtre d'ACK J40 fermée jusqu'au verify_secret
+  0x7c PARAM 0 sous déverrouillage (SAVE avant = Halted sans ACK), puis budget 8 SAVE remis au démon (9e = Halted sans
+  ACK, `j40_save_admit`) ; le 0x03 ne part qu'une fois tous les SAVE remis acquittés (≤ 2,5 s). sepd = binaire mk30 en
+  mode simple sur le store d'époque. Tests sep-proto 139, sbiod 25+18, sks-setenv 18+4, sepd 7+4+6 verts (step5_57 déjà
+  rouge). `.ko` c2eef341 (vermagic 7.3.7-1-1-ARCH), `~/kbuild/j40/SHA256SUMS.j40`.
+- Script : `pending/j40_native_enroll_gate_ack.sh` (selftest OK) : verify du store (refus si SAVE non fini), copie froide
+  `logs/<run>/epoch_froid_avant` (ANALYSE, pas rollback ; ignorée par git), écoute 10 s après le 0x03, calme EP 0x13 5 s
+  avant l'arrêt de sepd, génération avant/après. 1er run d'un script neuf + ACK sous chaîne native = go Albert.
+  Doc : `docs/native_enroll_gate_j40.md`. Après le run, mk30 repart du store avancé (effet INCONNU, signes listés §6).

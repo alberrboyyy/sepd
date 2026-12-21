@@ -60,6 +60,41 @@ pub const SAVE_DEFER_J37_LEVEL: u32 = 28;
 pub const SAVE_DEFER_J38_LEVEL: u32 = 29;
 /// J39 (`docs/native_enroll_gate_j39.md`): the fifth level admitted with `SAVE_POLICY_DEFER` (never with ACK).
 pub const SAVE_DEFER_J39_LEVEL: u32 = 30;
+/// J40 (`docs/native_enroll_gate_j40.md`): J39 with the SAVEs ACKNOWLEDGED in the production epoch store. The only
+/// level besides 25 admitted with `SAVE_POLICY_ACK_LINUX` (and it REQUIRES it: never policy 0 or 1, never save_ack=0).
+pub const SAVE_ACK_J40_LEVEL: u32 = 31;
+/// J40: SAVEs the kernel may hand to the daemon (hence acknowledge) in one session; the next one halts WITHOUT ack.
+/// VU: 1 SAVE master (857 o) ~110 ms after the 0x7c (J35-J39, n=5), and 0 SAVE in the macOS enrolment trace between
+/// the 0x03 and the template save 0x6c/0x37 (ENR L2193-L6383), which J40 never sends. 8 = that one + margin.
+pub const J40_MAX_SAVES: u32 = 8;
+
+/// Decision of the J40 ACK window for a SAVE (level 31 only).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum J40Save {
+    /// Window open and budget left: queued for the daemon (persisted, then acknowledged).
+    Queue,
+    /// Before the verify_secret 0x7c PARAM 0 of our keybag: halt, no ack.
+    HaltEarly,
+    /// `J40_MAX_SAVES` already queued: halt, no ack.
+    HaltBudget,
+}
+
+/// J40 ACK window: `window_open` = the verify_secret 0x7c of our keybag returned PARAM 0 (under unlock) in this
+/// session; `queued` = SAVEs already handed to the daemon in this session.
+pub const fn j40_save_admit(window_open: bool, queued: u32) -> J40Save {
+    if !window_open {
+        return J40Save::HaltEarly;
+    }
+    if queued >= J40_MAX_SAVES {
+        return J40Save::HaltBudget;
+    }
+    J40Save::Queue
+}
+
+/// Probe-time check of level 31: it requires `allow_xart_save_ack=1` AND `xart_save_policy=2`. Other levels: true.
+pub const fn j40_save_params_ok(allow_sks: u32, policy: u32, allow_save_ack: bool) -> bool {
+    allow_sks != SAVE_ACK_J40_LEVEL || (allow_save_ack && policy == SAVE_POLICY_ACK_LINUX)
+}
 
 /// Decision taken when a SAVE request (TYPE 0x01 / 0x06) arrives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,20 +124,20 @@ pub const fn save_action(allow_save_ack: bool, policy: u32, deferred: u32) -> Sa
 }
 
 /// Probe-time check of `xart_save_policy`: 0 always; 1 only with `allow_sks=25`, `27` (J36), `28` (J37), `29` (J38) or `30` (J39) and `allow_xart_save_ack=0`; 2 only
-/// with `allow_sks=25` and `allow_xart_save_ack=1`.
+/// with `allow_sks=25` or `31` (J40) and `allow_xart_save_ack=1`.
 pub const fn save_policy_ok(policy: u32, allow_sks: u32, allow_save_ack: bool) -> bool {
     match policy {
         SAVE_POLICY_HALT => true,
         SAVE_POLICY_DEFER => (allow_sks == SAVE_DEFER_SKS_LEVEL || allow_sks == SAVE_DEFER_J36_LEVEL || allow_sks == SAVE_DEFER_J37_LEVEL || allow_sks == SAVE_DEFER_J38_LEVEL || allow_sks == SAVE_DEFER_J39_LEVEL) && !allow_save_ack,
-        SAVE_POLICY_ACK_LINUX => allow_sks == SAVE_DEFER_SKS_LEVEL && allow_save_ack,
+        SAVE_POLICY_ACK_LINUX => (allow_sks == SAVE_DEFER_SKS_LEVEL || allow_sks == SAVE_ACK_J40_LEVEL) && allow_save_ack,
         _ => false,
     }
 }
 
-/// Probe-time check of `allow_xart_save_ack` at `allow_sks=25`: acknowledging a SAVE at that level needs the explicit
+/// Probe-time check of `allow_xart_save_ack` at `allow_sks=25` (and 31, J40): acknowledging a SAVE at that level needs the explicit
 /// `xart_save_policy=2`. Other levels are not concerned (true).
 pub const fn sks25_save_ack_ok(policy: u32, allow_sks: u32, allow_save_ack: bool) -> bool {
-    allow_sks != SAVE_DEFER_SKS_LEVEL || !allow_save_ack || policy == SAVE_POLICY_ACK_LINUX
+    (allow_sks != SAVE_DEFER_SKS_LEVEL && allow_sks != SAVE_ACK_J40_LEVEL) || !allow_save_ack || policy == SAVE_POLICY_ACK_LINUX
 }
 
 /// ACK window of `xart_save_policy=2`: a SAVE may be handed to the daemon (hence acknowledged) only once the SEP has
@@ -284,6 +319,8 @@ mod tests {
         // J38: same rule at allow_sks=29 ; J39 at 30 ; nothing above
         assert!(save_policy_ok(1, 29, false) && !save_policy_ok(1, 29, true) && !save_policy_ok(2, 29, true));
         assert!(save_policy_ok(1, 30, false) && !save_policy_ok(1, 30, true) && !save_policy_ok(2, 30, true) && !save_policy_ok(1, 31, false));
+        // J40 (31): policy 2 with the ack only; never deferred, never above 31
+        assert!(save_policy_ok(2, 31, true) && !save_policy_ok(2, 31, false) && !save_policy_ok(1, 31, true) && !save_policy_ok(2, 32, true));
         // policy 2 = acknowledge (Linux epoch): only allow_sks=25 WITH the ack parameter
         assert!(save_policy_ok(2, 25, true));
         assert!(!save_policy_ok(2, 25, false) && !save_policy_ok(2, 24, true) && !save_policy_ok(2, 0, true));
@@ -301,6 +338,25 @@ mod tests {
         assert_eq!(declen(&save), 0x359);
         assert!(check_reply(&save, &rp(0, 0, 0x4b19_0100), &[], false).is_err());
     }
+    #[test]
+    fn j40_ack_window_and_budget() {
+        // level 31 requires save_ack=1 + policy 2; other levels untouched
+        assert!(j40_save_params_ok(31, 2, true));
+        assert!(!j40_save_params_ok(31, 2, false) && !j40_save_params_ok(31, 1, false) && !j40_save_params_ok(31, 0, true) && !j40_save_params_ok(31, 1, true));
+        assert!(j40_save_params_ok(30, 1, false) && j40_save_params_ok(25, 2, true) && j40_save_params_ok(0, 0, false));
+        assert!(sks25_save_ack_ok(2, 31, true) && !sks25_save_ack_ok(0, 31, true) && !sks25_save_ack_ok(1, 31, true));
+        // window closed = halt whatever the count; open = queue up to the budget, then halt
+        assert_eq!(j40_save_admit(false, 0), J40Save::HaltEarly);
+        assert_eq!(j40_save_admit(false, J40_MAX_SAVES), J40Save::HaltEarly);
+        for n in 0..J40_MAX_SAVES {
+            assert_eq!(j40_save_admit(true, n), J40Save::Queue);
+        }
+        assert_eq!(j40_save_admit(true, J40_MAX_SAVES), J40Save::HaltBudget);
+        assert_eq!(j40_save_admit(true, u32::MAX), J40Save::HaltBudget);
+        // the J40 budget stays below the historic daemon cap (sepd's 48 remains a second guard)
+        assert!(J40_MAX_SAVES < MAX_SAVES);
+    }
+
     #[test]
     fn record_roundtrip() {
         let h = RecHdr { seq: 7, w: rq(OP_SAVE_XART, 0x7f, 0x100), len: 3 };
