@@ -34,8 +34,10 @@
 
 ## Passage sur le PC (décision 2026-12-21)
 - Le dev (code, agents, docs) passe sur le PC ; le Mac (ALARM) reste la machine de test.
-- Build et runs restent SUR LE MAC (arbre asahi 7.3.7 + toolchain exacte là-bas) : clone sur le PC, push avant test,
-  `git pull` puis build sur le Mac via SSH.
+- **Compilation croisée sur le PC** (Albert, 2026-12-21) : `tools/cross_build.sh [commit]` compile et teste tout en ~5 s,
+  sortie `~/kbuild/out/<commit>/`. Validé : mk27 recompilé ici = `.text` identique à l'octet à celui du Mac. Les sha
+  diffèrent (chemins rustup), donc à reporter dans les scripts `pending/`. Seuls les runs restent sur le Mac.
+- Runs en attente : `docs/file_attente_mac.md`. Tickets : `docs/tickets.md`.
 - `tools/linux_ssh.sh` vise encore l'ancien Linux jetable (10.0.200.4) : à repointer vers ALARM (adresse à donner par
   Albert ; utilisateur root ou albert + sudo — décision d'Albert). Mémoire auto : elle vit dans ~/.claude du Mac ;
   à recopier sur le PC (voir consignes données à Albert).

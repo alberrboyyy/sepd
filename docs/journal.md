@@ -5498,3 +5498,16 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
   `match_uid()` côté noyau ; tests sepd verts (3+7+4+6). Aucun changement de code.
 - RESTE À PROUVER : que ces fichiers se rechargent après un reboot. C'est J42b (`pending/sepd_go.sh`), jamais joué. Tant qu'il n'a
   pas matché, « Touch ID natif persistant » reste une hypothèse.
+
+## 2026-12-21 (nuit) — Compilation croisée PC → ALARM opérationnelle ; fenêtre dangereuse à l'arrêt de sepd (agent principal, PC, Opus 5.6)
+- Outil : `tools/cross_build.sh`. Arbre 7.3.7 et config repris d'une sauvegarde du Mac, rustc 1.99.1 et bindgen 0.73.2 identiques à
+  ceux du noyau, GCC 16.2.0 au lieu de 16.1.1.
+- VU : commit 58a46e6 (mk27) recompilé ici et comparé au `.ko` 4f3ea8fa fait sur le Mac : `.text`, `.data`, `.init.text`, `.modinfo`,
+  `this_module` et symboles importés identiques ; `.rodata` 8 o plus court, chemins rustup d'une lettre de moins, seule
+  différence de chaînes. Les deux `.dtbo` ont les sha de référence. Aucun binaire croisé n'a encore tourné sur le Mac.
+- VU (code) : `sepd` ne traite ni SIGTERM ni SIGINT. S'il meurt entre l'ACK d'un SAVE et `commit`, le nouveau contenu reste dans
+  `<fichier>.next` mais le démarrage suivant sert l'ancien une fois (`Epoch::open`), alors que le SEP a avancé. `common_checks` ne
+  refuse pas ce cas. Jamais observé. Garde ajoutée à `pending/sepd_go.sh` (refus si « SAVE NOT FINISHED »), consigne Ctrl-C dans la file.
+- Livré par des sous-agents, rien joué sur matériel : service au boot (`sepd.service`, `sepd-boot.sh`,
+  `pending/install_sepd_service.sh`, à relire), `docs/passcode_reel_plan.md` (recommande un secret aléatoire et non dérivé de LUKS,
+  décision d'Albert), ETAT/TODO/INDEX réécrits.
