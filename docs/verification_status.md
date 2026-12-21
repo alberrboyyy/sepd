@@ -1,14 +1,24 @@
-# Statut de vérification des messages et champs (2026-11-08, sceptique)
+# Statut de vérification des messages et champs (ouvert le 2026-11-08, revu le 2026-12-21, sceptique)
 
 Règle (CLAUDE.md) : `vérifié` = expérience dédiée + prédiction écrite AVANT + reproductible. Lecture de kext seule, ou
-recoupement d'un motif déjà connu avant la lecture, = `hypothèse`. `vérifié` porte sur **ce que macOS émet / ce que le SEP
-renvoie à macOS** : aucune écriture vers le SEP n'a jamais été faite, donc « le SEP exige X » n'est vérifié nulle part.
-Seules les lignes marquées `vérifié` sont utilisables par le driver. Depuis 2026-11-09 (CLAUDE.md « Qui décide quoi »), le
-sceptique tranche lui-même : plus de « vérifié (proposé) ».
-**Sens de `vérifié`** : « macOS fait / reçoit exactement cela, de façon reproductible sur des captures distinctes ». Cela
-ne veut PAS dire « le SEP l'exige » ni « le SEP acceptera un autre hôte » : aucune écriture n'a jamais été faite, donc l'exigence
-n'est testée nulle part. Le contenu chiffré/opaque reste hors de portée de toute vérification.
+recoupement d'un motif déjà connu avant la lecture, = `hypothèse`. Seules les lignes marquées `vérifié` sont utilisables par le
+driver. Depuis 2026-11-09 (CLAUDE.md « Qui décide quoi »), le sceptique tranche lui-même : plus de « vérifié (proposé) ».
+
+**Trois sens à ne pas confondre** (corrigé le 2026-12-21 : l'ancien en-tête affirmait qu'aucune écriture SEP n'avait jamais été
+faite ; c'est faux depuis novembre 2026) :
+1. `vérifié (macOS)` : macOS émet / reçoit exactement cela, sur des captures distinctes. C'est le sens de toute la table du
+   2026-11-08 ci-dessous.
+2. `vérifié (natif, accepte)` : notre hôte Linux envoie cela et le SEP l'accepte, ou rend cela, de façon répétée. Sections du
+   2026-11-22, du 2026-11-23 et surtout du **2026-12-21 en fin de fichier, qui fait foi pour l'état actuel**.
+3. « le SEP **exige** X » : demande en plus un témoin SANS X qui échoue, rien d'autre ne changeant. C'est rare ; écrit en toutes
+   lettres quand c'est établi. Une séquence complète qui marche ne prouve l'exigence d'aucun de ses pas.
+
+Le contenu chiffré/opaque reste hors de portée de toute vérification.
 Traces : C1 boot, C3 touchid, C5-C9 OOL, C11 doigt tranchant, C12 boot-ho. Source : T = trace, K = kext, P = public (Asahi/m1n1).
+
+> **Lecture de la table du 2026-11-08** : sa colonne « Manque » dit souvent « écriture » ou « aucune écriture possible ». Ces
+> mentions datent d'avant la route native et sont conservées comme archive. Le renvoi ligne par ligne vers la preuve native est
+> au §D de la section du 2026-12-21.
 
 Prédictions écrites avant : K1c/K2/K4/K5/K6/K7 (hypotheses.md « Confrontation », avant comptage, mais motifs connus de
 l'analyste ; le sceptique le note lui-même), HO (journal C12 : prédiction sha avant capture, exacte), HE (table C10).
@@ -78,8 +88,9 @@ l'init (A) est écriture SEP/Albert ; B (init SBIO) = `vérifié` pour l'**ordre
 **verdict** `vérifié` ; D2 (keybag/SKS 0x12 + lockState) = non vérifié et bloquant probable ; D3/D4/D5 (0x5b, 0x6d, 0x71)
 rejouables : 0x6d `vérifié` (HO), 0x5b fixe mais hypothèse, 0x71 hypothèse ; 0x06 (params 0xa7) hypothèse. Aucun élément ne
 prouve qu'un hôte non macOS soit accepté par le SEP : ce n'est vérifiable que par une écriture (pending/).
+> **Périmé (2026-12-21)** : un hôte Linux est accepté, du boot SEPOS au match. Voir la section du 2026-12-21, §A.
 
-## (2) Les 3 expériences les plus rentables
+## (2) Les 3 expériences les plus rentables (état du 2026-11-08, périmé ; liste actuelle : hypotheses.md, revue J42)
 1. **Sans hardware (coût ~0)** : script d'analyse sur traces existantes, avec prédictions écrites avant : (a) `+0x14` des 29 0x09 (= 0 attendu) ;
    (b) 0x54 d'init de C12 = 0x21 du dernier succès C11 (hors 0x06-0x2d) ; (c) tailles 40/0x40/0x10 des charges 0x15/0x16/0x42/0x18/0x17
    sur C5-C12 ; (d) FD TYPE 1 → T4/T5 sur les 12 EP de C6..C12. Fait passer ~5 lignes (HI/chaîne 0x21, FD, +0x14, 0x15/0x16).
@@ -180,3 +191,79 @@ prouve qu'un hôte non macOS soit accepté par le SEP : ce n'est vérifiable que
 
 - **Ce que ça change** : la ligne « `> 0x12 TAG 0x2f/0x41/0x18` » et le verdict J21/J22 « enrôlement keystore-directe muré par passcode/ACM » sont **renversés**. Le `kc_wrap` keyclass 7 (unique écriture de secret keystore de l'enrôlement macOS, `sks_keybag_unlock.md` §10.2) est accepté **sans** `change_secret`/`verify_secret`/credential ACM, et son scellé est **relisable octet-près** (round-trip kc_unwrap, J25). Les `change_secret` −13 / `verify_secret` −5 (J21/J22) **n'étaient pas sur la route de l'enrôlement** (§9/§10). Détail octet-près : `sks_keybag_unlock.md` §11 (kc_wrap) et §12 (round-trip kc_unwrap).
 - **Pas `vérifié`** (règle en tête) : kc_wrap à **n=2** (J24 + J25) et round-trip kc_unwrap à **n=1** restent des **VU matériel** forts, pas des `vérifié` (le sceptique tranche). **Ce qui manque pour un vrai Touch ID** : (1) **vrai gabarit capteur** (sbio `commandStartEnroll` 0x03, session doigt) à la place des 32 o constants 0x5a ; (2) **réutilisation au MATCH**.
+- **Arbitrage du sceptique (2026-12-21)** : kc_wrap keyclass 7 → `vérifié (natif, accepte)` : n=2, et l'acceptation était
+  annoncée avant J25 (en-tête de `pending/j25_native_enroll_roundtrip.sh`). kc_unwrap relisible → reste `hypothèse`, n=1. Les deux
+  « ce qui manque » ci-dessus sont sans objet : l'enrôlement J41/J42 aboutit sans kc_wrap émis par l'AP, donc cette voie n'est
+  **pas requise** pour Touch ID.
+
+## Mise à jour 2026-12-21 (sceptique) — route native, de mk24 (2026-12-20) à J42b n° 3
+
+**Origine des preuves.** `[PC]` = `kernel.log` présent dans `logs/` du PC et relu pour cette revue (mk24 à mk29). `[indirect]` = le log
+brut est sur le Mac, non relu : je m'appuie sur le journal, lui-même tiré de sorties collées ou de relevés d'agents (tous les mk30,
+J35 à J41, J42a, J42b). Un `vérifié` marqué `[indirect]` repose sur l'exactitude de ces relevés.
+**Antériorité des prédictions.** Attestée par l'ordre du journal, les documents « préparé, jamais lancé » et les en-têtes de `pending/`.
+Le reflog du PC ne la prouve pas pour mk/J35-J41 : ces commits, faits sur le Mac, sont arrivés d'un bloc.
+
+### A. Ce qui passe `vérifié (natif, accepte)`
+
+| Affirmation, et rien de plus | Preuve (journal, logs, n) | Prédiction avant | Ce que cela ne dit pas |
+|---|---|---|---|
+| Le SEP rend un match **uid 501** à Linux, sans jeton ACM, sur la catacombe macOS importée | mk27 01:41 et 02:03, mk28 (3/3), mk29 (2) `[PC]` ; mk30 04:06 (13), 04:22 (3) `[indirect]`. Au moins 6 boots | en-tête mk27, issues i à iv ; mk28, mk29 : en-têtes | Rien sur un autre firmware. Voie abandonnée depuis J42a |
+| Le **jeton ACM n'est pas exigé** pour un match (seule exigence réfutée nettement) | mêmes runs + J41, J42b : `0x06` sans jeton, verdict positif | `hypotheses.md` Route B (2026-12-11) | Ne vaut pas pour l'enrôlement (ligne `0x8c`) |
+| `0x71` (HRLB) fait passer le lockState 501 de 0x0055 à 0x0011 ; le `0x32` n'y est pour rien | mk24 00:03 et 00:17 (2e sans `0x32`), mk29 `[PC]` ; mk25 : T1 = 0x55 après `0x32`, avant `0x71` | scripts mk24 | Ne dit pas que le match exige `0x71` |
+| La chaîne de login keybag de macOS (`0x03 0x0d 0x05 0x04 0x18`) se rejoue : 5/5 PARAM 0, lockState 0x0228 | mk25, mk26, mk27 ×3, mk28, mk29 `[PC]` ; mk30 `[indirect]` | en-tête mk25 | Aucune preuve de mot de passe n'est demandée : c'est aussi une faiblesse |
+| Les SAVE xART de l'époque Linux sont acceptés et **se chaînent de boot en boot** | mk27 → mk30, J40 → J42b n° 3 ; rangs 217-227 puis 228-236 sans trou `[indirect]` | `besoins_avant_ack.md` §2 ; file n° 3 | Arrêt au milieu d'une passe, coupure de courant, plus de 37 SAVE par boot : non testés |
+| Un keybag créé en natif reconnaît **son** passcode (`verify_secret` 0x7c, PARAM 0) | J35 14:45, puis reprise dans J37-J42a `[indirect]` ; témoin J22 : autre secret → −5 | `native_keybag_passcode.md` §5 | Un seul passcode, 6 octets. Le témoin J22 date d'un autre run et d'une autre forme (0x8c) |
+| `0x8c` avec un credential issu de scrd natif est accepté | J38, J39, J40, J41, J42a n° 2, n° 3 `[indirect]` ; témoins J36 et J37 → −1 | §5 des documents `gate_j36` à `gate_j38` | Quel pas scrd est nécessaire (§C) |
+| `0x03 commandStartEnroll` est accepté sans macOS | J40, J41, J42a n° 2, n° 3 : n=4 `[indirect]` | `gate_j40` §5 | Ce que le SEP exige au minimum (§C) |
+| Enrôlement complet en natif : 7 poses, « complete », uid 1000 | J41, J42a n° 2, n° 3 : n=3 `[indirect]` | `native_enroll_j41.md` §3, §8 | Même personne, même uid ; « 7 poses » n'est pas une constante du SEP |
+| Les 13 pas de finalisation sont acceptés, les LTFC uid 1000 et système sont rendus | J42a n° 2, n° 3 : 13/13, n=2 `[indirect]` | `native_enroll_j42.md` §2.1, §7 | Aucun pas omis, donc aucun prouvé nécessaire. **La prédiction sur les SAVE était fausse** (§B) |
+| **Un enrôlement natif se recharge après reboot depuis les fichiers Linux et matche uid 1000** | J42b n° 1 (boot 22:18) et n° 3 (boot 22:42) : 2 boots sur 2 ; 6 matchs pour 6 `0x09` du bon doigt `[indirect]` | `native_enroll_j42.md` §7 dernière ligne ; en-tête `sepd_go.sh` | Un seul enrôlement, un seul doigt, une seule personne. 6/6 = taux de succès d'au moins 61 % (borne à 95 %), pas 100 % |
+| Le HRLB rendu par une session est accepté au `0x71` du boot suivant, en 0x69 o (501) comme en 0x7e o (1000) | mk27 → mk28 → mk29 `[PC]` ; J42a → J42b n° 1 → n° 3 `[indirect]` | sous-hypothèse de H-ACK | HRLB ancien, absent ou en retard d'un SAVE : non testé |
+
+### B. Prédictions : ratées, retouchées, ou écrites après coup
+
+1. **SAVE de J42a : prédiction ratée, et l'accord affiché est trompeur.** `native_enroll_j42.md` §2.2 et `pending/j42_enroll.sh`
+   annonçaient 8 SAVE (3 login + 2 au `0x6c(−1)` + 2 au `0x37(−1)` + 1 au `0x70`). La 1re ligne du §7 dit « 5 SAVE » : elle ne comptait
+   que la finalisation (2+2+1), et elle est d'origine : présente dans le commit 034dcd0 de 20:13, avant le 1er run J42a. Observé : 5 au total, dont **2** en
+   finalisation. Le « 5 = 5 » est une coïncidence. Seul « 3 login + 2 au `0x37(−1)` » du run n° 3 répète le n° 2.
+2. **HRLB : 0x69 attendu, 0x7e rendu** (J42a n° 2). La liste {0x69, 0x7e} est une correction après coup, confirmée ensuite (n° 3, J42b).
+3. **Refus uid 501 (mk27 01:54) : étiqueté après coup.** Le journal hésitait entre plusieurs causes ; « autre doigt » a été déclaré vers
+   02:05, après lecture du verdict. Ce n'est pas une contre-épreuve prédite.
+4. **Refus uid 1000 (J42b, passe 3) : annoncé avant** (journal 22:35, file n° 2 ; commit cfea802 à 22:37:16, antérieur au résultat 37abd45).
+5. **Encarts « Résultat » du §7 de J42** : écrits après, datés, honnêtes. Ils ne comptent pas comme prédictions.
+6. **SAVE de J40** : 1 attendu, 3 observés. Le verdict principal (`0x03` débloqué) était, lui, prédit.
+
+### C. Ce qui reste `hypothèse`
+
+| Affirmation | État | Pourquoi, et ce qui manque |
+|---|---|---|
+| Le SEP refuse un doigt non enrôlé (uid 1000) | VU n=1 `[indirect]`, prédit | Avec n=1, un taux de faux accept de 95 % reste compatible au seuil usuel. Il faut n ≥ 10 et plusieurs doigts |
+| Idem uid 501 | VU n=1 `[PC]`, étiqueté après ; +1 refus mk30 de cause non notée | Voie abandonnée : à laisser |
+| `sepd enroll` complet jusqu'au MANIFEST | VU n=1 (J42a n° 3) `[indirect]` | 2e enrôlement complet, à faire seulement quand le vrai passcode l'imposera |
+| Le `0x09` **exige** l'ACK des SAVE | fort : mk26 (sans ACK) muet 6 s, mk27 (avec) verdict en 2 s au plus, puis tous les runs | Témoin négatif n=1. Bloqué par son propre SAVE (E1) ou par le fil xART entier (E2) : non séparé. Sans effet pratique |
+| Le `0x03` **attend** l'ACK des SAVE | J39 muet, J40 accepté `[indirect]` | Même réserve, témoin n=1 |
+| Le code 1 du `0x09` vient du bit 0x0200 absent | code 1 sans la chaîne de login (mk24 ×2), verdict avec | Établi pour **la chaîne** ; le bit n'en est que le témoin, il n'a jamais été changé seul |
+| Le code 1 du `0x03` vient de la catacombe système non initialisée | J38 (code 1) → J39 (`0x2d`, plus de code 1) `[indirect]` | Témoin n=1 ; `0x2d` accepté et utile, exclusivité non montrée |
+| Le −1 du `0x8c` vient d'un contexte non externalisé | J37 → J38 `[indirect]` | J38 a changé **deux** choses : VerifyPolicy et Externalize |
+| Rôle de la catacombe système (`0x6d(−1)`), du HRLB, des SAVE au `0x37(−1)` | jamais omis en natif rechargé | hypotheses.md, revue J42, D3 à D5 |
+| SEPOS natif = 13.5 | DÉDUIT | Indices contraires et documents contradictoires : revue J42, D6 |
+| kc_unwrap relisible | VU n=1 (J25) | Sans usage : ne pas rejouer |
+| Compteur de refus non nul à travers un reboot ; arrêt propre de `sepd` ; binaires j43 ; sudo / hyprlock uid 1000 ; autre passcode | jamais joué, ou non relevé | Revue J42, expériences |
+
+### D. Renvoi des lignes de la table du 2026-11-08 vers la preuve native
+
+| Ligne ancienne | Statut au 2026-12-21 |
+|---|---|
+| Découpage mot, FF (boot ROM), FE (shmem), CNTL `0x04/0x02/0x05/0x03` et ack | `vérifié (natif, accepte)` : chaque boot natif du 2026-11-22 à J42b s'en sert. A = AP→SEP et B = SEP→AP : idem |
+| « Le SEP exige ce format » (mot GT, en-tête OOL) | Accepté, **exigence non testée** (aucun mot malformé envoyé volontairement) |
+| Init sbio 57 commandes, `0x15/0x16/0x42/0x18/0x17`, `0x5b`, `0x5f` | Séquence acceptée en natif (2 passes capteur, n > 10). Ordre et nécessité de chaque pas : `hypothèse` |
+| `0x65`, `0x06`, `0x07`, `0x28` | Acceptés en natif ; `0x07` sépare image exploitable et image refusée (mk29 P3, J42b n° 3 passe 2). Forcer `0x09` après une image refusée → code 0x191 (n=2) |
+| `0x09` verdict | uid = match, `0xffffffff` = pas de match : tient en natif. « Refus d'autorisation » non exclu pour `0xffffffff` |
+| `0x6c` / `0x6d` | Aller-retour natif `vérifié` (§A). Refus d'un `0x6d` incohérent : VU en décembre sur catacombes macOS (TAG 0xff), règle exacte `hypothèse` |
+| `0x70` / `0x71` HRLB | Aller-retour natif `vérifié` (§A). Sens du contenu : inconnu |
+| `0x1f`, `0x21`, `0x25`, `0x27` | **Non requis dans la passe** : les nôtres ne les émettent pas et le match aboutit (le `0x1f` de l'init, lui, est émis). `0x22`, `0x0b` : émis, nécessité inconnue |
+| lockState `<01/xx` | `DATA = uid` tient pour 1000 aussi. Sens de chaque bit : `hypothèse` |
+| `DATA = 0x1f5` = uid 501, « uid général » | Confirmé : 1000 (natif) et 502 (ENR) apparaissent au même endroit |
+| SKS `0x12` « format inconnu, pas d'écriture » | Périmé : en-tête IPC v2 joué en natif, toutes les commandes de la chaîne acceptées |
+| xART-CHAIN « rejeu non testé » ; D2 « question décisive non testée » | Périmés : la route native ne rejoue pas, elle scelle sa propre époque ; D2 tranché par mk24 à mk27 |

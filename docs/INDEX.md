@@ -24,8 +24,8 @@ question tranchée depuis ; gardé pour les détails de protocole) · **historiq
 | `tickets.md` | Tickets GitHub à créer | à jour, provisoire |
 | `handoff.md` | Reprise de session ; seul le bloc du haut est courant | à jour (haut), historique (reste) |
 | `journal.md` | Chronologie de toutes les observations | référence, fait foi |
-| `hypotheses.md` | Hypothèses, revues du sceptique, expériences | référence ; ne couvre pas J35 à J42 |
-| `verification_status.md` | Ce qui est `vérifié` ou `hypothèse`, avec preuve | référence, en retard : s'arrête au 2026-12-07 |
+| `hypotheses.md` | Hypothèses, revues du sceptique, expériences | référence, à jour au 2026-12-21 |
+| `verification_status.md` | Ce qui est `vérifié` ou `hypothèse`, avec preuve | référence, à jour au 2026-12-21 |
 
 ## Enrôlement natif, uid 1000
 

@@ -233,7 +233,7 @@ réponses fragmentées (SEP_NATIVE.md : copie de chaque fragment B dans un tampo
    viennent de la même install macOS 13.5, mais C11 date du 2026-11-08 et le `.gl` a été lu le 2026-12-09 ; si un
    enrôlement/suppression a eu lieu entre-temps, les époques divergeraient. **À trancher** : comparer l'uid/les
    compteurs, et ne servir que des époques co-datées. Non tranchable en lecture seule au-delà de l'uid.
-2. **Le SEP natif (firmware 13.7.8) accepte-t-il une catacombe 13.5 ?** J30 a prouvé qu'il accepte l'**xART** 13.5 ;
+2. (Version du firmware natif : documents contradictoires, 13.5 selon J39 à J42 ; non tranché.) **Le SEP natif (firmware 13.7.8) accepte-t-il une catacombe 13.5 ?** J30 a prouvé qu'il accepte l'**xART** 13.5 ;
    l'acceptation de la **catacombe** 13.5 associée reste **à tester** (écriture EP 0x08 `0x6d` = classe neuve → go
    Albert). Risque : refus d'import (version de conteneur, +0x04=0x0a) ou keybag non liable.
 3. **Ordre/sélection d'import** (petit uid=-1 puis gros) : VU sur 5 boots, mais un seul uid utilisateur testé par

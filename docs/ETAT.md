@@ -8,13 +8,13 @@ J42b, 2 démarrages sur 2, 6 matchs sur 6 poses exploitables du bon doigt, 1 aut
 
 ## Ce qui est acquis
 
-« n » = nombre de runs. VU = observé sur le matériel. « Vérifié » reprend le verdict du journal ; `verification_status.md`
-n'a pas encore été mis à jour pour ces lignes.
+« n » = nombre de runs. VU = observé sur le matériel. Le statut fin de chaque ligne, et ce qui manque
+pour `vérifié`, est dans `verification_status.md`, section du 2026-12-21.
 
 | Fait | Essais | Statut |
 |---|---|---|
 | Match natif du doigt enrôlé sous macOS, uid 501, sans jeton ACM | 01:41 et 02:03, puis mk28 (3 passes), mk29 (2), mk30 | vérifié |
-| Un doigt non enrôlé est refusé, uid 501 | n=1 volontaire (01:54) | vérifié, n=1 |
+| Un doigt non enrôlé est refusé, uid 501 | n=1 (01:54), doigt déclaré après lecture du verdict | VU |
 | `sepd serve` + `sepctl verify`, uid 501 | matchs aux runs mk30 n°4, 5 et 6 ; 20 passes dans un même boot | VU |
 | sudo par `pam_exec`, puis hyprlock par le shim fprintd, uid 501 | un run chacun (mk30 n°4 et n°6) | VU |
 | Keybag natif créé avec un passcode, passcode reconnu par le SEP | J35, puis repris par J37 à J42a | VU |

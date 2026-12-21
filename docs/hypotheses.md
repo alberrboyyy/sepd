@@ -120,6 +120,9 @@ ces 4 inconnues ne sont pas levées, le −5 résiduel reste ininterprétable. D
 > **accepte** l'unique écriture de secret keystore de l'enrôlement (kc_wrap keyclass 7, §10.2) sur NOTRE keybag system
 > natif, **déverrouillé sans credential**, **sans passcode ni ACM**. Détail octet-près : `sks_keybag_unlock.md` §11.
 
+- **CLOSE le 2026-12-21 (sceptique)** : kc_wrap accepté = `vérifié` (J24 + J25, n=2, annoncé avant J25) ; kc_unwrap relisible = n=1,
+  `hypothèse`. La thèse « c'est la voie de l'enrôlement » est **dépassée** : J41/J42 enrôlent sans kc_wrap émis par l'AP, et c'est
+  bien un credential (`0x8c` + scrd) qui a ouvert le `0x03`.
 - Statut : **VU n=1 (matériel)** — PAS `vérifié` (pas de prédiction écrite avant, pas de n=2 ni de round-trip).
 - Fondé sur : `logs/20261207-163646_j24-native-enroll-kcwrap/kernel.log` + `sks_kc_wrap_request.bin` /
   `sks_kc_wrap_outcome.bin` / `store.txt` ; run raté n=0 (getcap EINVAL, niveau 15 non routé dans `write_iter`) :
@@ -304,6 +307,8 @@ l'ESSAI B (`traces/20261112-215313_xart_replay/follow_B/`, diff octet par octet)
   au SAVE après 4 restaurations. **Notée, pas exigée** ; à faire si l'observation ne tranche pas A/B.
 
 ## HV3 (maintenue) — « sbio annoncé » ≠ « sbio fonctionnel » ; sks (0x12) absent = état probablement incomplet
+- **CLOSE le 2026-12-21 (sceptique), sans objet** : en route native, sks et sbio sont annoncés ET utilisés (chaîne keybag 5/5, matchs ;
+  `verification_status.md`, 2026-12-21 §A). Le texte ci-dessous vaut pour la voie C (rejeu), abandonnée.
 - Statut : **ouverte**.
 - VU : 11 endpoints annoncés, **sbio présent mais sks (0x12, trousseau) absent**. Dans les boots macOS, sks **est** annoncé, et un
   déverrouillage Touch ID réel (C1) s'accompagne de notifications **SKS** (`<12 -501`, déverrouillage du keybag). Sans sks, même un
@@ -658,6 +663,9 @@ backup.
 Comparaisons : `analysis/diff_traces.py` C3 vs C5, C3 vs C4, C2a vs C2b.
 
 ## Q0 — Question de sortie du jalon 1
+- **CLOSE le 2026-12-21 (sceptique) : NON.** Keybag, credential scrd, époque xART et gabarit ont été créés par Linux, et le match
+  uid 1000 aboutit après reboot (J41, J42a, J42b sur 2 boots ; relevé indirect). Réserve : l'époque xART servie
+  descend du store en production depuis mk27, issu de macOS ; un enrôlement sur une époque née vide n'a pas été joué.
 - Statut : ouverte
 - L'enrôlement et la vérification Touch ID dépendent-ils d'un état que seul macOS peut créer
   (keybags utilisateur, xART, credentials SCRD) ?
@@ -773,6 +781,9 @@ Réserves communes à HA..HD :
   fenêtres `idle*` et dans C2.
 
 ## HD (Q0) — Touch ID dépend d'un état créé par le login mot de passe via SKS (0x12)
+- **CLOSE le 2026-12-21 (sceptique) : confirmée côté SEP** (issue iii). Sans la chaîne keybag EP 0x12, `0x09` rend le code 1 (mk24 ×2) ;
+  avec elle et l'ACK des SAVE, il rend un verdict (mk27 à mk29, logs relus). L'alternative 1 (politique macOS seule) est réfutée.
+  Nuance : l'état requis est le keybag ouvert, pas la preuve d'un mot de passe (la chaîne uid 501 se rejoue sans secret).
 - Statut : ouverte
 - Fondée sur : C1. Avant t≈974, beaucoup de réponses SKS ont PARAM=0xfd et DATA=0 (ex. l.593-633) ; à partir de
   t≈974.6 (l.685-719) elles ont PARAM=0x00 et DATA non nul, avec deux messages SKS spontanés (l.639-641, l.697) et
@@ -1375,6 +1386,10 @@ Le présent texte ne change aucun statut dans `docs/messages.md` : il **propose*
 3. **EXPÉRIENCE HUMAINE K-E1** (≤ 4 min) : invites Touch ID en session ouverte + trois types de déverrouillage (K1).
 
 ## SKS-1 — Le SEP refuse-t-il 0x09 tant que le trousseau n'est pas validé ? (2026-11-08, Claude, source: kext = noms de symboles seulement)
+> **CLOSE le 2026-12-21 (sceptique) : OUI, le SEP refuse lui-même.** `0x09` envoyé par Linux avec le lockState 501 à 0x0015 (run match #8)
+> puis à 0x0011 (mk24 ×2) → TAG 0xff code 1 ; après la chaîne keybag (0x0228) → verdict (mk27 à mk29). « macOS s'abstient » n'est donc
+> pas l'explication suffisante. Non établi : que le bit 0x0200 soit la cause, plutôt que le témoin, de l'ouverture.
+
 Aucun désassemblage fait : lecture de `analysis/out/sks_symbols.txt` (396 noms) recoupée avec messages.md §SKS et kext_sepmanager.md §6.
 - VU (traces) : chemin doigt = **aucune requête AP→0x12** avant le succès ; le SEP émet seul `< 0x12 TAG=0x00 DATA=-501` pendant le 0x09 puis macOS publie UNLOCKED. Chemin mot de passe = `> 0x12 TAG 0x41` puis `0x18`. lockState (0x0015 au boot, 0x0228 après code) est une notification **SEP→AP** (`<01`).
 - Noms (source: kext) : `AppleKeyStore::sep_deliver_msg`, `change_lock_state`, `unlock_the_device`, `verify_password`, `device_state_transition`, `get_device_state`, `notify_change_device_state`, `ep_check_policy`, `IOSEPBiometricService::finalizeSKSStateHandling`. Côté AP, le keystore ne fait que relayer/mettre en cache l'état annoncé par le SEP ; aucun nom ne suggère un « jeton bio » envoyé par l'AP pour autoriser un match.
@@ -1475,6 +1490,9 @@ justifiée par prudence (disque/trousseau), pas par cette causalité.
 
 ## (c) SKS-1 : « le blocage biométrique 0x0015 est probablement appliqué par le SEP »
 
+> **CLOSE le 2026-12-21 (sceptique)** : lecture 2 confirmée (le SEP répond une erreur au `0x09`, code 1). Lecture 3 (match réussi mais
+> sans effet) réfutée : aucun verdict n'est rendu. Preuves : voir la clôture de SKS-1 plus haut.
+
 **Vu** : 0x0015 est un état annoncé SEP→AP (`<01`) au boot ; chemin doigt = aucune requête AP→0x12 avant le succès ; le SEP émet seul `<12 -501` pendant 0x09.
 **Interprété** : « le SEP applique le blocage ». Ce que les données montrent vraiment : le SEP *connaît et annonce* l'état. Annoncer ≠ imposer.
 
@@ -1529,6 +1547,10 @@ Il y a un risque de confondre « jamais vu » et « interdit » : l'hypothèse n
 - Limite : scrutation à 20 ms, une impulsion plus courte est invisible.
 
 ## EXPÉRIENCE — E-ENROLL-START (J6) : le SEP accepte-t-il d'entrer en mode enrôlement SANS keybag ? (2026-11-22, agent driver ; source: kext + trace)
+- **CLOSE le 2026-12-21 (sceptique)** : le `0x03` à charge nulle est refusé, code 1 (J26). Avec keybag à passcode + `0x8c`, le code 1
+  persiste (J38) ; il disparaît avec l'init catacombe `0x2d` (J39) ; le `0x03` est accepté une fois les SAVE acquittés (J40, J41,
+  J42a ×2 : n=4, relevé indirect). La question d'origine, « sans keybag ? », n'a jamais été rejouée AVEC `0x2d` : l'exigence du keybag
+  et du credential pour le `0x03` reste donc `hypothèse`. Sans intérêt pratique, ne pas la jouer.
 - Statut : CODÉE (2026-11-22, variante « avec doigt » décidée par Albert) : `pending/j6a_enroll_start.sh`, noyau
   `allow_sbio_bio=1`, `sbiod --upto enroll-start`. JAMAIS LANCÉE ; 1er run = « go » d'Albert. Charge du 0x03 retenue :
   **68 octets à zéro** (pas `u32[0]=1` : le sens du bit 0 est inconnu). Protocole complet : `docs/j6_enroll_match_protocol.md`.
@@ -1563,6 +1585,8 @@ Il y a un risque de confondre « jamais vu » et « interdit » : l'hypothèse n
   5. Journaux : `/var/log/j5-<horodatage>/` (run.log, sbiod.log, kernel.log).
 
 ## EXPÉRIENCE HUMAINE — sonde d'enrôlement J18 (`pending/j18_enroll.sh`) — 2026-12-06, agent driver
+**CLOSE le 2026-12-21 (sceptique), remplacée par J36 à J41** : ne plus lancer. Le « mur » décrit ci-dessous (charges `0x06`/`0x28` inconnues)
+est tombé : 7 poses et « complete » en natif, n=3 (J41, J42a n° 2 et n° 3).
 Statut : PRÉPARÉE, JAMAIS LANCÉE. 1er run = « go » d'Albert **+ session humaine (doigt)**. Compatible skill
 `sep-session-humaine`. Noyau : `allow_sks=9 allow_sbio_relay=1 allow_sbio_params=3 allow_sbio_bio=1` (garde J18 levée) ;
 `sbiod run --upto enroll-start`.
@@ -1655,6 +1679,11 @@ J15/J16) à l'état **déverrouillé** depuis Linux, sans passer par `fv_unwrap_
 - À reprendre dans une session neuve, de préférence sous **Opus 4.8** (cf. mémoire `cyber-filter-by-model`).
 
 ## ⚠️ MISE À JOUR 2026-12-09 (soir) — l'expérience ci-dessous est LARGEMENT RÉPONDUE : enrôlement natif = NON token-less
+> **CLOSE le 2026-12-21 (sceptique).** À moitié juste. Le contexte passcode **natif** existe (scrd ContextCreate J37, VerifyPolicy et
+> Externalize J38) : la « voie NEUVE » demandée ci-dessous est trouvée, l'enrôlement natif aboutit (J41, J42a), sans rien de macOS. Le signal
+> décisif attendu (`TAG 0x02` puis `TAG 0x01` pour l'uid natif) a été VU en J41. L'enrôlement **sans aucun** credential reste non joué
+> depuis que `0x2d` est connu : « EXIGE » est donc `hypothèse`. La Route B n'est plus la voie retenue.
+
 Le reverse byte-confirmé de l'enrôlement (journal 2026-12-09) montre que l'ARM `0x03 commandStartEnroll` EXIGE un
 CredentialSet 16 o dans une session keystore passcode-validée (prérequis `verify_secret` EP 0x12). Appui matériel :
 J26 (0x03 nul → TAG 0xff code=1) + les 3 voies natives de contexte passcode refusées (J20 err94, J27/J28 -13, J29 -11).
@@ -1681,6 +1710,9 @@ une image de doigt vivante SANS jeton ACM — c.-à-d. si Touch ID natif marche 
 le mur du jeton ACM (D6/D2) est réel.
 
 ## H — Le SEP accepte un match token-less sur un gabarit macOS importé (catacombe uid 501)
+- **CLOSE le 2026-12-21 (sceptique) : CONFIRMÉE, `vérifié`.** mk27 01:41 et 02:03, mk28 3/3, mk29 2/2 (`kernel.log` relus), puis mk30 (relevé
+  indirect). Le jeton ACM n'est pas exigé. Le code 1 venait de la chaîne keybag 501 manquante, puis le silence des SAVE non acquittés.
+  La contre-épreuve « mauvais doigt » (mk27 01:54) est n=1 et étiquetée après coup.
 - Statut : **ouverte** (le crux unique de tout le projet). Penchant : « mur ACM PROBABLE (~70 %, reverse B) mais
   potentiellement contournable » — le match a un bypass kext (`commandStartMatch(NULL,0)`) que l'enrôlement `0x03`
   n'a pas, et kc_wrap keyclass 7 nous a déjà surpris en cédant token-less (`native-kcwrap-enroll-open`).
@@ -1732,6 +1764,14 @@ Sur l'état des pré-requis ci-dessus, dans le MÊME run (rien ne persiste, save
 ---
 
 # Revue sceptique — D2 bit2 (bio-lockout) vs liaison-gabarit : le mur « code 1 » (2026-12-12, agent sceptique)
+
+> **CLOSE le 2026-12-21 (sceptique). Ni (a) ni (b).**
+> - (a) bit2 : **réfutée comme cause suffisante**. mk24 00:03 et 00:17 lèvent le bit2 (0x55 → 0x11), le code 1 reste.
+> - (b) liaison-gabarit : **réfutée**. Le même gabarit importé matche dès que la chaîne keybag 501 est jouée et les SAVE acquittés (mk27).
+> - (c) compteur : réfutée par les mêmes matchs. (d) handle : réfutée, le handle constant donne des matchs.
+> - Cause retenue : keybag de l'uid non ouvert. Le témoin est le bit 0x0200 du lockState, présent dans 0x0228. Ma grille du 2026-12-12 ne
+>   prévoyait pas cette lecture : sa 1re ligne aurait conclu « liaison-gabarit », à tort.
+> - Les affirmations « aucun store servable » et « ne pas booter macOS avant » sont caduques : l'époque vit dans `/var/lib/sepd-epoch`.
 
 **Contexte.** `RUN match #8` (2026-12-11, `logs/20261211-143543_match-probe-L/`) a mené la passe token-less jusqu'au
 bord du verdict : image acceptée, `0x07 → +0x06=01 (imageForMatching)`, mais `0x09 → TAG 0xff, code SEP 1`
@@ -1995,6 +2035,10 @@ sans changer l'expérience elle-même :
 
 ## EXPÉRIENCE HUMAINE — CAPTURE HV bit2/media-key du boot macOS COURANT (post-DFU) (préparée 2026-12-19, c)
 
+> **CLOSE le 2026-12-21 (sceptique)** : capture faite le 2026-12-19 à 23:12. Le −11 venait d'un argument à 0 (@0x58), donc de notre trame, ni du
+> master ni du blob ; le `0x32` corrigé est accepté (mk27 l.537). Il ne lève pas le bit2 (mk25 : 0x55 après lui) et n'est pas requis pour
+> matcher (mk24 00:17, mk29). C'est le `0x71` qui lève le bit2.
+
 **But.** Trancher le `-11` de `unwrap_media_key` (0x32, mode 23, run 2026-12-19) : « mur du master »
 (objet scellé macOS invérifiable en session native) OU « mauvais blob » (on a injecté la media-key
 conteneur-level `tag 7` du media keybag en clair, pas la per-uid attendue). Le reverse (3 agents, 2026-12-19) a
@@ -2055,6 +2099,15 @@ m1n1 distinctes, bascule = domaine Albert.)
 
 ## H-ACK (2026-12-20, sceptique) — Le `0x09` rend un verdict dès que les SAVE xART sont acquittés (mk27)
 
+> **CLOSE le 2026-12-21 (sceptique) : CONFIRMÉE.** mk27 01:41 : 3 SAVE au login (857 / 127 / 857 o), `0x09`, SAVE USER 1138 o, ACK, verdict uid 501,
+> comme prédit au point 4 ; reproduit à 01:54, 02:03, mk28, mk29 (`kernel.log` relus), puis mk30, J41, J42b (relevé indirect).
+> - Le passage du délai de 6 s à 60 s entre mk26 et mk27 n'explique rien : le verdict tombe en 2 s au plus.
+> - E3 (jeton ACM exigé) : **réfutée**. E1 et E2 : **toujours non séparées**, sans effet pratique (acquitter tout dans l'ordre suffit).
+> - « Exige l'ACK » ne repose que sur un témoin négatif (mk26). Nuance J41 : les 2e et 3e `0x09` ont rendu un verdict sans aucun SAVE ; un
+>   SAVE par match n'est donc pas une règle.
+> - Sous-hypothèse HRLB : **oui**, le HRLB d'une session est accepté au `0x71` suivant (mk28, mk29, J42b ×2).
+> - Sous-hypothèse catacombe : **oui**, elle reste valable après avance des masters tant qu'aucun `0x37` n'est envoyé (mk28 à mk30 ; J42b n° 3).
+
 Détail, sources et session HV reportée : `docs/besoins_avant_ack.md`. Statut : `hypothèse`.
 
 1. **Autres explications du silence de mk26** : (E1) le `0x09` émet son propre SAVE USER-xART, bloqué derrière le SAVE
@@ -2073,3 +2126,79 @@ Détail, sources et session HV reportée : `docs/besoins_avant_ack.md`. Statut :
 Sous-hypothèses ouvertes pour le boot suivant : le HRLB d'avant match est-il encore accepté par `0x71` (INCONNU) ; la
 catacombe B_hv reste valable tant qu'aucun `0x37` n'est envoyé (DÉDUIT : `.cat` identique du 17/12 au 19/12 malgré
 l'avance des masters). Expérience : le run natif suivant mk27, lecture de l'ACK `0x6d` et de la notif `0x11`.
+
+---
+
+# Revue sceptique — J42 : que prouvent les 6 matchs et le refus ? (2026-12-21, agent sceptique)
+
+Statuts et preuves ligne par ligne : `verification_status.md`, section du 2026-12-21. Les logs J35 à J42 sont sur le Mac : tout ce qui suit
+s'appuie sur le journal (**relevé indirect**). Rien n'a été lancé.
+
+**Ce que la contre-épreuve prouve** : la chaîne ne répond pas « match » à n'importe quelle image exploitable. Le bon doigt, reconnu juste
+après dans la même session, exclut un capteur ou un SEP bloqué.
+**Ce qu'elle ne prouve pas** : un taux de faux accept, le refus d'un autre doigt ou d'une autre personne, ni la raison du `0xffffffff`.
+**L'uid rendu (1000) n'est pas une identification** : le `0x06` porte déjà l'uid 1000 et c'est le seul enrôlé.
+
+## D1 — Le SEP refuse tout doigt non enrôlé (uid 1000)
+- Statut : ouverte. Traces : 1 seul refus (J42b n° 1, passe 3), annoncé avant. **Insuffisant.**
+- Autres explications du refus : mauvaise pose ou qualité faible (l'image avait pourtant passé le `0x07`) ; refus d'autorisation rendu sous
+  la même forme `0xffffffff` (peu crédible : bon doigt accepté à la passe suivante, même état).
+- Autres explications des 6 matchs : seuil permissif (ce que le refus n=1 n'exclut pas) ; un seul doigt, une seule personne.
+- **EXPÉRIENCE HUMAINE E1** (`pending/sepd_go.sh`, aucune modification). Le script pointe désormais sur les binaires j43, jamais chargés :
+  à greffer sur leur 1er run, donc **go d'Albert** pour ce run-là, rien de plus ensuite.
+  1. Ordre fixé et écrit avant : A1, bon, A2, bon, A3, bon, puis une 2e fois. A1 à A3 = trois doigts non enrôlés, si possible un d'une
+     autre personne. Annoncer le doigt AVANT chaque `verify`.
+  2. **Toujours un bon doigt entre deux mauvais** : à 3 refus d'affilée `sepd` se verrouille, et le verrou survit au reboot. Si le bon doigt
+     échoue juste après un mauvais (2 refus d'affilée), arrêter la série : un 3e refus verrouillerait.
+  3. 12 passes = 27 SAVE, sous le maximum déjà vu dans un boot (37). Relever aussi les codes retour de `sepctl`, jamais notés.
+- Si vraie : 6 refus sur 6, 6 matchs sur 6. Sur deux boots, 0 faux accept sur 12 borne le taux à 22 % (à 95 %) : cela valide le
+  comportement, pas la sécurité annoncée par Apple. Si fausse : un seul match d'un autre doigt suffit ; retirer aussitôt PAM / hyprlock.
+
+## D2 — Le gabarit reconnu vient de nos fichiers (`0x6d`), pas d'un état gardé par le SEP
+- Statut : ouverte, probable. Traces : 2 boots, toujours AVEC les fichiers. Aucune sans.
+- Autre explication : un gabarit gardé côté SEP / xART. Contre elle : SEP remis en ROM au reboot ; export de 11 Ko, alors que les SAVE font
+  1138 o au plus ; notifications de l'uid dès l'import (attendu d'après 2F).
+- Expérience la moins chère, **sans run** (AUTO, lecture des logs J42b sur le Mac) : la notification `< TAG 0x02` pour l'uid 1000 arrive-t-elle
+  APRÈS le 2e `0x6d`, et jamais avant ? Si vraie : le SEP apprend l'existence du gabarit par le fichier. Si elle précède : D2 tombe.
+- Omettre le `0x6d(1000)` trancherait, mais demande un script neuf (go) sur l'unique époque : gain faible, **déconseillé**.
+
+## D3 — La catacombe système (`0x6d(−1)`) est nécessaire et doit correspondre à l'xART
+- Statut : ouverte. Pour la cohérence : en décembre, des catacombes macOS désaccordées ont été refusées (TAG 0xff), les appariées
+  acceptées. Contre une règle simple : une catacombe L6 servie avec le store L6 a aussi été refusée. Règle exacte inconnue.
+- En natif, elle n'a jamais été omise ni désaccordée. « mk30 est cassé depuis J42a » est donc **DÉDUIT**, pas mesuré.
+- Expérience : aucune ne vaut son risque. Servir une vieille catacombe, ou `prev/`, sur l'unique époque est à proscrire. Conduite :
+  traiter la règle comme vraie.
+
+## D4 — Le HRLB (`0x71`) est nécessaire au match uid 1000
+- Statut : ouverte. Vu : il lève le bit2 (mk24) ; il a été rejoué à chaque boot rechargé.
+- Contre la nécessité absolue : en J41, 3 matchs dans la session d'enrôlement, dont la porte exclut `0x71` après le `0x03`. À confirmer dans
+  `kernel.log` J41 : aucun `0x71` avant non plus. L'état y est différent (`0x2d`, pas d'import).
+- 0x7e contre 0x69 o : sens inconnu. « Un enregistrement par utilisateur » n'est pas soutenu (un seul uid en natif, forme longue).
+- Expérience : lecture du log J41 (AUTO). L'omission au boot demanderait un script neuf : inutile, le service l'envoie toujours.
+
+## D5 — Les 2 SAVE pendant le `0x37(−1)` scellent la catacombe système
+- Statut : ouverte. Vu : 2 SAVE dans cette fenêtre en ENR, C11 et natif (J42a n° 2 et n° 3). Le **moment** est solide, le **contenu** est DÉDUIT.
+- Autres explications : simple avance de compteur ; SAVE retardés du `0x6c(−1)`, livrés au pas suivant (ils arrivent, dit le journal, « entre
+  l'export système et la réponse du `0x37` »).
+- Expérience (AUTO, logs J42a sur le Mac) : le 1er des 2 SAVE arrive-t-il avant ou après l'envoi du `0x37(−1)` ? Avant : c'est l'export qui
+  le déclenche, et le tableau des pannes de `native_enroll_j42.md` §2.3 est à revoir. Après : le `0x37` le déclenche.
+
+## D6 — Le SEPOS natif est un 13.5 ; l'écart avec macOS 13.7.8 est expliqué
+- Statut : ouverte. Pour 13.5 : `asahi,os-fw-version`, et aucun SAVE au `0x6c(−1)` ni au `0x70`, comme C11. Contre : HRLB de 0x7e o, forme vue
+  seulement en 13.7.8.
+- Autres explications : la forme du HRLB dépend de l'histoire de l'enrôlement et non du firmware ; les SAVE d'ENR dépendent d'un état (1er
+  enrôlement après `0x2d`, autre utilisateur présent) et non de la version. L'enrôlement 13.5 n'a jamais été capturé sous macOS :
+  **version et contexte sont confondus** dans toutes nos comparaisons.
+- Expérience la moins chère (AUTO, hors SEP) : sha256 de l'image sepfw réellement chargée, comparé à celui du sepfw des IPSW publics 13.5 et
+  13.7.8. Si vraie : égal au 13.5, l'écart vient du contexte. Si fausse : relire toutes les conclusions « comme C11 ».
+
+## D7 — Le compteur de refus ne casse rien à travers un reboot
+- Statut : ouverte. Vu : un HRLB rendu après refus PUIS match se recharge. Jamais : un arrêt sur un refus non soldé.
+- **EXPÉRIENCE HUMAINE E2** (même script, à la fin de E1) : un seul mauvais doigt, attendre « fin de passe », Ctrl-C, reboot, relancer, puis bon doigt.
+- Si vraie : init OK, `failures` à 1 au départ, match, retour à 0. Si fausse : `0x71` refusé ou lockState verrouillé ; arrêter et lire les logs.
+- Risque : un refus isolé, loin du verrou. Teste aussi l'arrêt propre de `sepd`, écrit mais jamais joué.
+
+## Les trois plus utiles, dans l'ordre
+1. **E1** (D1) : le seul doute qui touche la sécurité d'usage.
+2. **Relecture des logs J41 et J42 et sha du sepfw** (D2, D4, D5, D6) : aucun run, lève aussi la réserve « relevé indirect ».
+3. **E2** (D7) : cas réel certain en usage quotidien, enchaîné sur E1.

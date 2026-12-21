@@ -2,8 +2,9 @@
 
 2026-12-21 — driver (PC, Opus 5.5, hors matériel). Protocole uniquement : aucun gabarit, aucun identifiant de gabarit,
 aucun contenu de keybag, de catacombe ou de HRLB n'est recopié ici (longueurs, offsets, mots de structure, égalités
-calculées par sha256). Légende : **VU** (lu dans une trace / un log), **DÉDUIT**, **JAMAIS TESTÉ**. Rien n'est
-`vérifié` au sens de CLAUDE.md : J42a puis J42b sont les expériences qui trancheront.
+calculées par sha256). Légende : **VU** (lu dans une trace / un log), **DÉDUIT**, **JAMAIS TESTÉ**. **MAJ
+2026-12-21, 22:52 : J42a et J42b ont réussi.** Ce document garde les prédictions d'origine ; les statuts à jour sont dans
+`verification_status.md`.
 
 Sources : ENR = `traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll` (1er doigt de l'uid 0x1f6, catacombe système
 partie de `0x2d` NoCatacomb, comme en natif) ; 2F = `traces/20261206-015145_hv-13_7_8-2nd-finger` (boot SUIVANT d'ENR :
@@ -212,7 +213,7 @@ Fait ensuite (même jour, après les réponses du §9) :
   `docs/sepd_serve.md` §10.
 - Scripts : `pending/j42_enroll.sh` (J42a, allow_sks=33) et `pending/sepd_go.sh` (J42b, allow_sks=34), `--selftest`.
   Binaires `~/kbuild/j42` (`SHA256SUMS.j42`).
-- Écart au §2.3 : pas de `prev/`. `sepd enroll` refuse si un MANIFEST existe (déplacer le dossier à la main pour
+- Écart au §2.3 : pas de `prev/` au départ ; ajouté ensuite, un run inachevé y est rangé (commit 5855ed4). `sepd enroll` refuse si un MANIFEST existe (déplacer le dossier à la main pour
   ré-enrôler) et efface les fichiers d'un run sans MANIFEST.
 
 ## 7. Lecture des résultats (prévue)
@@ -238,7 +239,9 @@ sortent donc de la liste du §8 ; le rechargement y reste.
 Les deux `0x6d`, le `0x71` de 0x7e o et les 5 trames de la chaîne acceptés, 2 matchs uid 1000 sur 2. Ce que le §8 dit du
 rechargement et du match n'est donc plus « jamais testé » ; un autre passcode que `J35PRB` le reste.
 
-## 8. Jamais testé
+## 8. Jamais testé (liste d'avant J42a et J42b)
+
+Reste vrai aujourd'hui : tout passcode autre que `J35PRB`. Le reste a été joué, voir §7.
 
 Les 13 pas de finalisation en natif ; la remise du blob keybag à l'userland ; `load_keybag` d'un keybag natif ;
 `device_state_transition` avec un passcode natif ; `0x6d` de catacombes exportées en natif ; le match uid 1000 sur
