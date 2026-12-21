@@ -14,8 +14,8 @@
   (pending/j42_enroll.sh) puis `sepd serve` natif (pending/sepd_go.sh), passcode dans /etc/sepd/passcode (test : J35PRB).
   **J42a RÉUSSI au run n°3 (22:13, logs/20261221-221332_j42-enroll sur le Mac)** : 7 poses, finalisation 13/13, HRLB 0x7e
   gardé, MANIFEST écrit (génération 216), 5 SAVE acquittés. NE PAS relancer j42_enroll.sh (il refuse : MANIFEST présent).
-  **PROCHAIN = J42b, jamais joué** : reboot (Albert), `sudo pending/sepd_go.sh` (1er run = go d'Albert), attendre « init OK »,
-  puis `sudo ~/kbuild/j42/sepctl verify` avec le doigt enrôlé. Lecture des échecs : docs/native_enroll_j42.md §7.
+  **🎯 J42b RÉUSSI (22:35, logs/20261221-223518_j42-serve)** : enrôlement natif rechargé après reboot, 2 matchs uid 1000 sur 2,
+  init 4,5 s, 7 SAVE, store 216 → 223. PROCHAIN : doigt non enrôlé (n° 2) puis 2e démarrage (n° 3), `docs/file_attente_mac.md`.
   Binaires ~/kbuild/j42 : .ko 34903dd5, sepd 7cb67cba.
   ⚠️ J42a scelle notre catacombe système : retour à mk30/uid 501 = DFU (accepté par Albert, bascule uid 1000).
 

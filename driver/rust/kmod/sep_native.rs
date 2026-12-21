@@ -4098,7 +4098,7 @@ mod drv {
             match core.relay.lock501 {
                 Some(ls) => dev_info!(
                     self.dev,
-                    "LOCKSTATE T3 (après la chaîne keybag, {}/{} trames ACCEPTÉES{}) : dernière notif EP 0x08 TAG 0x01 uid 0x1f5 = TYPE {:#04x} PARAM {:#04x} (mot {:#06x}) → bit 0x0200 = {} (attendu PARAM 0x02), bit2 = {} ; {} notif(s) uid 501 depuis le début\n",
+                    "LOCKSTATE T3 (après la chaîne keybag, {}/{} trames ACCEPTÉES{}) : dernière notif EP 0x08 TAG 0x01 uid du match = TYPE {:#04x} PARAM {:#04x} (mot {:#06x}) → bit 0x0200 = {} (attendu PARAM 0x02), bit2 = {} ; {} notif(s) de cet uid depuis le début\n",
                     core.kbc_ok, sks_keybag::KBC_STEPS,
                     if core.kbc_unlock.is_some() { ", notif déverrouillage EP 0x12 VUE" } else { ", AUCUNE notif déverrouillage EP 0x12" },
                     ls & 0xff, ls >> 8, ls, u8::from(ls & LOCK_KEYBAG_OPEN != 0), u8::from(ls as u8 & LOCK_BIT2 != 0), core.relay.lock501_n

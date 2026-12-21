@@ -234,6 +234,10 @@ LTFC uid 0x2cb4 o et système 0x114 o, HRLB 0x7e o, 5 SAVE (3 au login keystore,
 `0x70`), MANIFEST génération 216. J42b reste à jouer. La finalisation, la remise du blob keybag et l'écriture des exports
 sortent donc de la liste du §8 ; le rechargement y reste.
 
+**Résultat J42b (1er run, 2026-12-21 22:35, `logs/20261221-223518_j42-serve`)** : dernière ligne du tableau, VU sur un démarrage.
+Les deux `0x6d`, le `0x71` de 0x7e o et les 5 trames de la chaîne acceptés, 2 matchs uid 1000 sur 2. Ce que le §8 dit du
+rechargement et du match n'est donc plus « jamais testé » ; un autre passcode que `J35PRB` le reste.
+
 ## 8. Jamais testé
 
 Les 13 pas de finalisation en natif ; la remise du blob keybag à l'userland ; `load_keybag` d'un keybag natif ;
