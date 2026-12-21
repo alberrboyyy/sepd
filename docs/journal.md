@@ -5392,3 +5392,21 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - Conclusion : le mur J26 (code 1) = catacombe système non initialisée ; le silence J39 = SAVE non acquitté. Toute la
   chaîne d'autorisation d'enrôlement est désormais 100 % native (passcode natif, contexte ACM natif, aucun artefact macOS).
 - Époque Linux avancée 194 → 197 ; prochain boot mk30 à vérifier (init + match uid 501).
+
+## 2026-12-21 — J41 préparé : enrôlement complet d'un doigt en natif puis match, même session (driver, hors matériel, Opus 5.5)
+- Sources : ENR `traces/20261206-012002…/sep.log` L6003-L6725 + OOL (en-têtes `gt_packet_t`, octets de structure,
+  égalités ; aucun gabarit, credential ni id de gabarit recopié) ; 2F `traces/20261206-015145…` L3897-L4760 ;
+  J40 `logs/20261221-192822_j40-native-enroll-gate-ack`.
+- VU : phase A = 7 captures (2F : 10, dont 1 image refusée → `0x28` puis `0x22`, pas de `0x08`) ; `0x06` Enroll 0x97 o
+  = `+0x07`, `+0x13`, `+0x40` corrélation, `+0x4f` seulement (pas d'uid, pas de jeton) ; `enrollment_info_t` 0xc98 o :
+  `+0x00` 0→1, `+0xbfe` 0→1 à la fin, `+0xc02` uid, `+0xc06` id du gabarit (= celui du `0x54`, du `0x27` et du `0x06`
+  de phase B). Credential du `0x27` (+0x1c) et du `0x06` de phase B (+0x97) = celui du `0x03`. 9 SAVE, tous pendant
+  `0x6c`/`0x37` de la catacombe −1 ou le 1er `0x70` ; 0 pendant les poses. HRLB 13.7.8 = 0x7e o (natif 13.5 : 0x69).
+- DÉDUIT : la finalisation macOS (0x37/0x70) scelle l'état bio dans xART → la jouer casserait très probablement mk30
+  (catacombe −1 macOS refusée au boot suivant). J41 ne joue donc que les poses, puis des passes de match token-less
+  uid 1000, puis `0x0b` ; rien n'est exporté ni sauvegardé côté AP (persistance = J42, décision d'Albert).
+- Code : `allow_sks=32` (`sbio_gate::J41Gate`, budget SAVE 24, `0x23` refusé sans Halted, lockState uid 1000 exigé avant
+  une passe), sbiod `--upto enroll-j41`. Tests sep-proto 143, sbiod 27+18, sks-setenv 18+4, sepd verts (step5_57 déjà
+  rouge). `.ko` 2a86ecd7 (vermagic 7.3.7-1-1-ARCH), `~/kbuild/j41/SHA256SUMS.j41`.
+- Script : `pending/j41_native_enroll.sh` (selftest OK) ; classes neuves (0x06 Enroll, 0x08, match uid natif) → go
+  Albert, doigt = Albert. Doc : `docs/native_enroll_j41.md` (questions persistance / passcode / mk30 de contrôle).

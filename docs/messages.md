@@ -1209,3 +1209,15 @@ d'AppleCredentialManager (`docs/native_enroll_gate_j38.md` §2.1).
 | 0x13 | kCmdExternalizeContext | 24 o = en-tête + handle 16 | 0 o | `0x18 → 0` (−6 ms et +42 ms du 0x8c) | hypothèse (`source: kext` + `acm_token.md` §9.1) ; serveur : sans externalisation, `handleExists` rend −1 |
 
 Test qui tranche : `pending/j38_native_enroll_gate.sh` (allow_sks=29).
+
+### sbio (0x08) — enrôlement après le 0x03 (driver, 2026-12-21, source: trace ENR/2F 13.7.8)
+
+| opcode | requête | réponse | vu chez macOS | statut |
+|---|---|---|---|---|
+| 0x06 (Enroll) | 0x97 o : `+0x07 = 1`, `+0x13 = 1`, `+0x40` u64 corrélation, `+0x4f = 1`, rien d'autre | vide | 17/17 captures de phase A | hypothèse (VU 13.7.8 ; jamais joué en natif) |
+| 0x08 handleEnrollment | vide | `enrollment_info_t` 0xc98 o : `+0x00` u16 (0 pendant, 1 fini), `+0x02` u16 erreur, `+0x04` u16 progression, `+0xbfe` u32 complete, `+0xc02` u32 uid, `+0xc06` 16 o id du gabarit | 17/17, seulement après un 0x07 exploitable | hypothèse |
+| 0x54 | 0x14 o = uid + id du gabarit | 0xbf4 o | 2 (fin de phase A) | hypothèse |
+| 0x27 (extend-enroll) | 0x3c o = uid, id du gabarit, u32 0, 0x10 à +0x18, credential du 0x03 à +0x1c, 16 o nuls | vide | 2 | hypothèse |
+| 0x06 (phase B) | 0xa7 o : `+0x00 = 2`, `+0x12 = 1`, uid à +0x67 et +0x6b, id du gabarit à +0x6f, `+0x93 = 0x10`, credential du 0x03 à +0x97 | vide | 12/12 | hypothèse |
+
+Détail, SAVE associés et choix de J41 : `docs/native_enroll_j41.md` §1-§2.

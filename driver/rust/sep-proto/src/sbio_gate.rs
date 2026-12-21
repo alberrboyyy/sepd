@@ -1254,6 +1254,288 @@ pub fn summarize_match_reply(b: &[u8]) -> MatchSummary {
     MatchSummary { len: b.len(), uid, rest_len: rest.len(), rest_sha8 }
 }
 
+// --- J41 (allow_sks=32, `docs/native_enroll_j41.md`) : enrôlement d'un doigt après le 0x03 accepté, puis match -------
+// Source : trace ENR `traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll` L6003-L6683 (uid 0x1f6, 7 poses
+// accumulées sur 7 captures) et 2F `traces/20261206-015145_hv-13_7_8-2nd-finger` L3897-L4250 (10 captures, 1 refusée).
+// Lu dans les tampons OOL (longueurs, octets de structure, égalités ; aucun gabarit, aucun credential).
+// VU, par capture de la phase d'enrôlement : `0x23` vide, `0x06` 0x97 o, `0x65` image 0x7200 o, `0x07` vide → 0xc0 o,
+// `0x28` vide → TAG 0xff, puis `0x08` vide → `enrollment_info_t` 0xc98 o SI le `0x07` a rendu `+0x02 = 0` et `01 01`
+// (2F L4084 : image refusée → `0x28` puis `0x22`, pas de `0x08`), puis `0x22` vide. Le `0x06` de l'enrôlement (14/14) :
+// `+0x07 = 1`, `+0x13 = 1` (mode Enroll), `+0x40` u64 de corrélation (recopié par le SEP au `0x07 +0x44`), `+0x4f = 1`,
+// tout le reste à zéro : pas d'uid (`+0x67 = 0`), pas de jeton (`+0x93 = 0`). `enrollment_info_t` : `+0x00` u16 = 0
+// pendant, 1 à la fin ; `+0x02` u16 erreur (0 sur 17/17) ; `+0x04` u16 progression (0x3c..0xff, non monotone stricte en
+// 2F) ; `+0xbfe` u32 « complete » (0 puis 1) ; `+0xc02` u32 = uid du gabarit (0x1f6) ; `+0xc06` 16 o = identifiant du
+// gabarit (jamais lu ici). Le reste (0xbf4 o à +0x0a) n'est jamais lu. L'image refusée (+0x02 = 2, `00 00`) n'est pas
+// un échec d'enrôlement : la capture suivante repart du `0x23`.
+// Phase de match (DÉDUIT, J41 seulement) : la passe token-less de mk30 (`build_match_params(uid)`), pour l'uid du
+// keybag natif ; fin de passe `0x1f`, `0x22` comme les 6 passes de la phase B d'ENR (L6463-L6673), SANS `0x70` ; fin
+// de session : un `0x0b` (ENR L6675). Ni `0x27`, ni `0x6c`/`0x37` (sauvegarde de catacombe), ni `0x54`, ni `0x70`.
+/// Niveau `allow_sks` de J41.
+pub const J41_LEVEL: u32 = 32;
+/// handleEnrollment (`source: kext`) : vide → `enrollment_info_t`.
+pub const OP_HANDLE_ENROLL: u8 = 0x08;
+/// Taille de `enrollment_info_t` (VU 17/17 réponses ENR + 2F ; assert kext `sizeof(enrollment_info_t)`).
+pub const ENROLL_INFO_LEN: usize = 0xC98;
+pub const ENROLL_INFO_DONE_OFF: usize = 0x00;
+pub const ENROLL_INFO_ERR_OFF: usize = 0x02;
+pub const ENROLL_INFO_PROGRESS_OFF: usize = 0x04;
+pub const ENROLL_INFO_COMPLETE_OFF: usize = 0xBFE;
+pub const ENROLL_INFO_UID_OFF: usize = 0xC02;
+/// Octet « mode Enroll » du 0x06 (`getCommandMode` 3, VU 14/14 poses d'enrôlement).
+pub const ENROLL_DEVSTATE_OFF: usize = 0x13;
+/// Captures au plus pendant l'enrôlement (ENR 7, 2F 10 ; le SEP décide de la fin, l'AP borne).
+pub const J41_MAX_ATTEMPTS: u32 = 24;
+/// Passes de match au plus après l'enrôlement, et refus au plus (5 refus verrouillent la biométrie sous macOS).
+pub const J41_MAX_PASSES: u32 = 3;
+pub const J41_MAX_REFUS: u32 = 2;
+pub static J41_HANDLE_ENROLL: Step = step(OP_HANDLE_ENROLL, "handleEnrollment", 0, Some(&[]), (0, MAX_REPLY));
+
+/// True pour le Step propre à J41 (le noyau tolère un `TAG 0xff` dessus comme sur une étape de match).
+pub fn is_j41_step(s: &Step) -> bool {
+    core::ptr::eq(s, &J41_HANDLE_ENROLL)
+}
+
+/// Le 0x06 d'une capture d'enrôlement (forme VU 14/14) : `+0x07 = 1`, `+0x13 = 1`, `+0x40` = `handle`, `+0x4f = 1`.
+pub fn build_enroll_params(handle: u64) -> [u8; MATCH_PARAMS_LEN] {
+    let mut b = [0u8; MATCH_PARAMS_LEN];
+    b[MATCH_FIRSTIMAGE_OFF] = 1;
+    b[ENROLL_DEVSTATE_OFF] = 1;
+    b[MATCH_HANDLE_OFF..MATCH_HANDLE_OFF + 8].copy_from_slice(&handle.to_le_bytes());
+    b[MATCH_BIODEVICE_OFF] = 1;
+    b
+}
+
+/// Porte du 0x06 d'enrôlement : octet pour octet `build_enroll_params`, seul `+0x40` (8 o) libre.
+pub fn check_enroll_params(b: &[u8]) -> Result<()> {
+    if b.len() != MATCH_PARAMS_LEN {
+        return Err(Error::Unexpected("J41 enroll 0x06: length != 0x97"));
+    }
+    let mut h = [0u8; 8];
+    h.copy_from_slice(&b[MATCH_HANDLE_OFF..MATCH_HANDLE_OFF + 8]);
+    if b != &build_enroll_params(u64::from_le_bytes(h))[..] {
+        return Err(Error::Unexpected("J41 enroll 0x06: frame differs from the enroll form (only +0x40 is free)"));
+    }
+    Ok(())
+}
+
+/// Lecture d'une réponse au 0x08 (seuls `+0x00`, `+0x02`, `+0x04`, `+0xbfe`, `+0xc02` sont lus).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EnrollFold {
+    /// Pose intégrée, enrôlement pas fini ; progression `+0x04`.
+    Progress(u16),
+    /// `+0xbfe` ≠ 0 et `+0x00` = 1 : gabarit complet pour `uid` (`+0xc02`).
+    Complete { uid: u32, progress: u16 },
+    /// `+0x02` ≠ 0.
+    Error(u16),
+    /// Longueur ≠ 0xc98 (réponse vide = TAG 0xff) ou drapeaux incohérents.
+    NonConforming(&'static str),
+}
+
+pub fn decode_enroll_info(b: &[u8]) -> EnrollFold {
+    if b.len() != ENROLL_INFO_LEN {
+        return EnrollFold::NonConforming("0x08 reply is not an enrollment_info_t (0xc98 bytes)");
+    }
+    let u16_at = |o: usize| u16::from_le_bytes([b[o], b[o + 1]]);
+    let u32_at = |o: usize| u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
+    let (done, err, progress) = (u16_at(ENROLL_INFO_DONE_OFF), u16_at(ENROLL_INFO_ERR_OFF), u16_at(ENROLL_INFO_PROGRESS_OFF));
+    if err != 0 {
+        return EnrollFold::Error(err);
+    }
+    match (done, u32_at(ENROLL_INFO_COMPLETE_OFF) != 0) {
+        (0, false) => EnrollFold::Progress(progress),
+        (1, true) => EnrollFold::Complete { uid: u32_at(ENROLL_INFO_UID_OFF), progress },
+        _ => EnrollFold::NonConforming("0x08: +0x00 and +0xbfe disagree"),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum J41Phase {
+    /// Captures d'enrôlement (0x23 0x06 0x65 0x07 0x28 [0x08] 0x22) jusqu'au `Complete`.
+    Enroll,
+    /// Passes de match token-less de l'uid enrôlé.
+    Match,
+    /// Après une réponse hors forme : seul le 0x0b de clôture est admis.
+    Closing,
+    /// Après le 0x0b : plus rien.
+    Closed,
+}
+
+/// Ce qu'une réponse a changé (pour le journal ; jamais de contenu).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum J41Event {
+    Step,
+    Image(ImgResult),
+    Fold(EnrollFold),
+    Verdict(MatchVerdict),
+    AttemptEnd,
+    PassEnd,
+    Closed,
+}
+
+/// Porte J41 : état pur, même code dans le noyau (autorité) et dans sbiod (tests). `admit` ne change rien ; `on_reply`
+/// avance l'état quand la réponse de la commande admise est complète (réponse vide = TAG 0xff).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct J41Gate {
+    pub uid: u32,
+    pub phase: J41Phase,
+    /// Rang dans la capture / passe courante (0 = le prochain mot est un 0x23).
+    pub rank: u8,
+    pub img: Option<ImgResult>,
+    pub attempts: u32,
+    pub folds: u32,
+    pub progress: u16,
+    pub enrolled: bool,
+    pub passes: u32,
+    pub matches: u32,
+    pub refus: u32,
+}
+
+impl J41Gate {
+    pub const fn new(uid: u32) -> Self {
+        J41Gate { uid, phase: J41Phase::Enroll, rank: 0, img: None, attempts: 0, folds: 0, progress: 0, enrolled: false, passes: 0, matches: 0, refus: 0 }
+    }
+
+    /// `lock` = dernier lockState notifié pour `uid` (TAG 0x01, `PARAM << 8 | TYPE`), exigé avant chaque passe de match.
+    pub fn admit(&self, op: u8, payload: &[u8], lock: Option<u16>) -> Result<&'static Step> {
+        let empty = |s: &'static Step| -> Result<&'static Step> {
+            if payload.is_empty() { Ok(s) } else { Err(Error::Unexpected("J41: this command carries no payload")) }
+        };
+        if self.phase == J41Phase::Closed {
+            return Err(Error::Unexpected("J41: session closed (0x0b sent)"));
+        }
+        if op == OP_CANCEL {
+            return empty(&MATCH_SEQUENCE[MATCH_STEPS - 1]);
+        }
+        let usable = self.img == Some(ImgResult::Usable);
+        let retry = self.img == Some(ImgResult::Retry);
+        match (self.phase, self.rank, op) {
+            (J41Phase::Closing, _, _) => Err(Error::Unexpected("J41: only the closing 0x0b is admitted")),
+            (J41Phase::Enroll, 0, OP_ASYNC_CAPTURE) if self.attempts < J41_MAX_ATTEMPTS => empty(&MATCH_SEQUENCE[0]),
+            (J41Phase::Enroll, 0, OP_ASYNC_CAPTURE) => Err(Error::Unexpected("J41: capture budget reached")),
+            (J41Phase::Match, 0, OP_ASYNC_CAPTURE) => {
+                if self.passes >= J41_MAX_PASSES || self.refus >= J41_MAX_REFUS {
+                    return Err(Error::Unexpected("J41: match pass budget reached"));
+                }
+                pass_lock_ok(lock).map_err(Error::Unexpected)?;
+                empty(&MATCH_SEQUENCE[0])
+            }
+            (J41Phase::Enroll, 1, OP_IMG_PARAMS) => check_enroll_params(payload).map(|()| &MATCH_SEQUENCE[1]),
+            (J41Phase::Match, 1, OP_IMG_PARAMS) => check_match_params_exact(payload, self.uid, &MatchVariant::default()).map(|()| &MATCH_SEQUENCE[1]),
+            (_, 2, OP_IMAGE) if payload.len() == MATCH_IMAGE_TOTAL => Ok(&MATCH_SEQUENCE[2]),
+            (_, 2, OP_IMAGE) => Err(Error::Unexpected("J41: 0x65 must carry one whole image (0x7200 bytes)")),
+            (_, 3, OP_IMG_RESULT) => empty(&MATCH_SEQUENCE[3]),
+            (J41Phase::Enroll, 4, OP_CACHE_CAPTURE) if usable || retry => empty(&MATCH_SEQUENCE[4]),
+            (J41Phase::Enroll, 5, OP_HANDLE_ENROLL) if usable => empty(&J41_HANDLE_ENROLL),
+            (J41Phase::Enroll, 5, OP_BGOPS_ENABLE) if retry => empty(&TAIL_BGOPS_ENABLE),
+            (J41Phase::Enroll, 6, OP_BGOPS_ENABLE) => empty(&TAIL_BGOPS_ENABLE),
+            (J41Phase::Match, 4, OP_CACHE_CAPTURE) if usable => empty(&MATCH_SEQUENCE[4]),
+            (J41Phase::Match, 4, OP_BGOPS_ENABLE) if retry => empty(&TAIL_BGOPS_ENABLE),
+            (J41Phase::Match, 5, OP_HANDLE_MATCH) => empty(&MATCH_SEQUENCE[5]),
+            (J41Phase::Match, 6, OP_MATCH_POLICY) => empty(&TAIL_MATCH_POLICY),
+            (J41Phase::Match, 7, OP_BGOPS_ENABLE) => empty(&TAIL_BGOPS_ENABLE),
+            _ => Err(Error::Unexpected("J41: opcode out of order or not whitelisted")),
+        }
+    }
+
+    /// Réponse complète de la commande `op` admise par `admit` (vide = TAG 0xff).
+    pub fn on_reply(&mut self, op: u8, reply: &[u8]) -> J41Event {
+        if op == OP_CANCEL {
+            self.phase = J41Phase::Closed;
+            return J41Event::Closed;
+        }
+        let end_of_unit = |g: &mut J41Gate| {
+            g.rank = 0;
+            g.img = None;
+        };
+        match (self.phase, op) {
+            (J41Phase::Enroll, OP_ASYNC_CAPTURE) => {
+                self.attempts += 1;
+                self.rank = 1;
+                J41Event::Step
+            }
+            (J41Phase::Match, OP_ASYNC_CAPTURE) => {
+                self.passes += 1;
+                self.rank = 1;
+                J41Event::Step
+            }
+            (_, OP_IMG_PARAMS) | (_, OP_IMAGE) => {
+                self.rank += 1;
+                J41Event::Step
+            }
+            (_, OP_IMG_RESULT) => {
+                let img = classify_img_result(reply);
+                self.img = Some(img);
+                if img == ImgResult::Error {
+                    self.phase = J41Phase::Closing;
+                } else {
+                    self.rank = 4;
+                }
+                J41Event::Image(img)
+            }
+            (_, OP_CACHE_CAPTURE) => {
+                self.rank = 5;
+                J41Event::Step
+            }
+            (J41Phase::Enroll, OP_HANDLE_ENROLL) => {
+                let mut f = decode_enroll_info(reply);
+                match f {
+                    EnrollFold::Progress(p) => {
+                        self.folds += 1;
+                        self.progress = p;
+                        self.rank = 6;
+                    }
+                    EnrollFold::Complete { uid, progress } if uid == self.uid => {
+                        self.folds += 1;
+                        self.progress = progress;
+                        self.enrolled = true;
+                        self.rank = 6;
+                    }
+                    EnrollFold::Complete { .. } => {
+                        f = EnrollFold::NonConforming("0x08: complete for another uid");
+                        self.phase = J41Phase::Closing;
+                    }
+                    EnrollFold::Error(_) | EnrollFold::NonConforming(_) => self.phase = J41Phase::Closing,
+                }
+                J41Event::Fold(f)
+            }
+            (J41Phase::Enroll, OP_BGOPS_ENABLE) => {
+                end_of_unit(self);
+                if self.enrolled {
+                    self.phase = J41Phase::Match;
+                }
+                J41Event::AttemptEnd
+            }
+            (J41Phase::Match, OP_HANDLE_MATCH) => {
+                let v = decode_match_info(reply);
+                match v {
+                    MatchVerdict::Match { uid } if uid == self.uid => {
+                        self.matches += 1;
+                        self.rank = 6;
+                    }
+                    MatchVerdict::NoMatch => {
+                        self.refus += 1;
+                        self.rank = 6;
+                    }
+                    _ => self.phase = J41Phase::Closing,
+                }
+                J41Event::Verdict(v)
+            }
+            (J41Phase::Match, OP_MATCH_POLICY) => {
+                self.rank = 7;
+                J41Event::Step
+            }
+            (J41Phase::Match, OP_BGOPS_ENABLE) => {
+                end_of_unit(self);
+                J41Event::PassEnd
+            }
+            _ => {
+                self.phase = J41Phase::Closing;
+                J41Event::Step
+            }
+        }
+    }
+}
+
 // --- records of /dev/sep_sbio (little-endian) -----------------------------------------------------------------
 /// "SBR1".
 pub const MAGIC: u32 = 0x3152_4253;
@@ -2042,5 +2324,179 @@ mod tests {
         assert!(check_retry_pass(0, 0, Some(0x0228)).is_err());
         assert!(check_retry_pass(MATCH_PASSES_MAX, 1, Some(0x0045)).is_err());
         assert!(check_retry_pass(MATCH_PASSES_MAX, 1, None).is_err());
+    }
+
+    // --- J41 -------------------------------------------------------------------------------------------------------
+    fn j41_info(done: u16, err: u16, progress: u16, complete: u32, uid: u32) -> Vec<u8> {
+        let mut b = vec![0u8; ENROLL_INFO_LEN];
+        b[0..2].copy_from_slice(&done.to_le_bytes());
+        b[2..4].copy_from_slice(&err.to_le_bytes());
+        b[4..6].copy_from_slice(&progress.to_le_bytes());
+        b[ENROLL_INFO_COMPLETE_OFF..ENROLL_INFO_COMPLETE_OFF + 4].copy_from_slice(&complete.to_le_bytes());
+        b[ENROLL_INFO_UID_OFF..ENROLL_INFO_UID_OFF + 4].copy_from_slice(&uid.to_le_bytes());
+        b
+    }
+    fn j41_img(ok: bool) -> Vec<u8> {
+        let mut b = vec![0u8; IMG_RESULT_LEN];
+        if ok {
+            b[6] = 1;
+            b[7] = 1;
+        } else {
+            b[2] = 2;
+        }
+        b
+    }
+    fn j41_verdict(uid: u32) -> Vec<u8> {
+        let mut b = vec![0u8; MATCH_INFO_LEN];
+        b[0..4].copy_from_slice(&uid.to_le_bytes());
+        if uid != MATCH_NO_MATCH_UID {
+            b[4] = 0x5a;
+        }
+        b
+    }
+    fn j41_step(g: &mut J41Gate, op: u8, payload: &[u8], lock: Option<u16>, reply: &[u8]) -> J41Event {
+        g.admit(op, payload, lock).unwrap_or_else(|e| panic!("{op:#x} refusé : {e:?} ({g:?})"));
+        g.on_reply(op, reply)
+    }
+    fn j41_capture(g: &mut J41Gate, handle: u64, img_ok: bool, fold: Option<Vec<u8>>) {
+        let image = vec![0u8; MATCH_IMAGE_TOTAL];
+        j41_step(g, 0x23, &[], None, &[]);
+        j41_step(g, 0x06, &build_enroll_params(handle), None, &[]);
+        j41_step(g, 0x65, &image, None, &[]);
+        j41_step(g, 0x07, &[], None, &j41_img(img_ok));
+        j41_step(g, 0x28, &[], None, &[]);
+        if let Some(f) = fold {
+            j41_step(g, 0x08, &[], None, &f);
+        } else {
+            assert!(g.admit(0x08, &[], None).is_err(), "0x08 après une image refusée");
+        }
+        assert_eq!(j41_step(g, 0x22, &[], None, &[]), J41Event::AttemptEnd);
+    }
+
+    #[test]
+    fn j41_enroll_params_form() {
+        let b = build_enroll_params(0x0000_0005_1d61_0bc3);
+        let nz: Vec<usize> = (0..b.len()).filter(|&i| b[i] != 0).collect();
+        // VU ENR L6112 : +0x07, +0x13, +0x40..+0x44 (compteur), +0x44 (5), +0x4f
+        assert_eq!(nz, vec![0x07, 0x13, 0x40, 0x41, 0x42, 0x43, 0x44, 0x4f]);
+        assert!(check_enroll_params(&b).is_ok());
+        assert!(check_enroll_params(&build_enroll_params(1)).is_ok());
+        assert!(check_enroll_params(&build_match_params(1000, 1)).is_err());
+        let mut c = b;
+        c[0x67] = 0xe8;
+        assert!(check_enroll_params(&c).is_err());
+        assert!(check_enroll_params(&b[..0x96]).is_err());
+    }
+
+    #[test]
+    fn j41_enroll_info_decode() {
+        assert_eq!(decode_enroll_info(&j41_info(0, 0, 0x3d, 0, 0)), EnrollFold::Progress(0x3d));
+        assert_eq!(decode_enroll_info(&j41_info(1, 0, 0xff, 1, 1000)), EnrollFold::Complete { uid: 1000, progress: 0xff });
+        assert_eq!(decode_enroll_info(&j41_info(0, 7, 0, 0, 0)), EnrollFold::Error(7));
+        assert!(matches!(decode_enroll_info(&j41_info(1, 0, 0xff, 0, 1000)), EnrollFold::NonConforming(_)));
+        assert!(matches!(decode_enroll_info(&j41_info(0, 0, 0xff, 1, 1000)), EnrollFold::NonConforming(_)));
+        assert!(matches!(decode_enroll_info(&[]), EnrollFold::NonConforming(_)));
+        assert!(matches!(decode_enroll_info(&vec![0u8; ENROLL_INFO_LEN - 1]), EnrollFold::NonConforming(_)));
+    }
+
+    #[test]
+    fn j41_full_session() {
+        let mut g = J41Gate::new(1000);
+        j41_capture(&mut g, 1, true, Some(j41_info(0, 0, 0x3c, 0, 0)));
+        j41_capture(&mut g, 2, false, None);
+        // rien d'autre que la capture suivante pendant l'enrôlement : ni match, ni sauvegarde, ni extend-enroll
+        for op in [0x09, 0x08, 0x27, 0x6c, 0x37, 0x54, 0x70, 0x71, 0x6d, 0x2b, 0x39, 0x03, 0x1f, 0x22] {
+            assert!(g.admit(op, &[], Some(0x0208)).is_err(), "{op:#x}");
+        }
+        j41_capture(&mut g, 3, true, Some(j41_info(1, 0, 0xff, 1, 1000)));
+        assert!(g.enrolled && g.phase == J41Phase::Match && g.folds == 2 && g.attempts == 3);
+        // passe de match : exige un lockState 0x02xx sans verrouillage bio pour l'uid
+        assert!(g.admit(0x23, &[], None).is_err());
+        assert!(g.admit(0x23, &[], Some(0x0004)).is_err());
+        assert!(g.admit(0x23, &[], Some(0x0245)).is_err());
+        let image = vec![0u8; MATCH_IMAGE_TOTAL];
+        j41_step(&mut g, 0x23, &[], Some(0x0208), &[]);
+        assert!(g.admit(0x06, &build_enroll_params(4), None).is_err());
+        assert!(g.admit(0x06, &build_match_params(501, 4), None).is_err());
+        j41_step(&mut g, 0x06, &build_match_params(1000, 4), None, &[]);
+        j41_step(&mut g, 0x65, &image, None, &[]);
+        j41_step(&mut g, 0x07, &[], None, &j41_img(true));
+        assert!(g.admit(0x22, &[], None).is_err());
+        j41_step(&mut g, 0x28, &[], None, &[]);
+        assert_eq!(j41_step(&mut g, 0x09, &[], None, &j41_verdict(1000)), J41Event::Verdict(MatchVerdict::Match { uid: 1000 }));
+        assert!(g.admit(0x70, &[], None).is_err());
+        j41_step(&mut g, 0x1f, &[], None, &[5, 5]);
+        assert_eq!(j41_step(&mut g, 0x22, &[], None, &[]), J41Event::PassEnd);
+        // 2e passe : image refusée → 0x22 direct (règle mk30), pas de 0x28
+        j41_step(&mut g, 0x23, &[], Some(0x0208), &[]);
+        j41_step(&mut g, 0x06, &build_match_params(1000, 5), None, &[]);
+        j41_step(&mut g, 0x65, &image, None, &[]);
+        j41_step(&mut g, 0x07, &[], None, &j41_img(false));
+        assert!(g.admit(0x28, &[], None).is_err());
+        assert_eq!(j41_step(&mut g, 0x22, &[], None, &[]), J41Event::PassEnd);
+        // 3e passe : refus
+        j41_step(&mut g, 0x23, &[], Some(0x0208), &[]);
+        j41_step(&mut g, 0x06, &build_match_params(1000, 6), None, &[]);
+        j41_step(&mut g, 0x65, &image, None, &[]);
+        j41_step(&mut g, 0x07, &[], None, &j41_img(true));
+        j41_step(&mut g, 0x28, &[], None, &[]);
+        j41_step(&mut g, 0x09, &[], None, &j41_verdict(MATCH_NO_MATCH_UID));
+        j41_step(&mut g, 0x1f, &[], None, &[5, 5]);
+        j41_step(&mut g, 0x22, &[], None, &[]);
+        assert_eq!((g.passes, g.matches, g.refus), (3, 1, 1));
+        assert!(g.admit(0x23, &[], Some(0x0208)).is_err(), "budget de passes");
+        assert!(g.admit(0x0b, &[0], None).is_err());
+        assert_eq!(j41_step(&mut g, 0x0b, &[], None, &[]), J41Event::Closed);
+        for op in [0x0b, 0x23, 0x22] {
+            assert!(g.admit(op, &[], Some(0x0208)).is_err());
+        }
+    }
+
+    #[test]
+    fn j41_fail_closed() {
+        let image = vec![0u8; MATCH_IMAGE_TOTAL];
+        // 0x07 en erreur (TAG 0xff) → seul le 0x0b
+        let mut g = J41Gate::new(1000);
+        j41_step(&mut g, 0x23, &[], None, &[]);
+        assert!(g.admit(0x06, &build_match_params(1000, 1), None).is_err());
+        j41_step(&mut g, 0x06, &build_enroll_params(1), None, &[]);
+        assert!(g.admit(0x65, &image[..0x1000], None).is_err());
+        j41_step(&mut g, 0x65, &image, None, &[]);
+        j41_step(&mut g, 0x07, &[], None, &[]);
+        assert_eq!(g.phase, J41Phase::Closing);
+        assert!(g.admit(0x28, &[], None).is_err() && g.admit(0x22, &[], None).is_err());
+        j41_step(&mut g, 0x0b, &[], None, &[]);
+        // 0x08 hors forme, en erreur, ou complet pour un autre uid → Closing
+        for bad in [Vec::new(), j41_info(0, 3, 0, 0, 0), j41_info(1, 0, 0xff, 1, 501)] {
+            let mut g = J41Gate::new(1000);
+            j41_step(&mut g, 0x23, &[], None, &[]);
+            j41_step(&mut g, 0x06, &build_enroll_params(1), None, &[]);
+            j41_step(&mut g, 0x65, &image, None, &[]);
+            j41_step(&mut g, 0x07, &[], None, &j41_img(true));
+            j41_step(&mut g, 0x28, &[], None, &[]);
+            j41_step(&mut g, 0x08, &[], None, &bad);
+            assert_eq!(g.phase, J41Phase::Closing);
+            assert!(g.admit(0x22, &[], None).is_err() && g.admit(0x23, &[], None).is_err());
+            assert!(g.admit(0x0b, &[], None).is_ok());
+        }
+        // budget de captures
+        let mut g = J41Gate::new(1000);
+        for k in 0..J41_MAX_ATTEMPTS {
+            j41_capture(&mut g, u64::from(k), false, None);
+        }
+        assert!(g.admit(0x23, &[], None).is_err());
+        assert!(g.admit(0x0b, &[], None).is_ok());
+        // un verdict pour un autre uid ferme la session
+        let mut g = J41Gate::new(1000);
+        j41_capture(&mut g, 1, true, Some(j41_info(1, 0, 0xff, 1, 1000)));
+        j41_step(&mut g, 0x23, &[], Some(0x0208), &[]);
+        j41_step(&mut g, 0x06, &build_match_params(1000, 2), None, &[]);
+        j41_step(&mut g, 0x65, &image, None, &[]);
+        j41_step(&mut g, 0x07, &[], None, &j41_img(true));
+        j41_step(&mut g, 0x28, &[], None, &[]);
+        j41_step(&mut g, 0x09, &[], None, &j41_verdict(501));
+        assert_eq!(g.phase, J41Phase::Closing);
+        assert!(g.admit(0x1f, &[], None).is_err());
+        assert!(is_j41_step(&J41_HANDLE_ENROLL) && !is_j41_step(&MATCH_SEQUENCE[5]));
     }
 }

@@ -224,6 +224,10 @@ pub enum Upto {
     /// catacomb init of a boot without catacomb file (0x6b GetCatacombState, 0x2d NoCatacomb(0xffffffff), 0x6b), THEN the
     /// same 0x03 as EnrollGate (held by the kernel until the deferred J38 EP 0x12 chain is done). NO finger, NO pose.
     EnrollGateJ39,
+    /// J41 (kernel `allow_sks=32`, `docs/native_enroll_j41.md`): as EnrollGateJ39 up to the 0x03; if it is accepted, the
+    /// enrolment poses (`enroll_j41`) until the SEP says complete, then up to 3 token-less match passes of uid 1000, then
+    /// one 0x0b. REQUIRES A FINGER (Albert).
+    EnrollJ41,
     /// J31 (kernel `allow_catacomb=1`): then push the macOS biometric catacomb back into the SEP — the two 0x6d
     /// LoadCatacomb (uid 0xffffffff then the user uid, daemon::import_order), each a sha-validated LTFC blob of the
     /// store, fragmented AP -> SEP exactly like 0x5b. STOP after the empty `< fc TYPE 0x6d` ack of both — NO finger,
@@ -277,6 +281,8 @@ pub enum Verdict {
     /// mk28 (`--passes N` / `--interpass macos`): `done` passes reached a 0x09 reply out of `asked`; `lines` = one
     /// line per pass; `stop` = why the series ended.
     MatchPasses { imported: usize, asked: u32, done: u32, lines: Vec<String>, stop: String },
+    /// `Upto::EnrollJ41`: final state of the J41 gate (counts only), one line per capture / pass, why it ended.
+    EnrollJ41 { gate: sbio_gate::J41Gate, lines: Vec<String>, stop: String },
     /// Stopped (fail-closed) before or during the push, with the reason.
     Stopped(String),
 }
@@ -320,6 +326,16 @@ impl Verdict {
             ),
             Verdict::MatchPasses { imported, asked, done, lines, stop } => format!(
                 "VERDICT MULTI-PASSES : catacombe importée ({imported} blob(s)) ; {done}/{asked} passe(s) avec réponse au 0x09 ; fin : {stop} || {}",
+                lines.join(" || ")
+            ),
+            Verdict::EnrollJ41 { gate: g, lines, stop } => format!(
+                "VERDICT J41 : {} capture(s), {} pose(s) intégrée(s), enrôlement {} ; {} passe(s) de match, {} MATCH, {} refus ; fin : {stop} || {}",
+                g.attempts,
+                g.folds,
+                if g.enrolled { "COMPLET" } else { "NON complet" },
+                g.passes,
+                g.matches,
+                g.refus,
                 lines.join(" || ")
             ),
             Verdict::Stopped(why) => format!("VERDICT : arrêt (fail-closed) : {why}"),
@@ -1946,7 +1962,7 @@ pub fn run_p<S: Sensor>(
     if upto != Upto::Bit2Match && *mv != sbio_gate::MatchVariant::default() {
         return Verdict::Stopped("variante de passe de match : admise seulement avec --upto bit2-match".into());
     }
-    if matches!(upto, Upto::Calib | Upto::Pass2 | Upto::EnrollStart | Upto::EnrollProbe(_) | Upto::EnrollGate | Upto::EnrollGateJ39 | Upto::ImportCatacomb | Upto::MatchProbe | Upto::Bit2Match) {
+    if matches!(upto, Upto::Calib | Upto::Pass2 | Upto::EnrollStart | Upto::EnrollProbe(_) | Upto::EnrollGate | Upto::EnrollGateJ39 | Upto::EnrollJ41 | Upto::ImportCatacomb | Upto::MatchProbe | Upto::Bit2Match) {
         match calib.map(check_calib) {
             Some(Ok(())) => {}
             Some(Err(e)) => return Verdict::Stopped(e),
@@ -2005,6 +2021,12 @@ pub fn run_p<S: Sensor>(
         }
         return enroll_gate(sep, m);
     }
+    if upto == Upto::EnrollJ41 {
+        if let Err(e) = j39_catacomb_init(sep, m.log) {
+            return Verdict::Stopped(format!("J39 init catacombe : {e} (0x03 NON envoyé)"));
+        }
+        return enroll_j41(sep, m);
+    }
     enroll_start(sep, m)
 }
 
@@ -2019,6 +2041,8 @@ pub fn success(upto: Upto, v: &Verdict) -> bool {
         Upto::EnrollStart => matches!(v, Verdict::EnrollStart { halted: None, .. }),
         // J26 success = a definite verdict was read (ack 0xfc OR error 0xff + code). We WANT to see the refusal too.
         Upto::EnrollProbe(_) | Upto::EnrollGate | Upto::EnrollGateJ39 => matches!(v, Verdict::EnrollProbe { decided: true, .. }),
+        // J41: the enrolment completed (the match passes are the measurement that follows, whatever they say).
+        Upto::EnrollJ41 => matches!(v, Verdict::EnrollJ41 { gate, .. } if gate.enrolled),
         // Both catacomb blobs pushed and acked.
         Upto::ImportCatacomb => matches!(v, Verdict::CatacombImported { n } if *n == sbio_gate::CATACOMB_IMPORTS),
         // The match pass ran to the verdict (whatever it is: match, no-match — both are a successful measurement).
@@ -2026,6 +2050,199 @@ pub fn success(upto: Upto, v: &Verdict) -> bool {
         // mk28: at least one pass reached a 0x09 reply.
         Upto::Bit2Match => matches!(v, Verdict::MatchProbe { .. }) || matches!(v, Verdict::MatchPasses { done, .. } if *done >= 1),
     }
+}
+
+// --- J41 (kernel allow_sks=32, `docs/native_enroll_j41.md`) : enrôlement d'un doigt puis match, même session --------
+/// Fenêtre d'attente du doigt à chaque pose (la 1re : celle des autres runs ; les suivantes plus courtes).
+pub const J41_FIRST_WINDOW_MS: u64 = LISTEN_MS;
+pub const J41_POSE_WINDOW_MS: u64 = 30_000;
+
+/// Une commande de la porte J41 : pré-contrôle local par le MÊME code que le noyau (le noyau reste l'autorité), envoi,
+/// avancée de l'état local avec la réponse. `lock` local = 0x0200 (le vrai lockState n'est connu que du noyau, qui
+/// refuse le 0x23 sans rien envoyer s'il ne convient pas : `CmdErr::NotSent`). Journal : opcode + longueurs ; jamais
+/// l'image, ni le contenu de `enrollment_info_t` / `match_info_t`.
+fn j41_cmd(sep: &mut dyn Sep, log: &mut dyn FnMut(&str), g: &mut sbio_gate::J41Gate, op: u8, payload: &[u8]) -> Result<(Vec<u8>, sbio_gate::J41Event), CmdErr> {
+    g.admit(op, payload, Some(sbio_gate::LOCK_UNLOCKED))
+        .map_err(|e| CmdErr::NotSent(format!("{op:#04x} refusé par la porte J41 locale ({e:?}), rien envoyé")))?;
+    log(&format!("SEP> {op:#04x} (J41) {} o", payload.len()));
+    let r = sep.cmd_x(op, payload)?;
+    log(&format!("SEP< {op:#04x} (J41) {} o sha256/8 {}", r.len(), hex(&sha256::sha256(&r)[..8])));
+    let ev = g.on_reply(op, &r);
+    Ok((r, ev))
+}
+
+fn j41_fatal(e: CmdErr) -> String {
+    match e {
+        CmdErr::NotSent(m) => format!("NON envoyé : {m}"),
+        CmdErr::Fatal(m) => m,
+    }
+}
+
+/// Une capture d'enrôlement (image déjà lue du capteur) : 0x23, 0x06 (forme Enroll, corrélation `handle`), 0x65, 0x07,
+/// 0x28, [0x08 si l'image est exploitable], 0x22. Rend une ligne de bilan ; Err = arrêt (la clôture 0x0b reste à faire).
+pub fn j41_capture(sep: &mut dyn Sep, log: &mut dyn FnMut(&str), g: &mut sbio_gate::J41Gate, image: &[u8], handle: u64) -> Result<String, String> {
+    let n = g.attempts + 1;
+    j41_cmd(sep, log, g, sbio_gate::OP_ASYNC_CAPTURE, &[]).map_err(j41_fatal)?;
+    j41_cmd(sep, log, g, sbio_gate::OP_IMG_PARAMS, &sbio_gate::build_enroll_params(handle)).map_err(j41_fatal)?;
+    j41_cmd(sep, log, g, sbio_gate::OP_IMAGE, image).map_err(j41_fatal)?;
+    let (r07, _) = j41_cmd(sep, log, g, sbio_gate::OP_IMG_RESULT, &[]).map_err(j41_fatal)?;
+    let img = sbio_gate::classify_img_result(&r07);
+    log(&format!("J41 capture {n} : 0x07 {} o → image {img:?} (+0x02 = {:?}, +0x06/+0x07 = {:02x?})", r07.len(), r07.get(2), r07.get(6..8)));
+    if g.phase == sbio_gate::J41Phase::Closing {
+        return Err(format!("capture {n} : 0x07 en erreur (réponse vide / TAG 0xff)"));
+    }
+    j41_cmd(sep, log, g, sbio_gate::OP_CACHE_CAPTURE, &[]).map_err(j41_fatal)?;
+    let mut what = "image REFUSÉE par le SEP (reprise, comme macOS 2F)".to_string();
+    if img == sbio_gate::ImgResult::Usable {
+        let (_, ev) = j41_cmd(sep, log, g, sbio_gate::OP_HANDLE_ENROLL, &[]).map_err(j41_fatal)?;
+        what = match ev {
+            sbio_gate::J41Event::Fold(sbio_gate::EnrollFold::Progress(p)) => format!("pose INTÉGRÉE n°{} (progression {p:#06x})", g.folds),
+            sbio_gate::J41Event::Fold(sbio_gate::EnrollFold::Complete { uid, progress }) if g.enrolled => {
+                format!("pose INTÉGRÉE n°{} — ENRÔLEMENT COMPLET pour uid {uid} (progression {progress:#06x})", g.folds)
+            }
+            other => return Err(format!("capture {n} : 0x08 → {other:?}")),
+        };
+    }
+    j41_cmd(sep, log, g, sbio_gate::OP_BGOPS_ENABLE, &[]).map_err(j41_fatal)?;
+    Ok(format!("CAPTURE {n} : {what}"))
+}
+
+/// Une passe de match token-less de l'uid enrôlé (image déjà lue) : 0x23, 0x06 (forme mk30, uid 1000), 0x65, 0x07,
+/// puis [0x28, 0x09, 0x1f] si l'image est exploitable, puis 0x22. Ok(None) = le noyau a refusé le 0x23 sans rien envoyer.
+pub fn j41_match_pass(sep: &mut dyn Sep, log: &mut dyn FnMut(&str), g: &mut sbio_gate::J41Gate, image: &[u8], handle: u64) -> Result<Option<String>, String> {
+    let k = g.passes + 1;
+    match j41_cmd(sep, log, g, sbio_gate::OP_ASYNC_CAPTURE, &[]) {
+        Ok(_) => {}
+        Err(CmdErr::NotSent(e)) => {
+            log(&format!("J41 passe {k} : 0x23 NON envoyé ({e})"));
+            return Ok(None);
+        }
+        Err(CmdErr::Fatal(e)) => return Err(e),
+    }
+    j41_cmd(sep, log, g, sbio_gate::OP_IMG_PARAMS, &sbio_gate::build_match_params(g.uid, handle)).map_err(j41_fatal)?;
+    j41_cmd(sep, log, g, sbio_gate::OP_IMAGE, image).map_err(j41_fatal)?;
+    let (r07, _) = j41_cmd(sep, log, g, sbio_gate::OP_IMG_RESULT, &[]).map_err(j41_fatal)?;
+    let img = sbio_gate::classify_img_result(&r07);
+    log(&format!("J41 passe {k} : 0x07 {} o → image {img:?}", r07.len()));
+    if g.phase == sbio_gate::J41Phase::Closing {
+        return Err(format!("passe {k} : 0x07 en erreur (réponse vide / TAG 0xff)"));
+    }
+    let mut what = "image refusée (reprise 0x22)".to_string();
+    if img == sbio_gate::ImgResult::Usable {
+        j41_cmd(sep, log, g, sbio_gate::OP_CACHE_CAPTURE, &[]).map_err(j41_fatal)?;
+        let (r09, ev) = j41_cmd(sep, log, g, sbio_gate::OP_HANDLE_MATCH, &[]).map_err(j41_fatal)?;
+        log(&format!("J41 passe {k} : {}", verdict_line(&r09)));
+        what = match ev {
+            sbio_gate::J41Event::Verdict(sbio_gate::MatchVerdict::Match { uid }) if uid == g.uid => format!("MATCH uid {uid} ✓"),
+            sbio_gate::J41Event::Verdict(sbio_gate::MatchVerdict::NoMatch) => "REFUS (uid 0xffffffff)".into(),
+            other => return Err(format!("passe {k} : 0x09 → {other:?}")),
+        };
+        j41_cmd(sep, log, g, sbio_gate::OP_MATCH_POLICY, &[]).map_err(j41_fatal)?;
+    }
+    j41_cmd(sep, log, g, sbio_gate::OP_BGOPS_ENABLE, &[]).map_err(j41_fatal)?;
+    Ok(Some(format!("PASSE {k} : {what}")))
+}
+
+/// J41 : le 0x03 (comme J39/J40), puis, s'il est accepté, les poses d'enrôlement jusqu'à « complete », puis au plus
+/// `J41_MAX_PASSES` passes de match, puis UN 0x0b. Toute réponse hors forme arrête la série (fail-closed) et ne laisse
+/// que le 0x0b. DOIGT = Albert : un seul et même doigt pour tout le run.
+pub fn enroll_j41<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>) -> Verdict {
+    let indata = sbio_gate::build_enroll_gate();
+    (m.log)(&format!("J41 : SEP> 0x03 commandStartEnroll ({} o, uid {}, credential substitué par le noyau, jamais journalisé)", indata.len(), sbio_gate::J36_ENROLL_UID));
+    let reply = match sep.bio_start(&indata) {
+        Ok(r) => r,
+        Err(e) => return Verdict::Stopped(format!("0x03 (J41) : {e} (EPERM = 0x03 non admis par le noyau, voir dmesg)")),
+    };
+    let (answer, _) = classify_probe(&reply);
+    (m.log)(&format!("SEP< 0x03 (J41) : {answer}"));
+    let ack = matches!(&reply, StartReply::Answer(w) if sbio_gate::decode_enroll_reply(w.tag, &w.b8) == sbio_gate::EnrollReply::Ack);
+    let mut g = sbio_gate::J41Gate::new(sbio_gate::J36_ENROLL_UID);
+    let mut lines: Vec<String> = Vec::new();
+    if !ack {
+        return Verdict::EnrollJ41 { gate: g, lines, stop: format!("0x03 non accepté : {answer} — aucune pose") };
+    }
+    let mut stop = String::new();
+    // Phase 1 : poses jusqu'à « complete » (le SEP décide du nombre ; ENR 7, 2F 10).
+    while !g.enrolled && g.phase == sbio_gate::J41Phase::Enroll {
+        if g.attempts >= sbio_gate::J41_MAX_ATTEMPTS {
+            stop = format!("{} captures sans « complete » (budget J41)", g.attempts);
+            break;
+        }
+        let n = g.attempts + 1;
+        let window = if n == 1 { J41_FIRST_WINDOW_MS } else { J41_POSE_WINDOW_MS };
+        (m.log)(&format!(">>>>>>>>>> ENRÔLEMENT pose {n} : POSE LE DOIGT (toujours le même), à plat, puis attends « RETIRE LE DOIGT » (fenêtre {} s) <<<<<<<<<<", window / 1000));
+        let image = match m.read_finger_image(window) {
+            Ok(i) => i,
+            Err(e) => {
+                stop = format!("pose {n} : doigt non détecté ({e})");
+                break;
+            }
+        };
+        match j41_capture(sep, m.log, &mut g, &image, u64::from(n)) {
+            Ok(l) => {
+                (m.log)(&format!("J41 {l}"));
+                lines.push(l);
+            }
+            Err(e) => {
+                stop = format!("enrôlement arrêté : {e}");
+                break;
+            }
+        }
+        if let Err(e) = m.rest_after_pose(SensorStop::EndCapture41, REST_TIMEOUT_MS) {
+            stop = format!("après la pose {n} : {e}");
+            break;
+        }
+    }
+    // Phase 2 : passes de match token-less de l'uid enrôlé.
+    if g.enrolled && g.phase == sbio_gate::J41Phase::Match {
+        (m.log)("J41 : ENRÔLEMENT COMPLET — passes de match (le même doigt)");
+        while g.passes < sbio_gate::J41_MAX_PASSES && g.refus < sbio_gate::J41_MAX_REFUS && g.phase == sbio_gate::J41Phase::Match {
+            let k = g.passes + 1;
+            (m.log)(&format!(">>>>>>>>>> MATCH {k}/{} : POSE LE DOIGT ENRÔLÉ (fenêtre {} s) <<<<<<<<<<", sbio_gate::J41_MAX_PASSES, J41_POSE_WINDOW_MS / 1000));
+            let image = match m.read_finger_image(J41_POSE_WINDOW_MS) {
+                Ok(i) => i,
+                Err(e) => {
+                    stop = format!("match {k} : doigt non détecté ({e})");
+                    break;
+                }
+            };
+            match j41_match_pass(sep, m.log, &mut g, &image, 0x100 + u64::from(k)) {
+                Ok(Some(l)) => {
+                    (m.log)(&format!("J41 {l}"));
+                    lines.push(l);
+                }
+                Ok(None) => {
+                    stop = format!("passe {k} refusée par le noyau (lockState uid 1000 / budget, voir dmesg)");
+                    break;
+                }
+                Err(e) => {
+                    stop = format!("passes arrêtées : {e}");
+                    break;
+                }
+            }
+            if g.passes < sbio_gate::J41_MAX_PASSES && g.refus < sbio_gate::J41_MAX_REFUS {
+                if let Err(e) = m.rest_after_pose(SensorStop::EndCapture41, REST_TIMEOUT_MS) {
+                    stop = format!("après la passe {k} : {e}");
+                    break;
+                }
+            }
+        }
+        if stop.is_empty() {
+            stop = format!("{} passe(s) jouée(s)", g.passes);
+        }
+    }
+    // Clôture (ENR L6675) : un 0x0b, sauf session déjà close.
+    if g.phase != sbio_gate::J41Phase::Closed {
+        match j41_cmd(sep, m.log, &mut g, sbio_gate::OP_CANCEL, &[]) {
+            Ok(_) => (m.log)("J41 : 0x0b de clôture ACQUITTÉ"),
+            Err(e) => (m.log)(&format!("J41 : 0x0b de clôture non abouti ({})", j41_fatal(e))),
+        }
+    }
+    (m.log)(&format!(
+        "J41 BILAN : {} capture(s), {} pose(s) intégrée(s), enrôlé {}, {} passe(s), {} match(s), {} refus ; fin : {stop}",
+        g.attempts, g.folds, g.enrolled, g.passes, g.matches, g.refus
+    ));
+    Verdict::EnrollJ41 { gate: g, lines, stop }
 }
 
 /// Number of steps of the kernel whitelist (sanity for the tests: the daemon uses all of them, in order).
@@ -2985,5 +3202,132 @@ mod multipass_tests {
         let (mut st, _) = serve_with(sbio_gate::MATCH_PASSES_MAX, Failures { refus: 3, grant: 0 });
         assert_eq!(req(&mut sep, &mut PoseSensor::new(), &mut st, None).0, Outcome::Locked);
         assert!(sep.sent.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod j41_tests {
+    use super::*;
+
+    /// A Sep that plays the KERNEL side of J41: its own `J41Gate` (the authority) admits or refuses each command, then
+    /// answers with scripted replies (0x07 usable / refused, 0x08 progress / complete, 0x09 verdict).
+    struct GateSep {
+        g: sbio_gate::J41Gate,
+        lock: Option<u16>,
+        img_ok: Vec<bool>,
+        folds: Vec<Vec<u8>>,
+        verdicts: Vec<u32>,
+        sent: Vec<(u8, usize)>,
+    }
+    fn info(done: u16, progress: u16, complete: u32, uid: u32) -> Vec<u8> {
+        let mut b = vec![0u8; sbio_gate::ENROLL_INFO_LEN];
+        b[0..2].copy_from_slice(&done.to_le_bytes());
+        b[4..6].copy_from_slice(&progress.to_le_bytes());
+        b[sbio_gate::ENROLL_INFO_COMPLETE_OFF..sbio_gate::ENROLL_INFO_COMPLETE_OFF + 4].copy_from_slice(&complete.to_le_bytes());
+        b[sbio_gate::ENROLL_INFO_UID_OFF..sbio_gate::ENROLL_INFO_UID_OFF + 4].copy_from_slice(&uid.to_le_bytes());
+        b
+    }
+    impl Sep for GateSep {
+        fn cmd(&mut self, op: u8, payload: &[u8]) -> Result<Vec<u8>, String> {
+            self.cmd_x(op, payload).map_err(|e| format!("{e:?}"))
+        }
+        fn cmd_x(&mut self, op: u8, payload: &[u8]) -> Result<Vec<u8>, CmdErr> {
+            if let Err(e) = self.g.admit(op, payload, self.lock) {
+                return Err(if op == sbio_gate::OP_ASYNC_CAPTURE { CmdErr::NotSent(format!("{e:?}")) } else { CmdErr::Fatal(format!("Halted : {e:?}")) });
+            }
+            self.sent.push((op, payload.len()));
+            let r = match op {
+                sbio_gate::OP_IMG_RESULT => {
+                    let mut b = vec![0u8; sbio_gate::IMG_RESULT_LEN];
+                    if self.img_ok.remove(0) {
+                        b[6] = 1;
+                        b[7] = 1;
+                    } else {
+                        b[2] = 2;
+                    }
+                    b
+                }
+                sbio_gate::OP_HANDLE_ENROLL => self.folds.remove(0),
+                sbio_gate::OP_HANDLE_MATCH => {
+                    let uid = self.verdicts.remove(0);
+                    let mut b = vec![0u8; sbio_gate::MATCH_INFO_LEN];
+                    b[..4].copy_from_slice(&uid.to_le_bytes());
+                    if uid != sbio_gate::MATCH_NO_MATCH_UID {
+                        b[4] = 1;
+                    }
+                    b
+                }
+                sbio_gate::OP_MATCH_POLICY => vec![5, 5],
+                _ => Vec::new(),
+            };
+            self.g.on_reply(op, &r);
+            Ok(r)
+        }
+    }
+    fn gate_sep() -> GateSep {
+        GateSep { g: sbio_gate::J41Gate::new(1000), lock: Some(0x0208), img_ok: Vec::new(), folds: Vec::new(), verdicts: Vec::new(), sent: Vec::new() }
+    }
+
+    #[test]
+    fn j41_enroll_then_match_frames_pass_the_kernel_gate() {
+        let mut sep = gate_sep();
+        sep.img_ok = vec![true, false, true, true, true, false];
+        sep.folds = vec![info(0, 0x3d, 0, 0), info(1, 0xff, 1, 1000)];
+        sep.verdicts = vec![1000, sbio_gate::MATCH_NO_MATCH_UID];
+        let mut g = sbio_gate::J41Gate::new(1000);
+        let image = vec![0x80u8; sbio_gate::MATCH_IMAGE_TOTAL];
+        let mut log = |_: &str| {};
+        assert!(j41_capture(&mut sep, &mut log, &mut g, &image, 1).unwrap().contains("INTÉGRÉE n°1"));
+        assert!(j41_capture(&mut sep, &mut log, &mut g, &image, 2).unwrap().contains("REFUSÉE"));
+        assert!(j41_capture(&mut sep, &mut log, &mut g, &image, 3).unwrap().contains("COMPLET"));
+        assert!(g.enrolled && g == sep.g);
+        assert!(j41_match_pass(&mut sep, &mut log, &mut g, &image, 0x101).unwrap().unwrap().contains("MATCH uid 1000"));
+        assert!(j41_match_pass(&mut sep, &mut log, &mut g, &image, 0x102).unwrap().unwrap().contains("REFUS"));
+        assert!(j41_match_pass(&mut sep, &mut log, &mut g, &image, 0x103).unwrap().unwrap().contains("refusée"));
+        assert_eq!((g.passes, g.matches, g.refus), (3, 1, 1));
+        assert_eq!(g, sep.g);
+        let ops: Vec<u8> = sep.sent.iter().map(|x| x.0).collect();
+        assert_eq!(
+            ops,
+            vec![
+                0x23, 0x06, 0x65, 0x07, 0x28, 0x08, 0x22, // capture 1
+                0x23, 0x06, 0x65, 0x07, 0x28, 0x22, // capture 2 (refusée)
+                0x23, 0x06, 0x65, 0x07, 0x28, 0x08, 0x22, // capture 3 (complete)
+                0x23, 0x06, 0x65, 0x07, 0x28, 0x09, 0x1f, 0x22, // passe 1
+                0x23, 0x06, 0x65, 0x07, 0x28, 0x09, 0x1f, 0x22, // passe 2
+                0x23, 0x06, 0x65, 0x07, 0x22, // passe 3 (image refusée)
+            ]
+        );
+        // jamais de sauvegarde ni d'extend-enroll
+        assert!(!ops.iter().any(|o| [0x27, 0x6c, 0x37, 0x54, 0x70, 0x71, 0x6d].contains(o)));
+    }
+
+    #[test]
+    fn j41_kernel_refusals() {
+        // lockState uid 1000 absent : le 0x23 du match n'est pas envoyé (NotSent), pas d'arrêt fatal
+        let mut sep = gate_sep();
+        sep.img_ok = vec![true];
+        sep.folds = vec![info(1, 0xff, 1, 1000)];
+        sep.lock = None;
+        let mut g = sbio_gate::J41Gate::new(1000);
+        let image = vec![0u8; sbio_gate::MATCH_IMAGE_TOTAL];
+        let mut log = |_: &str| {};
+        j41_capture(&mut sep, &mut log, &mut g, &image, 1).unwrap();
+        assert_eq!(j41_match_pass(&mut sep, &mut log, &mut g, &image, 0x101).unwrap(), None);
+        assert_eq!(g.passes, 0);
+        // 0x08 complet pour un autre uid : arrêt, seul le 0x0b reste
+        let mut sep = gate_sep();
+        sep.img_ok = vec![true];
+        sep.folds = vec![info(1, 0xff, 1, 501)];
+        let mut g = sbio_gate::J41Gate::new(1000);
+        assert!(j41_capture(&mut sep, &mut log, &mut g, &image, 1).is_err());
+        assert_eq!(g.phase, sbio_gate::J41Phase::Closing);
+        assert!(j41_cmd(&mut sep, &mut log, &mut g, sbio_gate::OP_CANCEL, &[]).is_ok());
+        assert_eq!(sep.g.phase, sbio_gate::J41Phase::Closed);
+        // une image tronquée est refusée localement, rien n'est envoyé
+        let mut sep = gate_sep();
+        let mut g = sbio_gate::J41Gate::new(1000);
+        assert!(j41_capture(&mut sep, &mut log, &mut g, &image[..0x100], 1).is_err());
+        assert_eq!(sep.sent.iter().map(|x| x.0).collect::<Vec<_>>(), vec![0x23, 0x06]);
     }
 }
