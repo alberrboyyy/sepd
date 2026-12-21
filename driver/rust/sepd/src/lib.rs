@@ -30,6 +30,7 @@
 pub mod enroll;
 pub mod epoch;
 pub mod serve;
+pub mod stop;
 
 use sep_proto::word::Word;
 use sep_proto::xart::*;

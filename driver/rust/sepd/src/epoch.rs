@@ -269,7 +269,7 @@ pub struct Report {
 pub fn inspect(dir: &Path) -> Result<Report, String> {
     let r = replay(&read_journal(dir)?)?;
     let ok = compare(dir, &r.expected).map_err(|e| match &r.open {
-        Some(o) => format!("{e} (SAVE {} not finished: the next start of sepd resolves it)", o.rank),
+        Some(o) => format!("{e} (SAVE {} not finished: docs/store_persistant.md §4)", o.rank),
         None => e,
     });
     Ok(Report {
