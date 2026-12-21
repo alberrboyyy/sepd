@@ -5456,3 +5456,8 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
   sks_setenv, passcode par stdin). Tests : sep-proto 149, sbiod 29+18, sks-setenv 18+3+4, sepd 3+7+4+6 (step5_57
   déjà rouge). Binaires `~/kbuild/j42` (SHA256SUMS.j42, .ko 9480644b). Scripts `pending/j42_enroll.sh`,
   `pending/sepd_go.sh` (selftests OK). Rien joué sur matériel.
+
+## 2026-12-21 21:30 — J42a run n°1 (logs/20261221-213057_j42-enroll) — agent principal
+- VU : 2 passes capteur + init catacombe (0x6b, 0x2d, 0x6b) OK ; puis « bio_start non pris en charge » : l'enveloppe
+  `EpochSep` de sepd ne déléguait pas `bio_start` (même erreur que `listen` au run mk30 03:44). 0x03 jamais envoyé,
+  chaîne EP 0x12 non jouée, 0 SAVE, store 201 intact. Fix : délégation. sepd d62dd740.

@@ -259,6 +259,10 @@ impl sbiod::Sep for EpochSep<'_> {
     fn listen(&mut self, ms: u64) -> Result<Option<sbiod::SepEvent>, String> {
         self.dev.listen(ms)
     }
+    // J42 : à déléguer aussi (sinon « bio_start non pris en charge » : run 2026-12-21 21:30, 0x03 jamais envoyé).
+    fn bio_start(&mut self, payload: &[u8]) -> Result<sbiod::StartReply, String> {
+        self.dev.bio_start(payload)
+    }
     fn keep_biolockout(&mut self, rec: &[u8]) -> Result<String, String> {
         epoch::put_hrlb(&self.store, rec).map_err(|e| format!("{}: {e}", self.store.join(epoch::HRLB).display()))?;
         Ok(format!("{} (précédent -> {})", self.store.join(epoch::HRLB).display(), epoch::HRLB_PREV))
