@@ -5270,3 +5270,11 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - Choix xART : `xart_save_policy=1` (SAVE différé, jamais d'ACK), copie du store servie, prod en lecture seule ; ordre différé (2 passes capteur, puis chaîne EP 0x12, puis 0x03 dès PARAM 0).
 - Code : allow_sks=27, allow_sbio_bio=3, `check_j36_vs_against_cls`, `ENROLL_GATE`, sks_setenv `--enroll-gate`/`check-j36`, sbiod `--upto enroll-gate`. Tests cargo verts (sep-proto lib 130, sbiod, sks-setenv ; `tests/replay.rs step5_57` échouait déjà avant). `.ko` 1729ce3f (vermagic 7.3.7-1-1-ARCH), binaires `~/kbuild/j36/SHA256SUMS.j36`.
 - Script : `pending/j36_native_enroll_gate.sh` (selftest OK) ; 1er run = go Albert. Doc : `docs/native_enroll_gate_j36.md`.
+
+## 2026-12-21 15:22 — J36 (logs/20261221-152158_j36-native-enroll-gate) — agent principal
+- VU : 2 passes capteur OK ; create_keybag/copy/make_system PARAM 0, change_lock_state déverrouillé (comme J35) ;
+  **verify_secret 0x8c (passcode de test + credential de TEST 16 o) → TAG 0xa1 PARAM −1** ; un SAVE master différé
+  (#1/8) au même moment ; 0x03 NON envoyé (porte noyau, prérequis absent), pas de Halted. Store de prod inchangé.
+- Lecture : le passcode seul passe (J35 PARAM 0) ; ajouter un credential arbitraire → −1. Le credential n'est donc pas
+  libre : soit il doit exister côté SEP (contexte ACM créé par scrd EP 0x0a, non capturé — cf. J20 err 94), soit il faut
+  d'abord le 0x7c sans credential (macOS en envoie deux avant le 0x8c ; J36 l'a sauté). HYPOTHÈSES.
