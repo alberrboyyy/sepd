@@ -5252,3 +5252,21 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
   `docs/native_keybag_passcode.md` §1.
 - Code : `allow_sks=26` (sep_native, .ko 05e93db5) + `sks_setenv run --passcode-probe` / `check-j35` (25643be5) ;
   `pending/j35_native_keybag_passcode.sh` (selftest OK, store de production jamais servi : copie + save_ack=0). JAMAIS LANCÉ.
+
+## 2026-12-21 14:45 — J35 (logs/20261221-144543_j35-native-keybag-passcode) — 🔓 passcode natif RECONNU
+- VU : getcap/setenv OK ; create_keybag(uid 1000, blob1 = passcode de test 6 o) PARAM 0 handle 1 ; copy, make_system
+  PARAM 0 ; change_lock_state(passcode) → NOTIF déverrouillage DATA 0xfffffc18 ; **verify_secret 0x7c (SANS credential,
+  secret = passcode du create) → TAG 0xa1 PARAM 0**. J21/J22 (secret ≠ blob1) rendaient −5 : la forme était fausse, pas
+  le principe. 1er contexte passcode validé 100 % natif.
+- VU : ~1 s après, SAVE xART TYPE 0x01 (save_xart, PARAM 0x59, 857 o = même forme que le master_2 des SAVE de login)
+  → Halted sans ACK (save_ack=0, voulu). Store de production INCHANGÉ (manifeste), copie supprimée.
+- Suite : 2e temps = verify_secret à credential (0x8c, VU macOS 003319) puis 0x03 commandStartEnroll (mur J26 code 1).
+  Il faudra gérer ce SAVE (ACK cohérent dans le store de production, ou politique différée) pour aller jusqu'au 0x03.
+
+## 2026-12-21 — J36 préparé : verify_secret 0x8c (passcode + credential de test) puis 0x03, SAVE différé (driver, hors matériel, Opus 5.5)
+- Source : ENR `traces/20261206-012002…` OOL 003319/003329/001759 (égalités d'octets, rien affiché) ; J35 `logs/20261221-144543…/kernel.log` L305/L317/L318 ; J22/J26 kernel.log (0 SAVE) ; mk26 (journal L5090-5093).
+- VU : credential 16 o du 0x03 = blob#2 du verify_secret 0x8c 003319 (1re apparition) ; présent dans 9 tampons A, 0 tampon B ; 0x03 uid 502 = neg_uid −502 du verify_secret ; aucun SAVE macOS entre 003319 et le 0x03 (1er SAVE 65 s plus tard).
+- Déduit : credential fabriqué côté AP (scrd non capturé : non exclu) ; SAVE J35 = 1er verify_secret accepté sur un keybag jamais persisté.
+- Choix xART : `xart_save_policy=1` (SAVE différé, jamais d'ACK), copie du store servie, prod en lecture seule ; ordre différé (2 passes capteur, puis chaîne EP 0x12, puis 0x03 dès PARAM 0).
+- Code : allow_sks=27, allow_sbio_bio=3, `check_j36_vs_against_cls`, `ENROLL_GATE`, sks_setenv `--enroll-gate`/`check-j36`, sbiod `--upto enroll-gate`. Tests cargo verts (sep-proto lib 130, sbiod, sks-setenv ; `tests/replay.rs step5_57` échouait déjà avant). `.ko` 1729ce3f (vermagic 7.3.7-1-1-ARCH), binaires `~/kbuild/j36/SHA256SUMS.j36`.
+- Script : `pending/j36_native_enroll_gate.sh` (selftest OK) ; 1er run = go Albert. Doc : `docs/native_enroll_gate_j36.md`.

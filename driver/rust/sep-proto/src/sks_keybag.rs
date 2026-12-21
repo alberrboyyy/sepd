@@ -1305,6 +1305,33 @@ pub fn check_j35_vs_against_cls(cls: &ChangeLockStateReq, vs: &VerifySecretNcReq
     Ok(())
 }
 
+// --- J36 (allow_sks=27) : verify_secret 0x8c (passcode de test + credential de test) avant le 0x03 -------------------
+// Forme VU (`docs/native_enroll_gate_j36.md` §2) : trace 20261206-012002, 003319 = verify_secret DATA 0x008c0000,
+// blob#1 = les 6 o du blob1 du create_keybag 001759 (égalité d'octets), blob#2 = 16 o = le CredentialSet du 0x03
+// 003329 (égalité d'octets), PARAM 0 ; 72 ms plus tard le 0x03 (uid 502 = le keybag −502 visé). J36 rejoue ce couple
+// sur NOTRE keybag : secret = `J35_PROBE_PASS` (J35 : PARAM 0), credential = `sbio_gate::J36_ENROLL_CRED`.
+
+/// Porte de COHÉRENCE J36 sur un verify_secret 0x8c déjà passé par `check_verify_secret` : secret = passcode de test,
+/// credential = credential de test J36, neg_uid = celui de l'uid 1000 (`sbio_gate::J36_ENROLL_UID`, l'userID du 0x03),
+/// et neg_uid / handle_y = ceux du change_lock_state accepté (dont le blob est aussi le passcode de test).
+pub fn check_j36_vs_against_cls(cls: &ChangeLockStateReq, vs: &VerifySecretReq) -> Result<()> {
+    j35_pin("J36 : secret du verify_secret != passcode de test J35PRB", &vs.secret)?;
+    j35_pin("J36 : blob du change_lock_state != passcode de test J35PRB", &cls.account[..cls.account_len])?;
+    if vs.credential != crate::sbio_gate::J36_ENROLL_CRED {
+        return Err(Error::Unexpected("J36 : credential du verify_secret != credential de test J36"));
+    }
+    if vs.neg_uid != neg_uid(crate::sbio_gate::J36_ENROLL_UID) {
+        return Err(Error::OutOfRange("J36 : neg_uid du verify_secret != celui de l'uid 1000", u64::from(vs.neg_uid)));
+    }
+    if vs.neg_uid != cls.neg_uid {
+        return Err(Error::OutOfRange("J36 : neg_uid du verify_secret != celui du change_lock_state", u64::from(vs.neg_uid)));
+    }
+    if vs.handle_y != cls.handle_y {
+        return Err(Error::OutOfRange("J36 : handle_y du verify_secret != celui du change_lock_state", vs.handle_y));
+    }
+    Ok(())
+}
+
 // --- kc_wrap (TAG fil 0x08) — J24 : scelle 32 o de matière bio en keyclass 7 sur NOTRE keybag natif déverrouillé ------
 // Grille VU trace enroll fen.04 (`sks_keybag_unlock.md` §10.2/§10.9, corps après l'en-tête IPC v2 0x54) : état/op u32
 // @0x54 = 0, session u64 @0x58, handle(keybag) u32 @0x60 = neg_uid, keyclass u32 @0x64 = 0x07 (constante sur les 27
@@ -2861,6 +2888,28 @@ mod tests {
         // Le create_keybag porte la même valeur en blob1 (épinglée par le noyau au niveau 26).
         let ckb = check_createkeybag(&encode_createkeybag(&f, 1, &J35_PROBE_PASS).unwrap()).unwrap();
         assert!(j35_pin("x", &ckb.account[..ckb.account_len]).is_ok());
+    }
+
+    #[test]
+    fn j36_verify_secret_cred_pin_and_coherence() {
+        let f = fields();
+        let cred = crate::sbio_gate::J36_ENROLL_CRED;
+        let b = encode_verify_secret(&f, 1, 0xffff_fc18, &J35_PROBE_PASS, &cred).unwrap();
+        assert_eq!(b.len(), 0x8c);
+        assert_eq!(&b[0x74..0x84], &cred);
+        let v = check_verify_secret(&b).unwrap();
+        let cls = check_change_lock_state(&encode_change_lock_state(&f, 1, 0xffff_fc18, &J35_PROBE_PASS).unwrap()).unwrap();
+        assert!(check_j36_vs_against_cls(&cls, &v).is_ok());
+        let bad = |hy: u64, nu: u32, sec: &[u8], cr: &[u8]| check_verify_secret(&encode_verify_secret(&f, hy, nu, sec, cr).unwrap()).unwrap();
+        assert!(check_j36_vs_against_cls(&cls, &bad(1, 0xffff_fc18, b"albert", &cred)).is_err());
+        assert!(check_j36_vs_against_cls(&cls, &bad(1, 0xffff_fc18, &J35_PROBE_PASS, b"J26-PROBE-NOTACM")).is_err());
+        assert!(check_j36_vs_against_cls(&cls, &bad(2, 0xffff_fc18, &J35_PROBE_PASS, &cred)).is_err());
+        assert!(check_j36_vs_against_cls(&cls, &bad(1, 0xffff_fe0b, &J35_PROBE_PASS, &cred)).is_err());
+        let cls501 = check_change_lock_state(&encode_change_lock_state(&f, 1, 0xffff_fe0b, &J35_PROBE_PASS).unwrap()).unwrap();
+        assert!(check_j36_vs_against_cls(&cls501, &bad(1, 0xffff_fe0b, &J35_PROBE_PASS, &cred)).is_err());
+        let cls_alb = check_change_lock_state(&encode_change_lock_state(&f, 1, 0xffff_fc18, b"albert").unwrap()).unwrap();
+        assert!(check_j36_vs_against_cls(&cls_alb, &v).is_err());
+        assert_eq!(neg_uid(crate::sbio_gate::J36_ENROLL_UID), 0xffff_fc18);
     }
 
     #[test]
