@@ -12,13 +12,11 @@
   initialisée ; silence = SAVE non acquitté.
 - **J42 (persistance) intégré dans sepd** (docs/native_enroll_j42.md, docs/sepd_serve.md §10) : `sepd enroll`
   (pending/j42_enroll.sh) puis `sepd serve` natif (pending/sepd_go.sh), passcode dans /etc/sepd/passcode (test : J35PRB).
-  Run n°2 (21:56) : enrôlement + finalisation 13/13 OK, exports écrits, MAIS HRLB du 0x70 = 0x7e o (pas 0x69) refusé
-  par notre contrôle → pas de MANIFEST. Fix en cours/fait (accepter 0x69 et 0x7e, y compris porte noyau 0x71) →
-  REJOUER `pending/j42_enroll.sh` (doigt), puis `pending/sepd_go.sh` (J42b, jamais joué).
-  Fix HRLB COMMITÉ (5855ed4) : liste blanche 0x69/0x7e (+0x04 = 1 en natif, 2 sous macOS ; hypothèse « +0x15 par
-  utilisateur » NON établie), run inachevé rangé dans /var/lib/sepd-enroll/prev/. Binaires ~/kbuild/j42 : .ko 34903dd5,
-  sepd 7cb67cba. Risque non testé : le run n°2 a déjà scellé une catacombe système (5 SAVE) ; le nouveau J42a ré-enrôle
-  sans l'importer → si refus, symptôme probable 0x03 refusé ou Halt au 0x6c/0x37.
+  **J42a RÉUSSI au run n°3 (22:13, logs/20261221-221332_j42-enroll sur le Mac)** : 7 poses, finalisation 13/13, HRLB 0x7e
+  gardé, MANIFEST écrit (génération 216), 5 SAVE acquittés. NE PAS relancer j42_enroll.sh (il refuse : MANIFEST présent).
+  **PROCHAIN = J42b, jamais joué** : reboot (Albert), `sudo pending/sepd_go.sh` (1er run = go d'Albert), attendre « init OK »,
+  puis `sudo ~/kbuild/j42/sepctl verify` avec le doigt enrôlé. Lecture des échecs : docs/native_enroll_j42.md §7.
+  Binaires ~/kbuild/j42 : .ko 34903dd5, sepd 7cb67cba.
   ⚠️ J42a scelle notre catacombe système : retour à mk30/uid 501 = DFU (accepté par Albert, bascule uid 1000).
 
 ## Règles d'Albert à connaître (en plus de CLAUDE.md)

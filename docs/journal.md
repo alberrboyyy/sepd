@@ -5483,3 +5483,18 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
   réécrit tout (tmp + rename), MANIFEST en dernier. Tests : sep-proto 150 (+1), sbiod 30 (+1), sepd enroll étendu
   (step5_57 déjà rouge). Binaires `~/kbuild/j42` : .ko 34903dd5, sepd 7cb67cba, sepctl 499fa216, sks_setenv a76db7d5
   (changés par la recompilation de sep-proto) ; selftests j42_enroll.sh et sepd_go.sh OK. Rien joué sur matériel.
+
+## 2026-12-21 22:13 — ⭐ J42a run n°3 (logs/20261221-221332_j42-enroll, sur le Mac) — 🎯 ENRÔLEMENT NATIF PERSISTÉ (agent principal, PC, Opus 5.6)
+- Source : sortie console du run collée par Albert (résumé noyau + sepd) ; les logs bruts sont sur le Mac, non relus ici.
+- VU : 0x03 ack 0xfc ; 7 captures, 7 poses intégrées (0x3c → 0x79 → 0xb1 → 0xf4 → 0xf5 → 0xf5 → 0xff), « complete » uid 1000 ;
+  finalisation 13/13 pas ; exports uid 1000 (0x2cb4 o) et système (0x114 o) écrits avant leur 0x37 ; HRLB 0x7e o accepté et
+  gardé dans le store d'époque ; 0x0b acquitté ; MANIFEST écrit en dernier (génération 216) ; `sepd enroll` rc=0.
+- VU : 5 SAVE persistés puis acquittés, store 211 → 216. Trois pendant la chaîne keystore (master 857 o, locker 127 o, master
+  857 o), deux (master 1138 o) entre l'export système et la réponse de son 0x37. Aucun pendant le 0x6c(−1) ni pendant le
+  0x70 : conforme à C11 (13.5) pour le 0x6c(−1), différent d'ENR (13.7.8 : 2 au 1er 0x6c(−1), 1 au 0x70).
+- Tranché (n=1) : le fix HRLB 0x7e côté 0x70 fonctionne ; ré-enrôler avec 0x2d (NoCatacomb) est admis alors que le run n°2 avait
+  déjà scellé une catacombe système (risque noté au handoff, non survenu).
+- Relecture hors matériel du chemin J42b : `EpochSep` délègue les 7 méthodes du trait `Sep` ; `MATCH_UID` = 1000 côté sbiod et
+  `match_uid()` côté noyau ; tests sepd verts (3+7+4+6). Aucun changement de code.
+- RESTE À PROUVER : que ces fichiers se rechargent après un reboot. C'est J42b (`pending/sepd_go.sh`), jamais joué. Tant qu'il n'a
+  pas matché, « Touch ID natif persistant » reste une hypothèse.
