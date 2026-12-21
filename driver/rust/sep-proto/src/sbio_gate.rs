@@ -1354,6 +1354,8 @@ pub enum J41Phase {
     Enroll,
     /// Passes de match token-less de l'uid enrôlé.
     Match,
+    /// J42a seulement : sauvegarde de la catacombe après « complete » (`J42A_FINALIZE`, dans l'ordre), puis 0x0b.
+    Finalize,
     /// Après une réponse hors forme : seul le 0x0b de clôture est admis.
     Closing,
     /// Après le 0x0b : plus rien.
@@ -1370,6 +1372,12 @@ pub enum J41Event {
     AttemptEnd,
     PassEnd,
     Closed,
+    /// J42a : réponse d'une requête de la finalisation (opcode), sans contenu lu.
+    FinStep(u8),
+    /// J42a : export `0x6c` conforme (LTFC, uid attendu) ; `system` = catacombe 0xffffffff ; `len` = total.
+    Exported { system: bool, len: usize },
+    /// J42a : réponse `0x70` conforme (magic HRLB) ; fin de la finalisation, seul le 0x0b reste admis.
+    Hrlb(usize),
 }
 
 /// Porte J41 : état pur, même code dans le noyau (autorité) et dans sbiod (tests). `admit` ne change rien ; `on_reply`
@@ -1388,11 +1396,46 @@ pub struct J41Gate {
     pub passes: u32,
     pub matches: u32,
     pub refus: u32,
+    /// J42a : après « complete », finalisation (`J42A_FINALIZE`) au lieu des passes de match.
+    pub finalize: bool,
+    /// J42a : identifiant du gabarit rendu par le 0x08 « complete » (`+0xc06`), recopié tel quel dans le 0x54. Jamais
+    /// journalisé.
+    pub tid: [u8; TEMPLATE_ID_LEN],
+    /// J42a : rang dans `J42A_FINALIZE` (0 = le prochain mot est le 0x2b).
+    pub fin: u8,
+    /// J42a : exports `0x6c` conformes reçus (utilisateur, système).
+    pub exported_user: bool,
+    pub exported_system: bool,
 }
 
 impl J41Gate {
     pub const fn new(uid: u32) -> Self {
-        J41Gate { uid, phase: J41Phase::Enroll, rank: 0, img: None, attempts: 0, folds: 0, progress: 0, enrolled: false, passes: 0, matches: 0, refus: 0 }
+        J41Gate {
+            uid,
+            phase: J41Phase::Enroll,
+            rank: 0,
+            img: None,
+            attempts: 0,
+            folds: 0,
+            progress: 0,
+            enrolled: false,
+            passes: 0,
+            matches: 0,
+            refus: 0,
+            finalize: false,
+            tid: [0; TEMPLATE_ID_LEN],
+            fin: 0,
+            exported_user: false,
+            exported_system: false,
+        }
+    }
+
+    /// J42a (allow_sks=33) : mêmes captures que J41, puis, au « complete », la finalisation `J42A_FINALIZE` (au lieu des
+    /// passes de match), puis le 0x0b.
+    pub const fn new_j42a(uid: u32) -> Self {
+        let mut g = Self::new(uid);
+        g.finalize = true;
+        g
     }
 
     /// `lock` = dernier lockState notifié pour `uid` (TAG 0x01, `PARAM << 8 | TYPE`), exigé avant chaque passe de match.
@@ -1410,6 +1453,7 @@ impl J41Gate {
         let retry = self.img == Some(ImgResult::Retry);
         match (self.phase, self.rank, op) {
             (J41Phase::Closing, _, _) => Err(Error::Unexpected("J41: only the closing 0x0b is admitted")),
+            (J41Phase::Finalize, _, _) => check_j42a_finalize(self.fin, op, payload, self.uid, &self.tid),
             (J41Phase::Enroll, 0, OP_ASYNC_CAPTURE) if self.attempts < J41_MAX_ATTEMPTS => empty(&MATCH_SEQUENCE[0]),
             (J41Phase::Enroll, 0, OP_ASYNC_CAPTURE) => Err(Error::Unexpected("J41: capture budget reached")),
             (J41Phase::Match, 0, OP_ASYNC_CAPTURE) => {
@@ -1442,6 +1486,9 @@ impl J41Gate {
         if op == OP_CANCEL {
             self.phase = J41Phase::Closed;
             return J41Event::Closed;
+        }
+        if self.phase == J41Phase::Finalize {
+            return self.on_finalize_reply(op, reply);
         }
         let end_of_unit = |g: &mut J41Gate| {
             g.rank = 0;
@@ -1489,6 +1536,23 @@ impl J41Gate {
                         self.progress = progress;
                         self.enrolled = true;
                         self.rank = 6;
+                        if self.finalize {
+                            // ENR L6333-L6337 : après le 0x08 « complete », macOS enchaîne 0x2b 0x39 0x22 … (le 0x22 de fin de
+                            // capture est le 3e pas de la finalisation, pas un 0x22 en plus).
+                            match enroll_template_id(reply) {
+                                Some(t) => {
+                                    self.tid = t;
+                                    self.phase = J41Phase::Finalize;
+                                    self.fin = 0;
+                                    self.rank = 0;
+                                    self.img = None;
+                                }
+                                None => {
+                                    f = EnrollFold::NonConforming("0x08: complete without a template id (+0xc06 all zero)");
+                                    self.phase = J41Phase::Closing;
+                                }
+                            }
+                        }
                     }
                     EnrollFold::Complete { .. } => {
                         f = EnrollFold::NonConforming("0x08: complete for another uid");
@@ -1534,6 +1598,210 @@ impl J41Gate {
             }
         }
     }
+
+    /// J42a : réponse complète au pas `self.fin` de `J42A_FINALIZE` (admis par `check_j42a_finalize`). Les exports `0x6c`
+    /// doivent être un LTFC de l'uid demandé ; le `0x70` un HRLB ; les autres réponses ne sont pas lues. Hors forme →
+    /// `Closing` (seul le 0x0b reste admis).
+    fn on_finalize_reply(&mut self, op: u8, reply: &[u8]) -> J41Event {
+        let Some(&(want_op, arg)) = J42A_FINALIZE.get(usize::from(self.fin)) else {
+            self.phase = J41Phase::Closing;
+            return J41Event::Step;
+        };
+        if op != want_op {
+            self.phase = J41Phase::Closing;
+            return J41Event::Step;
+        }
+        self.fin += 1;
+        match (op, arg) {
+            (OP_PREPARE_SAVE_CATACOMB, FinArg::CatUser) | (OP_PREPARE_SAVE_CATACOMB, FinArg::CatSystem) => {
+                let system = arg == FinArg::CatSystem;
+                let want = if system { CATACOMB_UID_NONE } else { self.uid };
+                match catacomb_uid(reply) {
+                    Ok(u) if u == want && reply.len() <= MAX_CMD_IN && reply.len().div_ceil(OOL_MAX_CHUNK) <= CALIB_FRAGS => {
+                        if system {
+                            self.exported_system = true;
+                        } else {
+                            self.exported_user = true;
+                        }
+                        J41Event::Exported { system, len: reply.len() }
+                    }
+                    _ => {
+                        self.phase = J41Phase::Closing;
+                        J41Event::Step
+                    }
+                }
+            }
+            (OP_SAVE_BIOLOCKOUT, _) => {
+                self.phase = J41Phase::Closing;
+                if reply.len() >= 8 && reply[..4] == BIOLOCKOUT_MAGIC {
+                    J41Event::Hrlb(reply.len())
+                } else {
+                    J41Event::Step
+                }
+            }
+            _ => J41Event::FinStep(op),
+        }
+    }
+}
+
+// --- J42a (allow_sks=33, `docs/native_enroll_j42.md`) : finalisation macOS d'un 1er doigt = sauvegarde de la catacombe ---
+// Source : ENR `traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll` L6337-L6401 (1er doigt de l'uid 0x1f6, catacombe
+// système partie de 0x2d NoCatacomb comme en natif J39-J41), formes recoupées en 13.5 par C11
+// `traces/20261108-025802_c11-doigt-tranchant` L2355-L2415 (0x6b 0x79 0x6c(uid) 0x37 0x33 0x36 0x6c(-1) 0x37, 0x2b).
+// En-têtes `gt_packet_t` et mots de structure seulement (uid, 0xffffffff, longueurs, magics) ; aucun gabarit, aucun id
+// de gabarit, aucun contenu de catacombe lu ou recopié. VU par pas (requête → réponse) :
+//   0x2b uid (4 o) → 0x20 o | 0x39 ∅ → 0x1c o | 0x22 ∅ → ∅ | 0x54 uid + id de gabarit (0x14 o) → 0xbf4 o
+//   | 0x6b ∅ → 0x18 o (13.5 : 0x10) | 0x79 ∅ → ∅ | 0x6c {uid, 0×5} (0x18 o) → LTFC de l'uid (ENR 0x2cb4, 1 fragment ;
+//   C11 0x92cc, 3 fragments SEP→AP) | [EP 0x12 copy_keybag_uuid, NON joué ici] | 0x37 {uid, 0×5} → ∅ | 0x33 uid → 0x10 o
+//   | 0x36 uid → 0x20 o | 0x6c {0xffffffff, 0×5} → LTFC système (ENR 0x11c, C11 0xf4) [ENR : 2 SAVE xART pendant ce 1er
+//   export] | 0x37 {0xffffffff, 0×5} → ∅ [2 SAVE] | 0x70 ∅ → HRLB [1 SAVE].
+// ENR enchaîne ensuite un 2e tour (0x6c uid, 0x27 avec le credential ACM, 0x7d, 0x37, 0x33, 0x36, 0x6c -1, 0x37 -1) :
+// NON joué par J42a v1 (le 0x27 porte le credential scrd que seul le noyau détient ; J41 a matché sans 0x27). Variante
+// documentée si le match du boot suivant échoue. Règle d'ordre côté AP (sbiod, pas vérifiable ici) : le blob d'un
+// `0x6c` est écrit sur disque (fsync) AVANT le `0x37` qui le confirme (le `0x37` système déclenche les SAVE).
+/// Niveaux `allow_sks` de J42 : 33 = J42a (enrôlement + finalisation + export), 34 = J42b (boot : import natif + match).
+pub const J42A_LEVEL: u32 = 33;
+pub const J42B_LEVEL: u32 = 34;
+/// Identifiant du gabarit dans `enrollment_info_t` (`+0xc06`, 16 o ; = celui du 0x54, du 0x27 et du 0x06 de phase B, VU ENR).
+pub const ENROLL_INFO_TID_OFF: usize = 0xC06;
+pub const TEMPLATE_ID_LEN: usize = 16;
+/// Opcodes de la finalisation (noms `source: kext` quand connus, sinon rôle DÉDUIT).
+pub const OP_CACHE_PROTECTED_CONFIG: u8 = 0x2B;
+pub const OP_CACHE_SYS_PROTECTED_CONFIG: u8 = 0x39;
+pub const OP_TEMPLATE_TOPOLOGY: u8 = 0x54;
+pub const OP_CATACOMB_STATE: u8 = 0x6B;
+pub const OP_CATACOMB_GROUP_STATE: u8 = 0x79;
+pub const OP_PREPARE_SAVE_CATACOMB: u8 = 0x6C;
+pub const OP_CATACOMB_SAVED: u8 = 0x37;
+pub const OP_FIN_QUERY_33: u8 = 0x33;
+pub const OP_FIN_QUERY_36: u8 = 0x36;
+/// Argument des 0x6c / 0x37 : u32 uid (ou 0xffffffff) puis 5 u32 nuls (VU ENR ×8, C11 ×4).
+pub const CATACOMB_ARG_LEN: usize = 0x18;
+/// Argument du 0x54 : u32 uid + id de gabarit 16 o (VU ENR ×2).
+pub const TOPOLOGY_ARG_LEN: usize = 4 + TEMPLATE_ID_LEN;
+/// Plus grande charge d'un pas de finalisation (0x18 o).
+pub const FIN_ARG_MAX: usize = if TOPOLOGY_ARG_LEN > CATACOMB_ARG_LEN { TOPOLOGY_ARG_LEN } else { CATACOMB_ARG_LEN };
+
+/// Forme de l'argument d'un pas de finalisation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FinArg {
+    /// Charge vide.
+    Empty,
+    /// u32 uid (4 o).
+    Uid,
+    /// u32 uid + id de gabarit (0x14 o).
+    UidTid,
+    /// {uid, 0×5} (0x18 o) : catacombe de l'uid.
+    CatUser,
+    /// {0xffffffff, 0×5} (0x18 o) : catacombe système.
+    CatSystem,
+}
+
+/// J42a v1 : la finalisation, DANS L'ORDRE (ENR L6337-L6401, sans le copy_keybag_uuid EP 0x12).
+pub const J42A_FINALIZE: [(u8, FinArg); 13] = [
+    (OP_CACHE_PROTECTED_CONFIG, FinArg::Uid),
+    (OP_CACHE_SYS_PROTECTED_CONFIG, FinArg::Empty),
+    (OP_BGOPS_ENABLE, FinArg::Empty),
+    (OP_TEMPLATE_TOPOLOGY, FinArg::UidTid),
+    (OP_CATACOMB_STATE, FinArg::Empty),
+    (OP_CATACOMB_GROUP_STATE, FinArg::Empty),
+    (OP_PREPARE_SAVE_CATACOMB, FinArg::CatUser),
+    (OP_CATACOMB_SAVED, FinArg::CatUser),
+    (OP_FIN_QUERY_33, FinArg::Uid),
+    (OP_FIN_QUERY_36, FinArg::Uid),
+    (OP_PREPARE_SAVE_CATACOMB, FinArg::CatSystem),
+    (OP_CATACOMB_SAVED, FinArg::CatSystem),
+    (OP_SAVE_BIOLOCKOUT, FinArg::Empty),
+];
+
+/// Les pas relayés (bornes de réponse larges : seules les réponses 0x6c / 0x70 sont contrôlées, par `on_reply`).
+pub static J42A_STEPS: [Step; 13] = [
+    step(OP_CACHE_PROTECTED_CONFIG, "cacheProtectedConfig", 4, None, (0, MAX_REPLY)),
+    step(OP_CACHE_SYS_PROTECTED_CONFIG, "cacheSysProtectedConfig", 0, Some(&[]), (0, MAX_REPLY)),
+    step(OP_BGOPS_ENABLE, "enableBgOps", 0, Some(&[]), (0, MAX_REPLY)),
+    step(OP_TEMPLATE_TOPOLOGY, "requestTopologyOfTemplate", TOPOLOGY_ARG_LEN, None, (0, MAX_REPLY)),
+    step(OP_CATACOMB_STATE, "getCatacombState", 0, Some(&[]), (0, MAX_REPLY)),
+    step(OP_CATACOMB_GROUP_STATE, "getCatacombGroupState", 0, Some(&[]), (0, MAX_REPLY)),
+    step(OP_PREPARE_SAVE_CATACOMB, "prepareSaveCatacomb(uid)", CATACOMB_ARG_LEN, None, (0, MAX_REPLY)),
+    step(OP_CATACOMB_SAVED, "catacombSaved(uid)", CATACOMB_ARG_LEN, None, (0, MAX_REPLY)),
+    step(OP_FIN_QUERY_33, "query33(uid)", 4, None, (0, MAX_REPLY)),
+    step(OP_FIN_QUERY_36, "query36(uid)", 4, None, (0, MAX_REPLY)),
+    step(OP_PREPARE_SAVE_CATACOMB, "prepareSaveCatacomb(system)", CATACOMB_ARG_LEN, None, (0, MAX_REPLY)),
+    step(OP_CATACOMB_SAVED, "catacombSaved(system)", CATACOMB_ARG_LEN, None, (0, MAX_REPLY)),
+    step(OP_SAVE_BIOLOCKOUT, "saveBioLockoutRecord", 0, Some(&[]), (0, MAX_REPLY)),
+];
+
+/// True pour un pas de la finalisation J42a (le noyau tolère un `TAG 0xff` dessus : la porte décide ensuite).
+pub fn is_j42a_step(s: &Step) -> bool {
+    J42A_STEPS.iter().any(|x| core::ptr::eq(s, x))
+}
+
+/// Identifiant du gabarit d'un `enrollment_info_t` « complete » (`+0xc06`) ; `None` si la réponse est trop courte ou
+/// l'identifiant tout à zéro.
+pub fn enroll_template_id(b: &[u8]) -> Option<[u8; TEMPLATE_ID_LEN]> {
+    let t = b.get(ENROLL_INFO_TID_OFF..ENROLL_INFO_TID_OFF + TEMPLATE_ID_LEN)?;
+    if t.iter().all(|&x| x == 0) {
+        return None;
+    }
+    let mut o = [0u8; TEMPLATE_ID_LEN];
+    o.copy_from_slice(t);
+    Some(o)
+}
+
+/// {uid, 0×5} des 0x6c / 0x37.
+pub fn build_catacomb_arg(uid: u32) -> [u8; CATACOMB_ARG_LEN] {
+    let mut b = [0u8; CATACOMB_ARG_LEN];
+    b[..4].copy_from_slice(&uid.to_le_bytes());
+    b
+}
+
+/// uid + id de gabarit du 0x54.
+pub fn build_topology_arg(uid: u32, tid: &[u8; TEMPLATE_ID_LEN]) -> [u8; TOPOLOGY_ARG_LEN] {
+    let mut b = [0u8; TOPOLOGY_ARG_LEN];
+    b[..4].copy_from_slice(&uid.to_le_bytes());
+    b[4..].copy_from_slice(tid);
+    b
+}
+
+/// Charge attendue au pas `rank` (écrite dans `out`, longueur rendue). Même fonction pour sbiod (construction) et la porte.
+pub fn j42a_finalize_payload(rank: u8, uid: u32, tid: &[u8; TEMPLATE_ID_LEN], out: &mut [u8; FIN_ARG_MAX]) -> Option<(u8, usize)> {
+    let &(op, arg) = J42A_FINALIZE.get(usize::from(rank))?;
+    *out = [0u8; FIN_ARG_MAX];
+    let n = match arg {
+        FinArg::Empty => 0,
+        FinArg::Uid => {
+            out[..4].copy_from_slice(&uid.to_le_bytes());
+            4
+        }
+        FinArg::UidTid => {
+            out[..TOPOLOGY_ARG_LEN].copy_from_slice(&build_topology_arg(uid, tid));
+            TOPOLOGY_ARG_LEN
+        }
+        FinArg::CatUser => {
+            out[..CATACOMB_ARG_LEN].copy_from_slice(&build_catacomb_arg(uid));
+            CATACOMB_ARG_LEN
+        }
+        FinArg::CatSystem => {
+            out[..CATACOMB_ARG_LEN].copy_from_slice(&build_catacomb_arg(CATACOMB_UID_NONE));
+            CATACOMB_ARG_LEN
+        }
+    };
+    Some((op, n))
+}
+
+/// Porte d'un pas de finalisation : opcode = celui du rang `rank`, charge = octet pour octet `j42a_finalize_payload`.
+pub fn check_j42a_finalize(rank: u8, op: u8, payload: &[u8], uid: u32, tid: &[u8; TEMPLATE_ID_LEN]) -> Result<&'static Step> {
+    let mut want = [0u8; FIN_ARG_MAX];
+    let Some((want_op, n)) = j42a_finalize_payload(rank, uid, tid, &mut want) else {
+        return Err(Error::Unexpected("J42a: finalisation complete, only the closing 0x0b is admitted"));
+    };
+    if op != want_op {
+        return Err(Error::Unexpected("J42a: finalisation opcode out of order"));
+    }
+    if payload != &want[..n] {
+        return Err(Error::Unexpected("J42a: finalisation payload differs from the VU form"));
+    }
+    Ok(&J42A_STEPS[usize::from(rank)])
 }
 
 // --- records of /dev/sep_sbio (little-endian) -----------------------------------------------------------------
@@ -2498,5 +2766,124 @@ mod tests {
         assert_eq!(g.phase, J41Phase::Closing);
         assert!(g.admit(0x1f, &[], None).is_err());
         assert!(is_j41_step(&J41_HANDLE_ENROLL) && !is_j41_step(&MATCH_SEQUENCE[5]));
+    }
+
+    // --- J42a : finalisation (synthétique : formes VU, aucun octet capturé) ------------------------------------------
+    fn j42a_complete_info(uid: u32) -> Vec<u8> {
+        let mut b = j41_info(1, 0, 0xff, 1, uid);
+        for (i, x) in b[ENROLL_INFO_TID_OFF..ENROLL_INFO_TID_OFF + TEMPLATE_ID_LEN].iter_mut().enumerate() {
+            *x = 0xa0 | i as u8; // id de gabarit d'EXEMPLE
+        }
+        b
+    }
+    fn j42a_enrolled() -> J41Gate {
+        let mut g = J41Gate::new_j42a(1000);
+        j41_capture(&mut g, 1, true, Some(j41_info(0, 0, 0x3c, 0, 0)));
+        // dernière capture : 0x08 « complete » → finalisation directe (pas de 0x22 de fin de capture, ENR L6333-L6345)
+        let image = vec![0u8; MATCH_IMAGE_TOTAL];
+        j41_step(&mut g, 0x23, &[], None, &[]);
+        j41_step(&mut g, 0x06, &build_enroll_params(2), None, &[]);
+        j41_step(&mut g, 0x65, &image, None, &[]);
+        j41_step(&mut g, 0x07, &[], None, &j41_img(true));
+        j41_step(&mut g, 0x28, &[], None, &[]);
+        j41_step(&mut g, 0x08, &[], None, &j42a_complete_info(1000));
+        assert!(g.enrolled && g.phase == J41Phase::Finalize && g.fin == 0);
+        g
+    }
+    fn j42a_reply(op: u8, arg: FinArg, uid: u32) -> Vec<u8> {
+        match (op, arg) {
+            (OP_PREPARE_SAVE_CATACOMB, FinArg::CatUser) => ltfc(uid, 0x2cb4),
+            (OP_PREPARE_SAVE_CATACOMB, _) => ltfc(CATACOMB_UID_NONE, 0x11c),
+            (OP_SAVE_BIOLOCKOUT, _) => {
+                let mut h = vec![0u8; BIOLOCKOUT_LEN];
+                h[..4].copy_from_slice(&BIOLOCKOUT_MAGIC);
+                h
+            }
+            _ => vec![1; 0x10],
+        }
+    }
+
+    #[test]
+    fn j42a_finalize_sequence_is_enr() {
+        let ops: Vec<u8> = J42A_FINALIZE.iter().map(|x| x.0).collect();
+        assert_eq!(ops, [0x2b, 0x39, 0x22, 0x54, 0x6b, 0x79, 0x6c, 0x37, 0x33, 0x36, 0x6c, 0x37, 0x70]);
+        assert!(J42A_FINALIZE.iter().zip(J42A_STEPS.iter()).all(|(a, s)| a.0 == s.op));
+        assert_eq!(build_catacomb_arg(CATACOMB_UID_NONE), [0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let t = [7u8; TEMPLATE_ID_LEN];
+        let a = build_topology_arg(1000, &t);
+        assert_eq!((&a[..4], &a[4..]), (&1000u32.to_le_bytes()[..], &t[..]));
+        assert!(is_j42a_step(&J42A_STEPS[6]) && !is_j42a_step(&SAVE_BIOLOCKOUT) && !is_j42a_step(&J41_HANDLE_ENROLL));
+    }
+
+    #[test]
+    fn j42a_full_session() {
+        let mut g = j42a_enrolled();
+        // pas de passe de match, pas de 0x22 hors rang, pas de 0x27 / 0x7d (2e tour non joué)
+        for op in [0x23, 0x27, 0x7d, 0x6c, 0x37, 0x70, 0x71, 0x6d, 0x09] {
+            assert!(g.admit(op, &[], Some(0x0208)).is_err(), "{op:#x}");
+        }
+        let tid = g.tid;
+        assert_eq!(tid[0], 0xa0);
+        let mut buf = [0u8; FIN_ARG_MAX];
+        let mut evs = Vec::new();
+        for rank in 0..J42A_FINALIZE.len() as u8 {
+            let (op, n) = j42a_finalize_payload(rank, 1000, &tid, &mut buf).unwrap();
+            let arg = J42A_FINALIZE[usize::from(rank)].1;
+            // charge fausse : uid 501 / autre id / catacombe de l'autre uid
+            if n > 0 {
+                let mut bad = buf;
+                bad[0] ^= 1;
+                assert!(g.admit(op, &bad[..n], None).is_err(), "rang {rank}");
+            }
+            assert!(g.admit(0x23, &[], None).is_err());
+            evs.push(j41_step(&mut g, op, &buf[..n], None, &j42a_reply(op, arg, 1000)));
+        }
+        assert_eq!(evs[6], J41Event::Exported { system: false, len: 0x2cb4 });
+        assert_eq!(evs[10], J41Event::Exported { system: true, len: 0x11c });
+        assert_eq!(evs[12], J41Event::Hrlb(BIOLOCKOUT_LEN));
+        assert_eq!(evs[0], J41Event::FinStep(0x2b));
+        assert!(g.exported_user && g.exported_system && g.phase == J41Phase::Closing);
+        assert!(g.admit(0x2b, &1000u32.to_le_bytes(), None).is_err());
+        assert_eq!(j41_step(&mut g, 0x0b, &[], None, &[]), J41Event::Closed);
+    }
+
+    #[test]
+    fn j42a_fail_closed() {
+        // export de la catacombe d'un autre uid → seul le 0x0b
+        let mut g = j42a_enrolled();
+        let tid = g.tid;
+        let mut buf = [0u8; FIN_ARG_MAX];
+        for rank in 0..6u8 {
+            let (op, n) = j42a_finalize_payload(rank, 1000, &tid, &mut buf).unwrap();
+            j41_step(&mut g, op, &buf[..n], None, &[]);
+        }
+        let (op, n) = j42a_finalize_payload(6, 1000, &tid, &mut buf).unwrap();
+        assert_eq!(j41_step(&mut g, op, &buf[..n], None, &ltfc(501, 0x2cb4)), J41Event::Step);
+        assert_eq!(g.phase, J41Phase::Closing);
+        let (op, n) = j42a_finalize_payload(7, 1000, &tid, &mut buf).unwrap();
+        assert!(g.admit(op, &buf[..n], None).is_err(), "pas de 0x37 après un export hors forme");
+        // export vide (TAG 0xff) → seul le 0x0b
+        let mut g = j42a_enrolled();
+        for rank in 0..6u8 {
+            let (op, n) = j42a_finalize_payload(rank, 1000, &tid, &mut buf).unwrap();
+            j41_step(&mut g, op, &buf[..n], None, &[]);
+        }
+        let (op, n) = j42a_finalize_payload(6, 1000, &tid, &mut buf).unwrap();
+        j41_step(&mut g, op, &buf[..n], None, &[]);
+        assert_eq!(g.phase, J41Phase::Closing);
+        // « complete » sans id de gabarit → seul le 0x0b
+        let mut g = J41Gate::new_j42a(1000);
+        let image = vec![0u8; MATCH_IMAGE_TOTAL];
+        j41_step(&mut g, 0x23, &[], None, &[]);
+        j41_step(&mut g, 0x06, &build_enroll_params(1), None, &[]);
+        j41_step(&mut g, 0x65, &image, None, &[]);
+        j41_step(&mut g, 0x07, &[], None, &j41_img(true));
+        j41_step(&mut g, 0x28, &[], None, &[]);
+        let ev = j41_step(&mut g, 0x08, &[], None, &j41_info(1, 0, 0xff, 1, 1000));
+        assert!(matches!(ev, J41Event::Fold(EnrollFold::NonConforming(_))) && g.phase == J41Phase::Closing);
+        // J41 inchangé : sans finalize, « complete » → 0x22 puis passes de match
+        let mut g = J41Gate::new(1000);
+        j41_capture(&mut g, 1, true, Some(j42a_complete_info(1000)));
+        assert_eq!(g.phase, J41Phase::Match);
     }
 }

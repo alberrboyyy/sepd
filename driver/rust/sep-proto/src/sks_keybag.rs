@@ -2228,6 +2228,119 @@ pub fn finalize_kbc_frame(idx: usize, b: &mut [u8], h: u32) {
     }
 }
 
+// =================================================================================================================
+// J42 (allow_sks=33/34, `docs/native_enroll_j42.md`) — keybag natif PERSISTANT : export (copy_keybag) puis rechargement
+// au boot suivant par la chaîne de login macOS (load_keybag → make_system_keybag → unload_keybag → change_lock_state →
+// device_state_transition), avec NOTRE blob et NOTRE passcode à la place de ceux de macOS.
+// =================================================================================================================
+// Réponse de copy_keybag (VU ENR 001764/001808/001824/001828/002635_12_B, longueurs 0x5dc/0x654/0x654/0x654/0x670 ;
+// natif J35-J41 : 0x5dc) : en-tête IPC 0x54, état u32 @0x54, longueur du blob u32 @0x58, blob @0x5c (magic « DATA »),
+// et longueur déclarée (DATA >> 16) = 0x5c + longueur du blob (5/5). VU (égalité octet pour octet, sha seulement) : le
+// blob de la DERNIÈRE copy_keybag d'ENR (002635, 0x614 o) est exactement le blob du load_keybag du boot suivant (2F
+// 000665_12_A @0x64, longueur @0x60 = 0x614), accepté PARAM 0 (2F L1076) — après l'enrôlement et ses SAVE xART. Le
+// blob est opaque (chiffré par le SEP) : jamais lu au-delà du magic, jamais journalisé (longueur + sha256/8).
+pub const OFF_COPY_REPLY_BLOBLEN: usize = 0x58;
+pub const OFF_COPY_REPLY_BLOB: usize = 0x5c;
+/// Plus grand blob rechargeable : il doit tenir dans une trame load_keybag (0x64 + blob aligné ≤ `KBC_FRAME_MAX`).
+pub const NATIVE_KEYBAG_MAX: usize = KBC_FRAME_MAX - OFF_IMPORT_BLOB;
+/// Longueur du passcode natif J42 : 6 octets ASCII imprimables, la SEULE longueur jamais vue (macOS ENR : create, change_lock_state,
+/// verify_secret, device_state_transition ; natif J19-J41 : create, change_lock_state, verify_secret). Une autre
+/// longueur décale les blobs des trames : JAMAIS TESTÉ.
+pub const NATIVE_PASSCODE_LEN: usize = VS_SECRET_LEN;
+
+/// Blob keybag sérialisé d'une réponse copy_keybag (`reply` = les `declared` octets lus de B12). Contrôles : longueur
+/// déclarée = 0x5c + longueur @0x58, magic « DATA », blob ≤ `NATIVE_KEYBAG_MAX`.
+pub fn copy_keybag_blob(reply: &[u8], declared: usize) -> Result<&[u8]> {
+    if reply.len() < declared || declared < OFF_COPY_REPLY_BLOB + 8 {
+        return Err(Error::OutOfRange("copy_keybag reply: shorter than declared / than 0x64", declared as u64));
+    }
+    let n = le32(reply, OFF_COPY_REPLY_BLOBLEN)? as usize;
+    if OFF_COPY_REPLY_BLOB + n != declared {
+        return Err(Error::OutOfRange("copy_keybag reply: 0x5c + blob length (0x58) != declared length (VU 5/5)", n as u64));
+    }
+    if n > NATIVE_KEYBAG_MAX {
+        return Err(Error::OutOfRange("copy_keybag reply: blob too long for a load_keybag frame", n as u64));
+    }
+    let blob = &reply[OFF_COPY_REPLY_BLOB..OFF_COPY_REPLY_BLOB + n];
+    if blob[..4] != KBC_KEYBAG_MAGIC {
+        return Err(Error::Unexpected("copy_keybag reply: blob does not start with the keybag magic"));
+    }
+    Ok(blob)
+}
+
+/// Forme du passcode natif : exactement 6 octets ASCII imprimables sans espace (forme VU ; cf. `NATIVE_PASSCODE_LEN`).
+/// Ne dit rien de la valeur ; aucune valeur n'est journalisée.
+pub fn check_native_passcode(p: &[u8]) -> Result<()> {
+    if p.len() != NATIVE_PASSCODE_LEN {
+        return Err(Error::OutOfRange("native passcode: length != 6 (only VU length)", p.len() as u64));
+    }
+    if p.iter().any(|c| !c.is_ascii_graphic()) {
+        return Err(Error::Unexpected("native passcode: not printable ASCII without space"));
+    }
+    Ok(())
+}
+
+/// Longueur de la trame `idx` de la chaîne native pour un blob de `blob_len` octets et un passcode de `pass_len` octets.
+pub const fn native_kbc_len(idx: usize, blob_len: usize, pass_len: usize) -> usize {
+    match idx {
+        0 => OFF_IMPORT_BLOB + blob_len.div_ceil(4) * 4,
+        1 => KBC_LEN_MSKB,
+        2 => KBC_LEN_UNLOAD,
+        3 => KBC_LEN_CLS,
+        _ => KBC_DST_FIXED + pass_len.div_ceil(4) * 4,
+    }
+}
+
+/// Userland (J42b) : écrit dans `out` la trame `idx` de la chaîne de login pour NOTRE keybag : grille VU de
+/// `check_kbc_frame` (macOS 000619..000628), corps = `blob` (0x03) / -uid (0x0d, 0x04, 0x18) / `passcode` (0x18),
+/// handles @0x60 des 0x0d/0x05 = placeholder 0 (branchés par le noyau). Rend la longueur ; la trame passe
+/// `check_kbc_frame(idx, …, uid, …)` (contrôlé ici). Rien n'est copié de macOS : seule la grille est reprise.
+pub fn build_native_kbc_frame(idx: usize, out: &mut [u8], f: &KeybagFields, session_y: u64, uid: u32, blob: &[u8], passcode: &[u8]) -> Result<usize> {
+    if idx >= KBC_STEPS {
+        return Err(Error::OutOfRange("native keybag chain: step index", idx as u64));
+    }
+    if session_y == 0 {
+        return Err(Error::Unexpected("native keybag chain: session u64 @0x58 must be non-zero (0 => -11, J15)"));
+    }
+    check_native_passcode(passcode)?;
+    if blob.len() < 8 || blob.len() > NATIVE_KEYBAG_MAX || blob[..4] != KBC_KEYBAG_MAGIC {
+        return Err(Error::OutOfRange("native keybag chain: blob length / magic", blob.len() as u64));
+    }
+    let n = native_kbc_len(idx, blob.len(), passcode.len());
+    if out.len() < n {
+        return Err(Error::OutOfRange("native keybag chain: output buffer too small", out.len() as u64));
+    }
+    let b = &mut out[..n];
+    for x in b.iter_mut() {
+        *x = 0;
+    }
+    write_header(b, f);
+    b[OFF_HANDLE_Y..OFF_HANDLE_Y + 8].copy_from_slice(&session_y.to_le_bytes());
+    let neg = neg_uid(uid);
+    let put = |b: &mut [u8], o: usize, v: u32| b[o..o + 4].copy_from_slice(&v.to_le_bytes());
+    match idx {
+        0 => {
+            put(b, OFF_IMPORT_BLOBLEN, blob.len() as u32);
+            b[OFF_IMPORT_BLOB..OFF_IMPORT_BLOB + blob.len()].copy_from_slice(blob);
+        }
+        1 => put(b, OFF_MSKB_NEGUID, neg),
+        2 => {}
+        3 => {
+            put(b, 0x60, neg);
+            put(b, 0x64, 0xffff_ffff);
+        }
+        _ => {
+            put(b, 0x60, neg);
+            put(b, OFF_KBC_DST_NAMELEN, passcode.len() as u32);
+            b[KBC_DST_FIXED..KBC_DST_FIXED + passcode.len()].copy_from_slice(passcode);
+        }
+    }
+    let d = frame_digest(b, HDR_VERSION_V2, OFF_STATE, n)?;
+    b[OFF_DIGEST..OFF_DIGEST + DIGEST_LEN].copy_from_slice(&d);
+    check_kbc_frame(idx, b, uid, Some(session_y), None)?;
+    Ok(n)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3367,5 +3480,79 @@ mod tests {
         let mut odd = plain;
         odd[28] = 1;
         assert_eq!(RedactedReply::decode(&odd), None);
+    }
+
+    // --- J42 : keybag natif persistant (synthétique : formes VU, aucun octet capturé) --------------------------------
+    fn copy_reply(blob_len: usize) -> Vec<u8> {
+        let mut r = vec![0u8; OFF_COPY_REPLY_BLOB + blob_len];
+        r[OFF_COPY_REPLY_BLOBLEN..OFF_COPY_REPLY_BLOBLEN + 4].copy_from_slice(&(blob_len as u32).to_le_bytes());
+        r[OFF_COPY_REPLY_BLOB..OFF_COPY_REPLY_BLOB + 4].copy_from_slice(b"DATA");
+        for (i, x) in r[OFF_COPY_REPLY_BLOB + 4..].iter_mut().enumerate() {
+            *x = (i as u8) | 0x80;
+        }
+        r
+    }
+
+    #[test]
+    fn j42_copy_keybag_blob() {
+        // natif J35-J41 : réponse 0x5dc = 0x5c + 0x580 ; ENR : 0x654 = 0x5c + 0x5f8, 0x670 = 0x5c + 0x614
+        for bl in [0x580usize, 0x5f8, 0x614] {
+            let r = copy_reply(bl);
+            let b = copy_keybag_blob(&r, r.len()).unwrap();
+            assert_eq!((b.len(), &b[..4]), (bl, &b"DATA"[..]));
+        }
+        let r = copy_reply(0x580);
+        assert!(copy_keybag_blob(&r, r.len() - 4).is_err(), "longueur déclarée incohérente");
+        assert!(copy_keybag_blob(&r[..0x100], r.len()).is_err(), "réponse tronquée");
+        let mut bad = r.clone();
+        bad[OFF_COPY_REPLY_BLOB] = b'X';
+        assert!(copy_keybag_blob(&bad, bad.len()).is_err(), "magic");
+        let big = copy_reply(NATIVE_KEYBAG_MAX + 4);
+        assert!(copy_keybag_blob(&big, big.len()).is_err(), "trop long pour une trame load_keybag");
+    }
+
+    #[test]
+    fn j42_native_passcode_form() {
+        assert!(check_native_passcode(b"J35PRB").is_ok());
+        assert!(check_native_passcode(b"a1!B2?").is_ok());
+        for bad in [&b"short"[..], b"toolong7", b"ab cde", b"ab\x00cde", b"\xc3\xa9abcd"] {
+            assert!(check_native_passcode(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn j42_native_chain_frames() {
+        let r = copy_reply(0x580);
+        let blob = copy_keybag_blob(&r, r.len()).unwrap();
+        let mut out = [0u8; KBC_FRAME_MAX];
+        let want_len = [0x5e4usize, 0x6c, 0x64, 0x6c, 0x7c];
+        for idx in 0..KBC_STEPS {
+            let n = build_native_kbc_frame(idx, &mut out, &fields(), 1, 1000, blob, b"J35PRB").unwrap();
+            assert_eq!(n, want_len[idx], "idx {idx}");
+            let b = &out[..n];
+            let rq = check_kbc_frame(idx, b, 1000, if idx == 0 { None } else { Some(1) }, None).unwrap();
+            assert_eq!(rq.session_y, 1);
+            assert!(check_kbc_frame(idx, b, 501, Some(1), None).is_err() || idx == 0 || idx == 2, "uid épinglé (idx {idx})");
+            match idx {
+                0 => assert_eq!((le32(b, 0x60).unwrap() as usize, &b[0x64..0x64 + blob.len()]), (blob.len(), blob)),
+                1 => assert_eq!((le32(b, 0x60).unwrap(), le32(b, 0x64).unwrap()), (0, neg_uid(1000))),
+                2 => assert_eq!(le32(b, 0x60).unwrap(), 0),
+                3 => assert_eq!((le32(b, 0x60).unwrap(), le32(b, 0x64).unwrap(), le32(b, 0x68).unwrap()), (neg_uid(1000), 0xffff_ffff, 0)),
+                _ => {
+                    assert_eq!((le32(b, 0x60).unwrap(), le32(b, 0x70).unwrap()), (neg_uid(1000), 6));
+                    assert_eq!(&b[0x74..0x7a], b"J35PRB");
+                    assert_eq!(&b[0x7a..0x7c], &[0, 0]);
+                }
+            }
+            // le noyau branche le handle rendu par le 0x03 dans les 0x0d / 0x05 ; la trame reste conforme
+            let mut fin = b.to_vec();
+            finalize_kbc_frame(idx, &mut fin, 1);
+            let loaded = if idx == 1 || idx == 2 { Some(1) } else { None };
+            assert!(check_kbc_frame(idx, &fin, 1000, Some(1), loaded).is_ok() || idx == 0);
+        }
+        assert!(build_native_kbc_frame(4, &mut out, &fields(), 0, 1000, blob, b"J35PRB").is_err(), "u64 @0x58 nul");
+        assert!(build_native_kbc_frame(4, &mut out, &fields(), 1, 1000, blob, b"J35PR").is_err(), "passcode 5 o");
+        assert!(build_native_kbc_frame(0, &mut out, &fields(), 1, 1000, &blob[4..], b"J35PRB").is_err(), "sans magic");
+        assert!(build_native_kbc_frame(0, &mut out[..0x100], &fields(), 1, 1000, blob, b"J35PRB").is_err(), "tampon court");
     }
 }
