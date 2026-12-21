@@ -5356,3 +5356,11 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
   sks-setenv 18+4, sepd 7 verts (step5_57 déjà rouge). `.ko` 05379132 (vermagic 7.3.7-1-1-ARCH), `~/kbuild/j39/SHA256SUMS.j39`.
 - Script : `pending/j39_native_enroll_gate.sh` (selftest OK) ; classe neuve 0x2d → go Albert. Doc :
   `docs/native_enroll_gate_j39.md` (option B = ACK du SAVE master, non incluse). `messages.md` : lignes 0x2d/0x6b/0x38.
+
+## 2026-12-21 19:10 — J39 (logs/20261221-191053_j39-native-enroll-gate) — 🔓 code 1 DISPARU ; 0x03 silencieux
+- VU : init catacombe 0x6b {−1, 0x1} → 0x2d NoCatacomb(−1) ACK vide → 0x6b {−1, 0x3}, {0x1f5, 0x3} (= macOS ENR) ;
+  chaîne J38 identique (0x7c PARAM 0, ContextCreate, VerifyPolicy 0→1, Externalize ×2, **0x8c PARAM 0**) ; 1 SAVE master
+  différé en attente ; **0x03 → AUCUNE réponse en 6 s** (plus de TAG 0xff code 1). Store de prod inchangé.
+- Lecture : le code 1 de J6a/J26/J38 = catacombe système non initialisée (0x1). Le 0x03 est maintenant ADMIS par le SEP
+  mais n'aboutit pas ; même signature que mk26 (0x09 silencieux derrière un SAVE différé). HYPOTHÈSE forte : il attend
+  l'ACK du SAVE master. Suite = option B (ACK cohérent dans /var/lib/sepd-epoch) → décision Albert.
