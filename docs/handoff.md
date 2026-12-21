@@ -1,3 +1,50 @@
+# ▶️ COMMENCE ICI — 2026-12-21 (soir) — 🎯 ENRÔLEMENT 100 % NATIF ; passage du dev sur le PC
+
+## Où on en est (tout est VU sur matériel, journal 2026-12-20/21)
+- **Service Touch ID (mk30/mk31)** : `pending/mk30_serve_go.sh` → `sepd serve` (socket /run/sepd/sock), `sepctl verify`,
+  sudo (pam_exec), hyprlock (shim fprintd). Store xART PERSISTANT `/var/lib/sepd-epoch` (sous-volume btrfs hors snapshot,
+  UNIQUE : jamais de copie servie avec ACK = désync = DFU). Budget SAVE vivant (8 + 4/passe).
+- **Enrôlement natif ouvert** (J35→J41, docs/native_keybag_passcode.md, native_enroll_gate_j36..j40.md,
+  native_enroll_j41.md) : keybag natif uid 1000 (create_keybag blob1 = passcode), 0x2d NoCatacomb, ACK des SAVE,
+  scrd ContextCreate TAG 1 → VerifyPolicy(TouchIdEnrollment) → ExternalizeContext → verify_secret 0x8c(handle) →
+  0x03 ack → poses (0x06 Enroll / 0x08) → « complete » → match uid 1000 (J41 : 7 poses, 3/3 match).
+  Causes des 5 murs : −5 secret ≠ blob1 ; err 94 TAG 3 ; −1 contexte non externalisé ; code 1 catacombe non
+  initialisée ; silence = SAVE non acquitté.
+- **J42 (persistance) intégré dans sepd** (docs/native_enroll_j42.md, docs/sepd_serve.md §10) : `sepd enroll`
+  (pending/j42_enroll.sh) puis `sepd serve` natif (pending/sepd_go.sh), passcode dans /etc/sepd/passcode (test : J35PRB).
+  Run n°2 (21:56) : enrôlement + finalisation 13/13 OK, exports écrits, MAIS HRLB du 0x70 = 0x7e o (pas 0x69) refusé
+  par notre contrôle → pas de MANIFEST. Fix en cours/fait (accepter 0x69 et 0x7e, y compris porte noyau 0x71) →
+  REJOUER `pending/j42_enroll.sh` (doigt), puis `pending/sepd_go.sh` (J42b, jamais joué).
+  ⚠️ J42a scelle notre catacombe système : retour à mk30/uid 501 = DFU (accepté par Albert, bascule uid 1000).
+
+## Règles d'Albert à connaître (en plus de CLAUDE.md)
+- **Carte blanche SAVE** : ACK autorisé, uniquement persisté dans /var/lib/sepd-epoch (jamais une copie).
+- 1er run d'un script/classe neuve = go d'Albert (il le lance) ; re-runs éprouvés = autonomes ; doigt/reboot = Albert.
+- Session dev : ne pas lui rappeler de relancer mk30/Touch ID ; être concis ; agir sans blabla.
+- Commits signés, SANS trailer Claude ; `git push origin master` après chaque commit (la commande composée
+  `git pull --rebase && git push` est refusée par les permissions, la simple passe).
+- Code le plus simple possible ; aucune clé/secret/gabarit/passcode journalisé ; `source: kext` pour tout ce qui vient d'un kext.
+- Noyau ALARM figé en 7.3.7 (pacman -Syu --ignore linux-asahi,linux-asahi-headers,asahi-scripts,m1n1,uboot-asahi) ;
+  le .ko se compile par `LOCALVERSION= KDIR=~/kbuild/src/linux-asahi-7.3.7 driver/rust/build.sh` (pas par cargo).
+- Les agents d'implémentation : piège récurrent = l'enveloppe `EpochSep` (sepd/src/main.rs) qui ne délègue pas une
+  méthode du trait `Sep` (vu 2 fois : `listen`, `bio_start`) ; et tout nouveau niveau allow_sks doit être ajouté à
+  TOUS les ensembles/matches (bug J21).
+
+## Passage sur le PC (décision 2026-12-21)
+- Le dev (code, agents, docs) passe sur le PC ; le Mac (ALARM) reste la machine de test.
+- Build et runs restent SUR LE MAC (arbre asahi 7.3.7 + toolchain exacte là-bas) : clone sur le PC, push avant test,
+  `git pull` puis build sur le Mac via SSH.
+- `tools/linux_ssh.sh` vise encore l'ancien Linux jetable (10.0.200.4) : à repointer vers ALARM (adresse à donner par
+  Albert ; utilisateur root ou albert + sudo — décision d'Albert). Mémoire auto : elle vit dans ~/.claude du Mac ;
+  à recopier sur le PC (voir consignes données à Albert).
+- Issues GitHub à créer (gh débloqué sur le PC ; sur ALARM `.claude/settings.json` a un deny `Bash(gh:*)`) :
+  noyau 7.3.9 (DTB -sep + update-m1n1 + .ko) ; unité systemd sepd ; polkit + greetd ; passcode réel = phrase LUKS
+  (sortir /boot → initramfs + keyring, ou idée GRUB→SEP) ; scellement TPM-like de /cryptkey.bin par le SEP ; KeePass
+  scellé SEP ; clé FIDO2 virtuelle (uhid) pour le web ; fuite possible docs/messages.md:1136 (à vérifier par Albert) ;
+  nettoyage logs J41 (J35PRB en clair, non suivis) ; mise à jour ETAT.md / guide.
+
+---
+
 # ▶️ COMMENCE ICI — 2026-11-23 (nuit) — 🧱 MUR KEYBAG : PISTES A & B ÉPUISÉES (investiguées à fond) → DÉCISION sweep-aveugle vs DFU-capture = ALBERT
 
 **MISE À JOUR 2026-11-23 nuit (lis d'abord ce bloc, puis le bloc « soir » ci-dessous conservé pour le détail) :**
