@@ -41,9 +41,9 @@ set -euo pipefail
 
 REPO=/home/albert/Desktop/sep-touchid
 J=/home/albert/kbuild/j42
-WANT_KO_SHA=9480644b342bb9f0ade4b2ba377508688053554432c1fdeaeae1a30aacfdf8f4
-WANT_SEPD_SHA=d62dd740310a6b3b15d68befedf4508065f3513617896a436f5cecdc289faefa
-WANT_SKS_SHA=8c3e239b17c2cb8d6c56aba738bf2c1d349d0908ccfb3035ad61f0f88c7a524b
+WANT_KO_SHA=34903dd525660f9be8c45119a98d6668bc28203714451bcffbdca65f1c7853cb
+WANT_SEPD_SHA=7cb67cba30b17d32d4d6b2f6d2b44db3122b2ec713d714c9f0c9f8cab333a026
+WANT_SKS_SHA=a76db7d5eead5824cb87038ecf8850ce8e0d0cdb1ce9925a118cd709f2420b4a
 WANT_OVL_SHA=c6e39be2a04028bc8eb5aa2175ae7ce5052c961ee42a6040d378a6d435010309    # = mk30/J41
 WANT_DTBO_SHA=8adbcb089a430fa63718c90a43dd5423afe0d52c8bfd0dc7eab0d60c51119771   # = mk30/J41
 WANT_CALIB_SHA=d5a6117dc8b5482320ab4d86c94148f190a7b08530c6235735636b9abd23ddda  # = mk30/J41
@@ -83,6 +83,8 @@ validate_bins() {
     modinfo -F parm "$J/sep_native.ko" | grep -q "3 (J36, needs allow_sks=27, 28, 29, 30, 31, 32 or 33" || fail "sep_native.ko sans le bio level 3 admis à 33"
     grep -aq "J42a : FINALISATION COMPLÈTE" "$J/sep_native.ko" || fail "sep_native.ko sans la finalisation J42a"
     grep -aq "J42a : blob keybag de copy_keybag gardé" "$J/sep_native.ko" || fail "sep_native.ko sans la remise du blob keybag"
+    grep -aq "HRLB length neither 0x69 nor 0x7e" "$J/sep_native.ko" || fail "sep_native.ko sans le HRLB 0x7e (J42a run n°2)"
+    grep -aq "HRLB length neither 0x69 nor 0x7e" "$J/sepd" || fail "sepd de $J sans le HRLB 0x7e (J42a run n°2)"
     grep -aq "J41 : PORTE D'ENRÔLEMENT OUVERTE" "$J/sep_native.ko" || fail "sep_native.ko sans la porte d'enrôlement J41"
     grep -aq "J40 : FENÊTRE D'ACK OUVERTE" "$J/sep_native.ko" || fail "sep_native.ko sans la fenêtre d'ACK J40"
     grep -aq "B12 CAVIARDÉ" "$J/sep_native.ko" || fail "sep_native.ko sans caviardage B12"

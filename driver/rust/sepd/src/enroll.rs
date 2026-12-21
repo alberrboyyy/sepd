@@ -6,7 +6,7 @@
 //!   catacomb_uid_none.bin  export 0x6c of the system catacomb (written BEFORE its 0x37, which makes the SEP seal it)
 //!   MANIFEST               written LAST, only when the finalisation and the HRLB are complete: sha256 of each file
 //! The HRLB of the 0x70 lives in the epoch store (`hrlb.bin`, one per device), as in mk30.
-//! No MANIFEST = no enrolment: `sepd serve` refuses, `sepd enroll` may run again. A MANIFEST = enrolled: `sepd enroll`
+//! No MANIFEST = no enrolment: `sepd serve` refuses, `sepd enroll` may run again (the unfinished files go to `prev/`). A MANIFEST = enrolled: `sepd enroll`
 //! refuses (moving the directory aside is a human decision). Nothing here is ever logged beyond lengths and sha256/8.
 use sep_proto::hash::sha256;
 use sep_proto::sbio_gate;
@@ -41,8 +41,14 @@ pub fn write_private(dir: &Path, name: &str, data: &[u8]) -> std::io::Result<()>
     std::fs::File::open(dir)?.sync_all()
 }
 
+/// Unfinished previous run (files, no MANIFEST): its files are moved to `prev/` (0700), which keeps ONE generation
+/// only (its old content is removed first, so `prev/` never mixes two runs). Same filesystem: each move is a rename.
+pub const PREV: &str = "prev";
+
 /// `sepd enroll`, before any device: the directory exists (created 0700) or is a private directory WITHOUT a MANIFEST;
-/// the files of an unfinished previous run are removed (without a MANIFEST they are worthless).
+/// the files of an unfinished previous run are moved to `prev/` (unusable without a MANIFEST, kept for diagnosis
+/// only: they match the xART the SEP sealed during that run). The new run then rewrites every file (tmp + rename),
+/// MANIFEST last.
 pub fn prepare_dir(dir: &Path) -> Result<(), String> {
     if !dir.exists() {
         std::fs::DirBuilder::new().mode(0o700).create(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -57,14 +63,26 @@ pub fn prepare_dir(dir: &Path) -> Result<(), String> {
             dir.display()
         ));
     }
+    let left: Vec<&str> = FILES.iter().copied().filter(|n| dir.join(n).exists()).collect();
+    if left.is_empty() {
+        return Ok(());
+    }
+    let prev = dir.join(PREV);
+    if !prev.exists() {
+        std::fs::DirBuilder::new().mode(0o700).create(&prev).map_err(|e| format!("{}: {e}", prev.display()))?;
+    }
     for n in FILES {
-        match std::fs::remove_file(dir.join(n)) {
+        match std::fs::remove_file(prev.join(n)) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("{}: {e}", dir.join(n).display())),
+            Err(e) => return Err(format!("{}: {e}", prev.join(n).display())),
         }
     }
-    Ok(())
+    for n in left {
+        std::fs::rename(dir.join(n), prev.join(n)).map_err(|e| format!("{} → {}: {e}", dir.join(n).display(), prev.display()))?;
+    }
+    std::fs::File::open(&prev).and_then(|f| f.sync_all()).map_err(|e| format!("{}: {e}", prev.display()))?;
+    std::fs::File::open(dir).and_then(|f| f.sync_all()).map_err(|e| format!("{}: {e}", dir.display()))
 }
 
 /// `sepd enroll`, persistence of an export just before its 0x37 (`Sep::persist_enroll`). Only the two catacomb names;

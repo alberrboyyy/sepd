@@ -1887,7 +1887,7 @@ fn pass_to_verdict(
 }
 
 /// mk27: the optional 0x70 after the verdict. Asks the SEP for the current HRLB record (empty request), checks it
-/// (0x69 bytes, `HRLB`, version 1 = what the next boot's 0x71 accepts) and hands it to `Sep::keep_biolockout`. Returns
+/// (0x69 or 0x7e bytes, `HRLB`, version 1 = what the next boot's 0x71 accepts) and hands it to `Sep::keep_biolockout`. Returns
 /// ONE log line; never fails the run. The record is never printed (length + sha256 only).
 pub fn save_biolockout_after(sep: &mut dyn Sep, log: &mut dyn FnMut(&str), verdict_was_error: bool) -> String {
     if verdict_was_error {
@@ -3477,6 +3477,7 @@ mod j42a_tests {
         sent: Vec<u8>,
         events: Vec<String>,
         fail_persist: bool,
+        hrlb_len: usize,
     }
     fn ltfc(uid: u32, n: usize) -> Vec<u8> {
         let mut b = vec![0x5au8; n];
@@ -3493,7 +3494,7 @@ mod j42a_tests {
                 (sbio_gate::OP_PREPARE_SAVE_CATACOMB, Some(0xff)) => ltfc(sbio_gate::CATACOMB_UID_NONE, 0x11c),
                 (sbio_gate::OP_PREPARE_SAVE_CATACOMB, _) => ltfc(1000, 0x2cb4),
                 (sbio_gate::OP_SAVE_BIOLOCKOUT, _) => {
-                    let mut h = vec![0x77u8; sbio_gate::BIOLOCKOUT_LEN];
+                    let mut h = vec![0x77u8; self.hrlb_len];
                     h[..4].copy_from_slice(&sbio_gate::BIOLOCKOUT_MAGIC);
                     h[4..8].copy_from_slice(&1u32.to_le_bytes());
                     h
@@ -3524,7 +3525,7 @@ mod j42a_tests {
 
     #[test]
     fn j42a_files_are_written_before_their_0x37_and_nothing_secret_is_logged() {
-        let mut sep = FinSep { sent: Vec::new(), events: Vec::new(), fail_persist: false };
+        let mut sep = FinSep { sent: Vec::new(), events: Vec::new(), fail_persist: false, hrlb_len: sbio_gate::BIOLOCKOUT_LEN };
         let mut g = finalizing();
         let mut log = Vec::new();
         let r = j42a_finalize(&mut sep, &mut |l| log.push(l.to_string()), &mut g);
@@ -3541,14 +3542,32 @@ mod j42a_tests {
     }
 
     #[test]
+    fn j42a_keeps_the_0x7e_hrlb_of_a_native_enrolment() {
+        // J42a run n°2 (2026-12-21) : le SEP 13.5 a rendu un HRLB de 0x7e o après l'enrôlement natif ; il doit être gardé.
+        let mut sep = FinSep { sent: Vec::new(), events: Vec::new(), fail_persist: false, hrlb_len: sbio_gate::BIOLOCKOUT_LEN_ENROLLED };
+        let mut g = finalizing();
+        let r = j42a_finalize(&mut sep, &mut |_| {}, &mut g);
+        assert!(r.is_ok(), "{r:?}");
+        assert!(sep.events.iter().any(|e| e == "hrlb 126"), "{:?}", sep.events);
+        // Toute autre longueur : HRLB NON gardé, finalisation non complète (pas de MANIFEST côté sepd).
+        for len in [0x68, 0x6a, 0x7d, 0x7f] {
+            let mut sep = FinSep { sent: Vec::new(), events: Vec::new(), fail_persist: false, hrlb_len: len };
+            let mut g = finalizing();
+            let e = j42a_finalize(&mut sep, &mut |_| {}, &mut g).unwrap_err();
+            assert!(e.contains("NON gardé"), "{len:#x} {e}");
+            assert!(!sep.events.iter().any(|x| x.starts_with("hrlb ")), "{len:#x}");
+        }
+    }
+
+    #[test]
     fn j42a_persist_failure_stops_before_the_0x37() {
-        let mut sep = FinSep { sent: Vec::new(), events: Vec::new(), fail_persist: true };
+        let mut sep = FinSep { sent: Vec::new(), events: Vec::new(), fail_persist: true, hrlb_len: sbio_gate::BIOLOCKOUT_LEN };
         let mut g = finalizing();
         let r = j42a_finalize(&mut sep, &mut |_| {}, &mut g);
         assert!(r.unwrap_err().contains("0x37 NON envoyé"));
         assert_eq!(sep.sent, [0x2b, 0x39, 0x22, 0x54, 0x6b, 0x79, 0x6c], "aucun 0x37 après un échec d'écriture");
         // pas en finalisation : rien n'est envoyé
-        let mut sep = FinSep { sent: Vec::new(), events: Vec::new(), fail_persist: false };
+        let mut sep = FinSep { sent: Vec::new(), events: Vec::new(), fail_persist: false, hrlb_len: sbio_gate::BIOLOCKOUT_LEN };
         let mut g = sbio_gate::J41Gate::new_j42a(1000);
         assert!(j42a_finalize(&mut sep, &mut |_| {}, &mut g).is_err() && sep.sent.is_empty());
     }

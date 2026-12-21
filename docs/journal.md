@@ -5461,3 +5461,25 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - VU : 2 passes capteur + init catacombe (0x6b, 0x2d, 0x6b) OK ; puis « bio_start non pris en charge » : l'enveloppe
   `EpochSep` de sepd ne déléguait pas `bio_start` (même erreur que `listen` au run mk30 03:44). 0x03 jamais envoyé,
   chaîne EP 0x12 non jouée, 0 SAVE, store 201 intact. Fix : délégation. sepd d62dd740.
+
+## 2026-12-21 21:56 — J42a run n°2 (logs/20261221-215644_j42-enroll) + fix HRLB 0x7e (driver, hors matériel, Opus 5.5)
+- VU (sepd.log, kernel.log) : enrôlement 100 % natif COMPLET (7 poses, progression 0x00ff), finalisation 13/13 pas
+  côté SEP, exports uid 1000 (11444 o) et système, keybag 0x580 o écrits, 5 SAVE persistés puis acquittés. Le `0x70`
+  rend un HRLB de **0x7e o** (126, magic HRLB, mot +0x04 = 1) ; `check_biolockout_record` (longueur figée 0x69) le
+  refuse → HRLB NON gardé, pas de MANIFEST. Le HRLB de ce run est perdu : J42a doit être rejoué.
+- Structure (`source: trace`, script lecture seule, aucun contenu recopié) : 104 enregistrements HRLB des traces/stores.
+  0x69 = 13.5 (53 `0x70` B + 9 `0x71` A + 11 stores) ; 0x7e = 13.7.8 (29 B + 2 A, ENR/2F/delete-pwd). Dans les deux
+  formes : +0x08..+0x1f nuls, +0x20 = 0x3a, +0x2d..+0x2f = `00 00 (len − 0x40)` (0x29 / 0x3e). Le mot +0x04 vaut 2
+  dans les traces macOS, 1 dans les stores et en natif (donc pas une simple « version » : non tranché).
+- Hypothèse « +0x15 par utilisateur » NON établie : le natif J42a ne connaît que l'uid 1000 et rend 0x7e ; macOS 13.5
+  (uid 501) rend 0x69. Aucune structure « en-tête + n × 0x15 » démontrée → liste blanche {0x69, 0x7e}, pas de borne n.
+- `source: kext` : aucun magic HRLB ni longueur fixe dans AppleMesaSEPDriver / IOBiometricFamily (le seul « HRLB » du
+  kernelcache est une clé SMC d'AppleSmartBatteryManager) ; biometrickitd 13.7.8 journalise
+  `performLoadBioLockoutRecordCommand: %p[%lu]` (longueur à l'exécution). L'AP relaie l'enregistrement opaque.
+- Fix : `sbio_gate::BIOLOCKOUT_LENS = [0x69, 0x7e]` dans `check_biolockout_record` (contrôle userland du 0x70 :
+  sbiod/sepd/J42a/mk30 ; porte noyau du 0x71 via `check_biolockout`) ; `LOAD_BIOLOCKOUT.cmd_len` inutilisé (0), l'en-tête
+  OOL reste `{1, total = len, 0, 0, 0, 0x71, len}`. Magic et mot +0x04 = 1 inchangés. `sepd enroll` : sans MANIFEST,
+  les fichiers d'un run inachevé passent dans `prev/` (une seule génération) au lieu d'être effacés ; le nouveau run
+  réécrit tout (tmp + rename), MANIFEST en dernier. Tests : sep-proto 150 (+1), sbiod 30 (+1), sepd enroll étendu
+  (step5_57 déjà rouge). Binaires `~/kbuild/j42` : .ko 34903dd5, sepd 7cb67cba, sepctl 499fa216, sks_setenv a76db7d5
+  (changés par la recompilation de sep-proto) ; selftests j42_enroll.sh et sepd_go.sh OK. Rien joué sur matériel.

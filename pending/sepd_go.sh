@@ -27,10 +27,10 @@ set -euo pipefail
 
 REPO=/home/albert/Desktop/sep-touchid
 J=/home/albert/kbuild/j42
-WANT_KO_SHA=9480644b342bb9f0ade4b2ba377508688053554432c1fdeaeae1a30aacfdf8f4
-WANT_SEPD_SHA=d62dd740310a6b3b15d68befedf4508065f3513617896a436f5cecdc289faefa
-WANT_SEPCTL_SHA=eb093e779acc77d351ac2e0636c3cc0356abff5fae1f34048a617448f41c4d3e
-WANT_SKS_SHA=8c3e239b17c2cb8d6c56aba738bf2c1d349d0908ccfb3035ad61f0f88c7a524b
+WANT_KO_SHA=34903dd525660f9be8c45119a98d6668bc28203714451bcffbdca65f1c7853cb
+WANT_SEPD_SHA=7cb67cba30b17d32d4d6b2f6d2b44db3122b2ec713d714c9f0c9f8cab333a026
+WANT_SEPCTL_SHA=499fa216723236edda9f7879ae04f657f9e1b5f9779cb449af83ad9fb0fbd60c
+WANT_SKS_SHA=a76db7d5eead5824cb87038ecf8850ce8e0d0cdb1ce9925a118cd709f2420b4a
 WANT_CALIB_SHA=d5a6117dc8b5482320ab4d86c94148f190a7b08530c6235735636b9abd23ddda
 WANT_MESADTBO=9ef18640b12c0a17c2f58297cd0ebe3994f711d41dc4994c5199536ace746174
 EPOCH=/var/lib/sepd-epoch
@@ -61,6 +61,8 @@ validate_bins() {
     [ "$vm" = "$(uname -r)" ] || fail "vermagic $vm != noyau $(uname -r)"
     modinfo -F parm "$J/sep_native.ko" | grep -q "34 (J42b) = EXACTLY 25" || fail "sep_native.ko sans le niveau allow_sks=34 (J42b)"
     grep -aq "J42b : blob du device_state_transition != passcode de test J35PRB" "$J/sep_native.ko" || fail "sep_native.ko sans l'épinglage du passcode J42b"
+    grep -aq "HRLB length neither 0x69 nor 0x7e" "$J/sep_native.ko" || fail "sep_native.ko sans le HRLB 0x7e (J42a run n°2)"
+    grep -aq "HRLB length neither 0x69 nor 0x7e" "$J/sepd" || fail "sepd de $J sans le HRLB 0x7e (J42a run n°2)"
     grep -aq "J42b : 2e import catacombe d'un autre uid que 1000" "$J/sep_native.ko" || fail "sep_native.ko sans la porte catacombe J42b"
     local u; u=$("$J/sepd" serve 2>&1 || true)
     grep -q "usage: sepd serve --store DIR --calib FILE \[--enroll DIR" <<<"$u" || fail "sepd de $J sans « serve » natif"

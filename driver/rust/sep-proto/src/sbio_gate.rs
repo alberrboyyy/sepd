@@ -706,27 +706,38 @@ pub fn check_catacomb(done: usize, op: u8, payload: &[u8]) -> Result<&'static St
 
 /// LoadBioLockoutRecord opcode (`source: kext` name, messages.md table 0x71).
 pub const OP_LOAD_BIOLOCKOUT: u8 = 0x71;
-/// `HRLB` record length: 0x69 in every capture/store seen (L4, L6, bit2, catacomb stores 17/12 and B_hv).
+/// `HRLB` record length of a macOS-13.5-enrolled device: 0x69 in every 13.5 capture/store (L4, L6, bit2, catacomb
+/// stores 17/12, B_hv, stores of 2026-12-20).
 pub const BIOLOCKOUT_LEN: usize = 0x69;
+/// `HRLB` record length after a fresh enrolment: 0x7e in every 13.7.8 capture (29 `0x70` B + 2 `0x71` A, ENR/2F/
+/// delete-pwd) AND in the native J42a run n°2 (SEP 13.5 firmware, uid 1000 enrolled natively, 2026-12-21).
+pub const BIOLOCKOUT_LEN_ENROLLED: usize = 0x7e;
+/// The only admitted `HRLB` lengths (fail-closed whitelist, no range). Structure note (`source: trace`, 104 records):
+/// +0x08..+0x1f zero, +0x20 = 0x3a and +0x2d..+0x2f = 00 00 (len - 0x40) in both forms (0x29 / 0x3e). Why the SEP
+/// emits 0x7e rather than 0x69 is NOT established (not the user count: native J42a knows uid 1000 only); the kext and
+/// biometrickitd relay the record opaquely with its runtime length (`source: kext`).
+pub const BIOLOCKOUT_LENS: [usize; 2] = [BIOLOCKOUT_LEN, BIOLOCKOUT_LEN_ENROLLED];
 pub const BIOLOCKOUT_MAGIC: [u8; 4] = *b"HRLB";
 /// u32 at +0x04 of the AP->SEP record = 1 (VU 13.5 captures/stores; the 0x70 SEP->AP output of C8 carried 2).
 pub const BIOLOCKOUT_VERSION: u32 = 1;
 
-/// The 0x71 relay step: one chunk (no AP->SEP fragmentation), empty ack (bounds (0, 0)).
+/// The 0x71 relay step: one chunk (no AP->SEP fragmentation), empty ack (bounds (0, 0)). `cmd_len` is unused: the
+/// payload length (one of `BIOLOCKOUT_LENS`) is checked by `check_biolockout_record`, the OOL header carries it
+/// (`{ 1, total = len, 0, 0, 0, 0x71, len }`).
 pub static LOAD_BIOLOCKOUT: Step = Step {
     op: OP_LOAD_BIOLOCKOUT,
     name: "loadBioLockoutRecord",
-    cmd_len: BIOLOCKOUT_LEN,
+    cmd_len: 0,
     cmd_fixed: None,
     frag_in: false,
     reply_min: 0,
     reply_max: 0,
 };
 
-/// Structure check of an `HRLB` record (magic, version word, exact length). Body never read.
+/// Structure check of an `HRLB` record (magic, version word, length in `BIOLOCKOUT_LENS`). Body never read.
 pub fn check_biolockout_record(payload: &[u8]) -> Result<()> {
-    if payload.len() != BIOLOCKOUT_LEN {
-        return Err(Error::Unexpected("biolockout 0x71: length != 0x69"));
+    if !BIOLOCKOUT_LENS.contains(&payload.len()) {
+        return Err(Error::Unexpected("biolockout: HRLB length neither 0x69 nor 0x7e"));
     }
     if payload[..4] != BIOLOCKOUT_MAGIC {
         return Err(Error::BadMagic);
@@ -739,7 +750,7 @@ pub fn check_biolockout_record(payload: &[u8]) -> Result<()> {
 
 /// 0x70 SaveBioLockoutRecord (mk27, optional, AFTER the 0x09 verdict). Framing VU (`source: trace`):
 /// `~/hv-capture-bit2/ool08/000640_08_A.bin` = gt header {valid 1, total 0, offset 0, op 0x70, len 0}, nothing else
-/// (= `build_packet(0x70, &[])`) ; the reply is ONE `< fc 0x70` fragment of total 0x69 whose bytes are the `HRLB` record
+/// (= `build_packet(0x70, &[])`) ; the reply is ONE `< fc 0x70` fragment (total 0x69, or 0x7e after a native enrolment) = the `HRLB` record
 /// macOS stores and replays at the next boot's 0x71 (the last 0x70 reply of that capture, sep.log seq 655 sha 0b27f2a9,
 /// is byte for byte header + `state/catacomb-bhv/biolockout.bin`). Under macOS a SAVE USER-xART is acknowledged between
 /// the request and the reply (L6 L2652-2658). Never sent natively: reply bounds left wide, the daemon checks the record
@@ -1995,6 +2006,43 @@ mod tests {
         let mut reply = [0u8; OOL_HDR];
         reply[..OOL_HDR].copy_from_slice(&OolHeader { valid: 1, total: 0x69, offset: 0, ty: 0x70, len: 0x69 }.to_bytes());
         assert!(check_fragment(&SAVE_BIOLOCKOUT, &reply, 0, None, 0).is_ok());
+    }
+
+    #[test]
+    fn biolockout_lengths_0x69_and_0x7e_only() {
+        fn rec(len: usize, ver: u32) -> Vec<u8> {
+            let mut r = vec![0x5au8; len];
+            if len >= 8 {
+                r[..4].copy_from_slice(&BIOLOCKOUT_MAGIC);
+                r[4..8].copy_from_slice(&ver.to_le_bytes());
+            }
+            r
+        }
+        // Both VU lengths pass the userland check (0x70 reply) and the kernel 0x71 gate.
+        for len in BIOLOCKOUT_LENS {
+            let r = rec(len, 1);
+            assert!(check_biolockout_record(&r).is_ok(), "{len:#x}");
+            assert!(core::ptr::eq(check_biolockout(false, OP_LOAD_BIOLOCKOUT, &r).unwrap(), &LOAD_BIOLOCKOUT));
+            assert!(check_biolockout(true, OP_LOAD_BIOLOCKOUT, &r).is_err());
+            assert!(check_biolockout_record(&rec(len, 2)).is_err());
+            let mut bad = r.clone();
+            bad[3] = b'X';
+            assert!(check_biolockout_record(&bad).is_err());
+            // One chunk; OOL header { 1, total = len, 0, 0, 0, 0x71, len } (captured form, 13.5 0x69 / 13.7.8 0x7e).
+            assert_eq!(cmd_frags(&LOAD_BIOLOCKOUT, len), 1);
+            let mut out = [0u8; OOL_HDR + MAX_CMD];
+            let n = build_packet(OP_LOAD_BIOLOCKOUT, &r, &mut out).unwrap();
+            assert_eq!(n, OOL_HDR + len);
+            assert_eq!(&out[..OOL_HDR], &OolHeader { valid: 1, total: len as u32, offset: 0, ty: 0x71, len: len as u32 }.to_bytes());
+            let (h, range) = fragment_header(OP_LOAD_BIOLOCKOUT, len, 0).unwrap();
+            assert_eq!(h, OolHeader { valid: 1, total: len as u32, offset: 0, ty: 0x71, len: len as u32 }.to_bytes());
+            assert_eq!(range, 0..len);
+        }
+        // Every other length is refused (fail-closed whitelist, not a range).
+        for len in [0, 4, 8, 0x54, 0x68, 0x6a, 0x7d, 0x7f, 0x93, 0x100, MAX_CMD] {
+            assert!(check_biolockout_record(&rec(len, 1)).is_err(), "{len:#x}");
+            assert!(check_biolockout(false, OP_LOAD_BIOLOCKOUT, &rec(len, 1)).is_err(), "{len:#x}");
+        }
     }
 
     #[test]
