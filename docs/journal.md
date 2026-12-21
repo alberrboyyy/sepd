@@ -5324,3 +5324,13 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
   sepd verts (step5_57 déjà rouge). `.ko` d0f35718 (vermagic 7.3.7-1-1-ARCH), `~/kbuild/j38/SHA256SUMS.j38`.
 - Script : `pending/j38_native_enroll_gate.sh` (selftest OK) ; classes neuves (scrd VerifyPolicy/Externalize) → go Albert.
   Doc : `docs/native_enroll_gate_j38.md`.
+
+## 2026-12-21 18:06 — J38 (logs/20261221-180609_j38-native-enroll-gate) — 🔓 0x8c ACCEPTÉ, policy satisfaite ; 0x03 encore code 1
+- VU : ContextCreate TAG 1 OK ; VerifyPolicy(TouchIdEnrollment) info 0, satisfied 0 (exigence état 1) ; ExternalizeContext
+  info 0 ; **verify_secret 0x8c avec le handle → PARAM 0** ; VerifyPolicy → **satisfied 1** (exigence état 2) ; Externalize
+  info 0 ; puis 0x03 (uid 1000, même handle) → **TAG 0xff code 1** (comme J26). 1 SAVE master différé en attente. Store
+  de prod inchangé. (sks_setenv rc=2 = résumé outil « magie absente », sans effet ; le noyau fait foi.)
+- Lecture : toute la moitié keystore/ACM de macOS est désormais reproduite nativement et ACCEPTÉE (passcode, contexte ACM,
+  externalisation, policy TouchIdEnrollment satisfaite). Le refus vient du côté sbio. Suspects (HYPOTHÈSES) : état bio
+  non initialisé (pas de catacombe 0x6d ni 0x71 avant le 0x03, contrairement à la session macOS), SAVE master non acquitté,
+  keybag « system » au lieu d'un keybag utilisateur de session, uid 1000 inconnu du domaine bio.
