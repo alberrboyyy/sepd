@@ -245,3 +245,14 @@ l'essai vivait dans `/run/user`. Cette unité tournait sous l'utilisateur, pas e
   https://raw.githubusercontent.com/apognu/tuigreet/0.9.1/src/ipc.rs
 - S1 base `extra` d'ALARM : http://mirror.archlinuxarm.org/aarch64/extra/extra.db
 - S2 paquet Arch `greetd-0.10.3-2-x86_64.pkg.tar.zst`, sha256 `f057e273…fcd25`, miroir theswissbay.ch
+
+## Relevé sur ALARM (2026-12-21 22:32, agent du Mac, lecture seule)
+
+- polkit 128-2, greetd 0.10.3-2, greetd-tuigreet 0.11.2-1 ; `greetd.service` activé. `hyprpolkitagent` non installé : l'agent
+  graphique utilisé reste à identifier.
+- `/etc/pam.d/greetd` : `auth required pam_securetty`, `auth requisite pam_nologin`, puis `auth`, `account` et `session` en
+  `include system-local-login`. `/etc/pam.d/polkit-1` absent, celui du paquet inclut `system-auth`.
+- Aucun `keyring` ni `kwallet` dans `/etc/pam.d` : l'exception du trousseau ne s'applique pas à PAM aujourd'hui.
+- `sep-touchid.service` est encore activé, retenu seulement par `/etc/sep-touchid/disabled`. À désactiver par Albert avant
+  d'activer `sepd.service`, dont l'installateur refuse ce cas.
+- Restent ouverts : tty2, SSH, et le vrai `sepctl` sous polkit et greetd.
