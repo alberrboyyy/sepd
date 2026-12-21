@@ -5586,3 +5586,10 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - 23:11, Ctrl-C au repos : capteur éteint, « arrêt propre sur SIGTERM (code 143) », script rc=143, fin du journal gardée, store à 243,
   7 SAVE sur 7 acquittés, aucun SAVE ouvert. Arrêt pendant un SAVE : non testé sur le Mac. La socket reste après l'arrêt de `sepd_go.sh` ;
   `sepd-boot.sh` la retire lui-même, et `/run` est vidé au reboot.
+
+## 2026-12-21 23:30 — 🎯 `sepd.service` démarre seul au boot (relevé de l'agent du Mac)
+- VU : service actif, 0 unité en échec, init OK en 4,4 s, environ 5,4 s après son lancement. Store reparti à 243, fin du run j43. Boot total 9,8 s.
+- VU : 4 passes, 4 matchs uid 1000 : sudo par PAM, 2 `sepctl verify`, 1 par le shim fprintd (hyprlock probable, nom non vu). SAVE 244 à 254,
+  11 sur 11 acquittés. Total natif rechargé : 4 démarrages, 12 matchs sur 12.
+- La ligne sudo est encore l'ancienne, sans borne ; `/usr/local/bin/sepctl` est la copie du 2026-12-20, compatible.
+- Non testé : arrêt du service à l'extinction, 2e démarrage avec le service, veille et réveil.
