@@ -5537,3 +5537,14 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
   par ce run (file n° 3). Ensuite, passage du sceptique pour « vérifié ».
 - Libellé corrigé dans le noyau : « LOCKSTATE T3 » affichait « uid 0x1f5 » en dur. La valeur, elle, est filtrée sur `match_uid()`, donc
   bien celle de l'uid 1000 (`sep_native.rs`, `on_relay`).
+
+## 2026-12-21 22:37 et 22:51 — ⭐ J42b n° 2 et n° 3 — contre-épreuve et 2e démarrage réussis
+- Source : relevé de l'agent du Mac ; logs bruts sur le Mac, `logs/20261221-223518_j42-serve` et `logs/20261221-225144_j42-serve`.
+- VU n° 2, suite du boot de 22:18 : passe 3, doigt NON enrôlé → `0x09` uid `0xffffffff`, no_match, refus d'affilée 1 ; passe 4, bon doigt →
+  uid 1000, refus d'affilée 0. SAVE rangs 217 à 227 sans trou. Après l'arrêt : génération 227, « files == journal », aucun SAVE ouvert.
+- VU n° 3, boot de 22:42 : départ à la génération 227 avec le même manifest ; `0x6d` ×2 et `0x71` (HRLB rendu par la session précédente)
+  acquittés ; chaîne 5/5 ; init 4,5 s ; passes 1, 3 et 4 → match uid 1000 ; passe 2 → image refusée au `0x07`, `0x22`, aucun `0x09`, aucun
+  SAVE, non comptée. SAVE rangs 228 à 236 sans trou, tous acquittés.
+- Bilan J42b : 2 démarrages sur 2, 6 matchs pour 6 `0x09` du bon doigt, 1 refus pour 1 `0x09` d'un autre doigt.
+- Tranché : l'époque ET le HRLB avancés par une session se rechargent au boot suivant ; un HRLB rendu après un refus puis un match aussi.
+- Non testé : compteur de refus non nul à travers un reboot ; plus d'un autre doigt ; codes retour de `sepctl` non relevés.

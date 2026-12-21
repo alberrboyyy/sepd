@@ -5,12 +5,10 @@ Ce qui reste à faire, par priorité. L'état est dans `docs/ETAT.md`. **Les run
 
 Priorités : **P0** = bloque la suite · **P1** = usage réel · **P2** = consommateurs suivants · **P3** = idées.
 
-## P0 — prouver la persistance
+## P0 — rien ne bloque
 
-- **J42b** : réussi une fois le 2026-12-21. Restent la contre-épreuve du doigt non enrôlé et un 2e démarrage. T1, file d'attente
-  n° 2 et 3.
-- Après J42b : faire passer le sceptique sur l'enrôlement et le match natifs, et mettre à jour `docs/verification_status.md`, dont
-  la dernière mise à jour date du 2026-12-07.
+- J42b réussi sur 2 démarrages le 2026-12-21, contre-épreuve comprise. Passage du sceptique et mise à jour de
+  `docs/verification_status.md` en cours.
 
 ## P1 — usage réel
 
