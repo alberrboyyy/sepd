@@ -1194,3 +1194,18 @@ Reverse statique `AppleMesaSEPDriver::handleSEPMessage@0xfffffe000979723c`, tabl
 - Contexte user bio (`CachedUserContext`, array 20 slots `this+0xb0..0x150`) : `+0x14 userID`, `+0x10 u16 gabarits`, `+0x18 u16 lockState`. Gate éligibilité = bit2(+0x18)=0 ET (+0x10)>0.
 
 Champs du message `> EP=0x08 … 0x06` (`_lastImageProcessingParams`, construit par capture dans `asyncCaptureHandler@0x9785f10`) : +0x00 u32 matchFlags (0x89 en trace unlock) ; +0x04 postpone ; +0x05 chargerOn ; +0x07 firstImage ; +0x08 lastImageEnroll ; +0x09 lastImageMatch ; +0x40 u64 handle ; +0x48 assessment ; +0x93 u32 longueur ACM ; **+0x97 16 o jeton ACM** (présent ssi matchFlags bit3=1 → taille 0xa7, sinon 0x97 sans jeton). Le jeton vient de `matchInit->data.acmContext` (macOS), jamais d'une réponse SEP (VU sur tous les référenceurs de `this+0x1d70/0x1d8c/0x1dac`). Token match noLockout 16 o : armement `0x25`(inLen 0x44)/`0x27`(0x3c) via `commandStartMatch@0x9790d8c` ; auto-match = `commandStartMatch(NULL,0)` → matchFlags=0, pas de jeton.
+
+### scrd (0x0a) — commandes ACM jouées par macOS autour du verify_secret 0x8c (driver, 2026-12-21, **source: kext** + trace ENR)
+
+Enveloppe (VU trace ENR, J37) : `> EP 0x0a TAG 1 longueur16 (bits 16-31) DATA 0`, réponse écho `TAG 1`, `info` (DATA) =
+code retour. Cadre OOL = `44 52 43 53 <cat> 00 00 01` + charge (`acm_token.md` §11.0). Catégories = `_cmdTable`
+d'AppleCredentialManager (`docs/native_enroll_gate_j38.md` §2.1).
+
+| cat | nom (`_cmdTable`) | requête | réponse | vu chez macOS | statut |
+|---|---|---|---|---|---|
+| 0x0a | kCmdSetLoggingLevel (INIT) | 8 o | écho | 1× | vu matériel n=1 (J37, écho TAG 1) |
+| 0x24 | kCmdContextCreateWithTracking | 12 o = en-tête + uid u32 | 21 o : handle 16 o + statut + u32 | 46× `0x0c → 0x15` | vu matériel n=1 (J37 : info 0, 21 o) ; hypothèse |
+| 0x03 | kCmdVerifyPolicy | 51 o = en-tête + handle 16 + `TouchIdEnrollment\0` + preflight u8 + u32 + 0 paramètre | 24 o : satisfied u32 + exigence 20 o | 2× `0x33 → 0x18` (−74 ms et +38 ms du 0x8c) | hypothèse (forme `source: kext`, nom DÉDUIT de la taille ; preflight/u32 macOS inconnus) |
+| 0x13 | kCmdExternalizeContext | 24 o = en-tête + handle 16 | 0 o | `0x18 → 0` (−6 ms et +42 ms du 0x8c) | hypothèse (`source: kext` + `acm_token.md` §9.1) ; serveur : sans externalisation, `handleExists` rend −1 |
+
+Test qui tranche : `pending/j38_native_enroll_gate.sh` (allow_sks=29).

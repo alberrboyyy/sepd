@@ -5305,3 +5305,22 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - VU : verify_secret 0x8c avec ce handle comme credential → PARAM −1 (14 ms) ; 0x03 non envoyé. Store de prod inchangé.
 - Lecture (HYPOTHÈSE) : le handle doit d'abord être « nourri » — macOS joue 2 échanges scrd autour du 0x8c
   (requête 0x33 → réponse 0x18, puis 0x18 → 0) : probablement ajout du credential passcode au contexte ACM. Suite = J38.
+
+## 2026-12-21 — J38 préparé : les 2 échanges scrd autour du 0x8c identifiés (driver, hors matériel, Opus 5.5)
+- Sources : ENR `traces/20261206-012002…/sep.log` L5955-L6004 (mots seuls : l'OOL scrd n'a jamais été capturé,
+  `sep.log.ool` ne contient que EP 0x08/0x12) ; `macos/kernel.macho` (AppleCredentialManager 13.7.8, `source: kext`) :
+  `_cmdTable` @0xfffffe000b886068, `_ProcessRawCommand` (table de sauts @0x…ae954), `_SerializeVerifyPolicy`,
+  handler cat 0x13, `externalizeContext`, `handleExists`, `verifyPolicy`, `verifyPolicyPasscode` ; `acm_token.md` §9.1.
+- VU : `0x18 → 0` = forme exacte d'ExternalizeContext (cat 0x13, handle 16 o, sortie vide) ; `handleExists` rend −1
+  si le bit « externalisé » du contexte est absent. `0x33 → 0x18` = forme exacte de VerifyPolicy (cat 3) avec un nom
+  de 17 caractères et 0 paramètre (26 + 17 = 43 o de charge), réponse 4 + 20 o ; deux noms de 17 caractères dans la
+  liste : `TouchIdEnrollment` (retenu) et `DoublePressBypass`. Seule `TouchIdEnrollment` pose le bit 1 du contexte.
+- DÉDUIT : le −1 en 14 ms du 0x8c de J37 = contexte non externalisé, invisible pour le keystore. Confiance : forte pour
+  Externalize, moyenne-forte pour VerifyPolicy(TouchIdEnrollment). INCONNU : `preflight` et `maxCredentialUsageCount`
+  envoyés par macOS (J38 : 0 et 0xffffffff, défaut du client noyau).
+- Code : `allow_sks=29` (= 28 + VerifyPolicy → Externalize avant le 0x8c, la même paire après un 0x8c accepté, 0x03
+  seulement si l'Externalize (2) répond info 0 ; budget scrd 6 mots ; handle jamais journalisé ; 10e enregistrement =
+  résumé non secret) ; `sks_setenv run --enroll-gate-j38` / `check-j38`. Tests sep-proto 136, sks-setenv 17+4, sbiod,
+  sepd verts (step5_57 déjà rouge). `.ko` d0f35718 (vermagic 7.3.7-1-1-ARCH), `~/kbuild/j38/SHA256SUMS.j38`.
+- Script : `pending/j38_native_enroll_gate.sh` (selftest OK) ; classes neuves (scrd VerifyPolicy/Externalize) → go Albert.
+  Doc : `docs/native_enroll_gate_j38.md`.
