@@ -157,7 +157,7 @@
 //! (`send_running` admet 0x13 dès `xart_open`, sans regarder l'état de sbio) : c'est le cas du SAVE USER-xART que le SEP
 //! émet entre `> 0x09` et `< 0x09` (macOS L6 : +143 ms, verdict 75 ms après l'ACK).
 //! `match_variant` bit5 (policy 2 seulement) : UN `0x70 SaveBioLockoutRecord` (requête vide, cadrage VU
-//! `~/hv-capture-bit2/ool08/000640_08_A.bin`) admis après le « VERDICT 0x09 » ; réponse attendue 0x69 o `HRLB`, 60 s par
+//! `~/hv-capture-bit2/ool08/000640_08_A.bin`) admis après le « VERDICT 0x09 » ; réponse attendue `HRLB` 0x69 ou 0x7e o, 60 s par
 //! mot ; `TAG 0xff` toléré (journalisé), silence → `Halted` ; rien de tout cela ne touche au verdict déjà journalisé.
 //!
 //! mk28 (`pending/mk28_multipass_go.sh`, `docs/multipass_plan.md`) : `match_passes=N` (défaut 1 = comportement mk27 exact,
@@ -174,7 +174,7 @@
 //! de 21/22 (relais capteur + 2 imports `0x6d` + passe de match, SANS 0x03), mais la chaîne EP 0x12 DIFFÉRÉE est celle de
 //! 23 (getcap, set_env, `unwrap_media_key` 0x32 avec u64 @0x58 = 1 imposé par `check_media_frame`). Jalons journalisés
 //! « BIT2 T0/T1/T2 » (dernière notif lockState uid 501) : T0 après les imports, T1 après la chaîne EP 0x12, T2 après UN
-//! `0x71` LoadBioLockoutRecord (blob `HRLB` 0x69 o, une trame gt, `sbio_gate::check_biolockout`) admis entre la chaîne et
+//! `0x71` LoadBioLockoutRecord (blob `HRLB` 0x69 ou 0x7e o, une trame gt, `sbio_gate::check_biolockout`) admis entre la chaîne et
 //! la 1re étape de match. `bit2_steps` (défaut 0) : bit0 = envoyer le 0x32, bit1 = admettre le 0x71 — pour départager
 //! 0x32 vs 0x71 sans rebuild. La réponse du 0x32 (media-key EN CLAIR si PARAM 0) n'est JAMAIS journalisée ni remise à
 //! l'espace utilisateur : seuls longueur, octets non nuls et sha256/8 (`sks_keybag::redact_reply`). Classe 0x71 jamais
@@ -336,7 +336,7 @@ kernel::module_platform_driver! {
         },
         bit2_steps: u32 {
             default: 0,
-            description: "allow_sks=24 only (bit2 then match): bitmask of the two candidate bit2-lifting steps. bit0 = send ONE unwrap_media_key 0x32 on EP 0x12 after getcap/set_env (deferred chain, after the two 0x6d imports); bit1 = admit ONE 0x71 LoadBioLockoutRecord on EP 0x08 (HRLB blob, 0x69 bytes, single gt_packet) after that chain and before the MATCH_SEQUENCE pass. 0 (default) = neither (getcap/set_env only, no 0x71). Values above 3 refused at probe",
+            description: "allow_sks=24 only (bit2 then match): bitmask of the two candidate bit2-lifting steps. bit0 = send ONE unwrap_media_key 0x32 on EP 0x12 after getcap/set_env (deferred chain, after the two 0x6d imports); bit1 = admit ONE 0x71 LoadBioLockoutRecord on EP 0x08 (HRLB blob, 0x69 or 0x7e bytes, single gt_packet) after that chain and before the MATCH_SEQUENCE pass. 0 (default) = neither (getcap/set_env only, no 0x71). Values above 3 refused at probe",
         },
         match_passes: u32 {
             default: 1,

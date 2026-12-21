@@ -51,10 +51,31 @@ fn enroll_dir_lifecycle() {
     // un octet changé : le service refuse
     enroll::write_private(&d, enroll::CAT_USER, &ltfc(1000, 0x2cb3)).unwrap();
     assert!(enroll::load(&d).unwrap_err().contains("sha256"));
-    // dossier sans MANIFEST d'un run raté : les fichiers sont effacés au run suivant
+    // dossier sans MANIFEST d'un run raté (J42a run n°2 : HRLB refusé) : les fichiers passent dans prev/ au run suivant
     std::fs::remove_file(d.join(enroll::MANIFEST)).unwrap();
     enroll::prepare_dir(&d).unwrap();
-    assert_eq!(std::fs::read_dir(&d).unwrap().count(), 0);
+    let prev = d.join(enroll::PREV);
+    assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1, "seul prev/ reste");
+    assert_eq!(std::fs::metadata(&prev).unwrap().permissions().mode() & 0o777, 0o700);
+    assert_eq!(std::fs::read(prev.join(enroll::CAT_USER)).unwrap(), ltfc(1000, 0x2cb3));
+    assert_eq!(std::fs::read_dir(&prev).unwrap().count(), 3);
+    // le nouveau run réécrit tout ; MANIFEST en dernier ; le service ne lit jamais prev/
+    assert!(enroll::load(&d).is_err());
+    enroll::write_private(&d, enroll::KEYBAG, &keybag()).unwrap();
+    enroll::persist(&d, enroll::CAT_USER, &ltfc(1000, 0x2cb4)).unwrap();
+    enroll::persist(&d, enroll::CAT_SYSTEM, &ltfc(0xffff_ffff, 0x11c)).unwrap();
+    enroll::write_manifest(&d, 8).unwrap();
+    assert_eq!(enroll::load(&d).unwrap().imports[1], ltfc(1000, 0x2cb4));
+    // 2e run raté (keybag seul) : prev/ ne garde QUE ce run (pas de mélange de deux générations)
+    std::fs::remove_file(d.join(enroll::MANIFEST)).unwrap();
+    std::fs::remove_file(d.join(enroll::CAT_USER)).unwrap();
+    std::fs::remove_file(d.join(enroll::CAT_SYSTEM)).unwrap();
+    enroll::prepare_dir(&d).unwrap();
+    assert_eq!(std::fs::read_dir(&prev).unwrap().count(), 1);
+    assert!(prev.join(enroll::KEYBAG).exists());
+    // rien à déplacer : no-op
+    enroll::prepare_dir(&d).unwrap();
+    assert!(prev.join(enroll::KEYBAG).exists());
 }
 
 #[test]

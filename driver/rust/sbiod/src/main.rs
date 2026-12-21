@@ -308,7 +308,7 @@ fn main() {
                 (Some(f), _) => {
                     let b = std::fs::read(f).unwrap_or_else(|e| die(2, &format!("{} : {e}", f.display())));
                     sep_proto::sbio_gate::check_biolockout_record(&b)
-                        .unwrap_or_else(|e| die(2, &format!("{} : pas un enregistrement HRLB 0x69 o valide ({e})", f.display())));
+                        .unwrap_or_else(|e| die(2, &format!("{} : pas un enregistrement HRLB valide (0x69 ou 0x7e o) ({e})", f.display())));
                     log.line(&format!("biolockout : {} ({} o, HRLB, corps NON interprété) → 0x71 après la chaîne EP 0x12", f.display(), b.len()));
                     Some(b)
                 }
