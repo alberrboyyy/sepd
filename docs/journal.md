@@ -5334,3 +5334,25 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
   externalisation, policy TouchIdEnrollment satisfaite). Le refus vient du côté sbio. Suspects (HYPOTHÈSES) : état bio
   non initialisé (pas de catacombe 0x6d ni 0x71 avant le 0x03, contrairement à la session macOS), SAVE master non acquitté,
   keybag « system » au lieu d'un keybag utilisateur de session, uid 1000 inconnu du domaine bio.
+
+## 2026-12-21 — J39 préparé : ce qui manque côté sbio au 0x03 = l'init catacombe (0x2d NoCatacomb) ; bug outil J38 corrigé (driver, hors matériel, Opus 5.5)
+- Sources : ENR `traces/20261206-012002…/sep.log` L366-L612, L3136-L3269, L5943-L6007 + OOL 000367-000394, 003295/003296,
+  003329-003332, 003505, 003679 (ids, états, longueurs ; aucun credential ni gabarit) ; 2F `…015145…/sep.log` L540-L626 +
+  OOL 000372-000405 ; comptage 0x2d/0x6d sur les 27 traces EP 0x08 de `traces/` ; J38 `logs/20261221-180609…/kernel.log`,
+  `sks_j38_outcome.bin` ; `macos/kernel.macho` (chaînes Mesa, `source: kext`).
+- VU : chaque boot macOS joue après la 2e passe SOIT 0x6d LoadCatacomb SOIT 0x2d NoCatacomb (27/27 ; 2F : 0x6d pour −1 et
+  0x1f6, 0x2d pour 0x1f5). ENR (aucun fichier catacombe) : 0x6b → {−1, 0x1}, 0x2d(`ff ff ff ff`) ack vide, 0x6b →
+  {−1, 0x3}, {0x1f5, 0x3}. J26/J38 : ni 0x6d ni 0x2d avant le 0x03.
+- VU : ENR n'a ni 0x71 ni 0x6d ni notif lockState avant le 0x03 ; au 1er login du nouveau compte macOS joue aussi
+  create/copy/make_system/change_lock_state (L3136-L3154), puis unload 0x05 et **device_state_transition 0x18 (L3265)**,
+  que J35-J38 ne jouent pas ; 0x38 GetFreeIdentityCount(0x1f6) 2,7 s avant le 0x03.
+- DÉDUIT (moyenne-forte) : code 1 = catacombe système « attendue, non chargée » (état 0x1) ; n° 2 (moyenne) : pas de 0x18
+  sur −1000 → uid sans bit 0x0200 (même code 1 que le 0x09 avant 0x0228). SAVE différé : faible pour le code 1 (mk26 :
+  silence, pas code 1).
+- VU (bug outil) : rc=2 « magie absente » de J38 = `sks_setenv` effaçait le 10e enregistrement (résumé `J38S`) avec
+  l'assainisseur EP 0x12 ; le noyau l'avait bien rempli. Corrigé (`sanitize_j38_summary_record`).
+- Code : `allow_sks=30` (= 29 + 0x6b, 0x2d(−1), 0x6b après la 2e passe, avant la chaîne EP 0x12 ; `check_j39`), 30
+  ajouté à tous les ensembles/match de 29 ; sbiod `--upto enroll-gate-j39`. Tests sep-proto 138, sbiod 25+18,
+  sks-setenv 18+4, sepd 7 verts (step5_57 déjà rouge). `.ko` 05379132 (vermagic 7.3.7-1-1-ARCH), `~/kbuild/j39/SHA256SUMS.j39`.
+- Script : `pending/j39_native_enroll_gate.sh` (selftest OK) ; classe neuve 0x2d → go Albert. Doc :
+  `docs/native_enroll_gate_j39.md` (option B = ACK du SAVE master, non incluse). `messages.md` : lignes 0x2d/0x6b/0x38.

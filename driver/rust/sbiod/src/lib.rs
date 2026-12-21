@@ -220,6 +220,10 @@ pub enum Upto {
     /// uid 1000 and the J36 test credential (the kernel holds it until its deferred verify_secret 0x8c with the same
     /// credential replied PARAM 0), read its reply (ack 0xfc vs error 0xff + code), and STOP — NO finger, NO pose loop.
     EnrollGate,
+    /// J39 (kernel `allow_sks=30` + `allow_sbio_bio=3`, `docs/native_enroll_gate_j39.md`): after the 2nd pass, the macOS
+    /// catacomb init of a boot without catacomb file (0x6b GetCatacombState, 0x2d NoCatacomb(0xffffffff), 0x6b), THEN the
+    /// same 0x03 as EnrollGate (held by the kernel until the deferred J38 EP 0x12 chain is done). NO finger, NO pose.
+    EnrollGateJ39,
     /// J31 (kernel `allow_catacomb=1`): then push the macOS biometric catacomb back into the SEP — the two 0x6d
     /// LoadCatacomb (uid 0xffffffff then the user uid, daemon::import_order), each a sha-validated LTFC blob of the
     /// store, fragmented AP -> SEP exactly like 0x5b. STOP after the empty `< fc TYPE 0x6d` ack of both — NO finger,
@@ -1256,6 +1260,44 @@ pub fn enroll_gate<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>) -> Verdict
     Verdict::EnrollProbe { answer, decided }
 }
 
+/// One line per entry of a 0x6b GetCatacombState reply ({id, state} ; ids and states only, no template data).
+pub fn catacomb_state_line(r: &[u8]) -> String {
+    match sbio_gate::catacomb_state_count(r) {
+        None => format!("réponse {} o : pas une liste d'entrées de 8 o", r.len()),
+        Some(n) => (0..n)
+            .filter_map(|i| sbio_gate::catacomb_state_entry(r, i))
+            .map(|(id, st)| format!("{{catacombe {id:#010x} état {st:#x}}}"))
+            .collect::<Vec<_>>()
+            .join(" "),
+    }
+}
+
+/// J39 (`docs/native_enroll_gate_j39.md`): the catacomb init macOS plays right after the 2nd pass when no catacomb
+/// file exists (VU ENR seq 369-380): 0x6b, 0x2d with `ff ff ff ff`, 0x6b. Logs the two state lists and whether the
+/// system catacomb (0xffffffff) gained bit 0x2 (macOS: 0x1 -> 0x3). A malformed answer stops (fail-closed); a state
+/// that did not change is logged, not fatal (the 0x03 that follows is the measurement).
+pub fn j39_catacomb_init(sep: &mut dyn Sep, log: &mut dyn FnMut(&str)) -> Result<(), String> {
+    let before = sep.cmd(sbio_gate::OP_GET_CATACOMB_STATE, &[]).map_err(|e| format!("0x6b (1) : {e}"))?;
+    sbio_gate::catacomb_state_count(&before).ok_or(format!("0x6b (1) : réponse {} o mal formée", before.len()))?;
+    log(&format!("J39 : SEP< 0x6b GetCatacombState AVANT 0x2d : {}", catacomb_state_line(&before)));
+    let ack = sep.cmd(sbio_gate::OP_NO_CATACOMB, &sbio_gate::NO_CATACOMB_SYSTEM).map_err(|e| format!("0x2d : {e}"))?;
+    if !ack.is_empty() {
+        return Err(format!("0x2d : ack de {} o (attendu < fc TYPE 0x2d vide)", ack.len()));
+    }
+    log("J39 : SEP< 0x2d NoCatacomb(0xffffffff) ACQUITTÉ (< fc vide)");
+    let after = sep.cmd(sbio_gate::OP_GET_CATACOMB_STATE, &[]).map_err(|e| format!("0x6b (2) : {e}"))?;
+    sbio_gate::catacomb_state_count(&after).ok_or(format!("0x6b (2) : réponse {} o mal formée", after.len()))?;
+    log(&format!("J39 : SEP< 0x6b GetCatacombState APRÈS 0x2d : {}", catacomb_state_line(&after)));
+    let sys = |r: &[u8]| sbio_gate::catacomb_state_of(r, sbio_gate::CATACOMB_UID_NONE);
+    let (a, b) = (sys(&before), sys(&after));
+    let loaded = b.is_some_and(|s| s & sbio_gate::CATACOMB_LOADED_BIT != 0);
+    log(&format!(
+        "J39 : catacombe système {a:x?} → {b:x?} ; bit 0x2 {} (macOS ENR : 0x1 → 0x3) ; suite : 0x03 après la chaîne EP 0x12",
+        if loaded { "POSÉ" } else { "ABSENT" }
+    ));
+    Ok(())
+}
+
 /// Loads the catacomb store DIR into the import order of `daemon::init_plan`: reads every `*.bin`, validates each as
 /// an LTFC container (magic + container version + uid, via `BlobStore::on_export`), and returns the 0x6d payloads in
 /// the order the import plays them (uid 0xffffffff first, then the user uids — `daemon::import_order`). The per-uid
@@ -1904,7 +1946,7 @@ pub fn run_p<S: Sensor>(
     if upto != Upto::Bit2Match && *mv != sbio_gate::MatchVariant::default() {
         return Verdict::Stopped("variante de passe de match : admise seulement avec --upto bit2-match".into());
     }
-    if matches!(upto, Upto::Calib | Upto::Pass2 | Upto::EnrollStart | Upto::EnrollProbe(_) | Upto::EnrollGate | Upto::ImportCatacomb | Upto::MatchProbe | Upto::Bit2Match) {
+    if matches!(upto, Upto::Calib | Upto::Pass2 | Upto::EnrollStart | Upto::EnrollProbe(_) | Upto::EnrollGate | Upto::EnrollGateJ39 | Upto::ImportCatacomb | Upto::MatchProbe | Upto::Bit2Match) {
         match calib.map(check_calib) {
             Some(Ok(())) => {}
             Some(Err(e)) => return Verdict::Stopped(e),
@@ -1957,6 +1999,12 @@ pub fn run_p<S: Sensor>(
     if upto == Upto::EnrollGate {
         return enroll_gate(sep, m);
     }
+    if upto == Upto::EnrollGateJ39 {
+        if let Err(e) = j39_catacomb_init(sep, m.log) {
+            return Verdict::Stopped(format!("J39 init catacombe : {e} (0x03 NON envoyé)"));
+        }
+        return enroll_gate(sep, m);
+    }
     enroll_start(sep, m)
 }
 
@@ -1970,7 +2018,7 @@ pub fn success(upto: Upto, v: &Verdict) -> bool {
         // The experiment went through: 0x03 sent, its answer recorded (whatever it is), listening complete.
         Upto::EnrollStart => matches!(v, Verdict::EnrollStart { halted: None, .. }),
         // J26 success = a definite verdict was read (ack 0xfc OR error 0xff + code). We WANT to see the refusal too.
-        Upto::EnrollProbe(_) | Upto::EnrollGate => matches!(v, Verdict::EnrollProbe { decided: true, .. }),
+        Upto::EnrollProbe(_) | Upto::EnrollGate | Upto::EnrollGateJ39 => matches!(v, Verdict::EnrollProbe { decided: true, .. }),
         // Both catacomb blobs pushed and acked.
         Upto::ImportCatacomb => matches!(v, Verdict::CatacombImported { n } if *n == sbio_gate::CATACOMB_IMPORTS),
         // The match pass ran to the verdict (whatever it is: match, no-match — both are a successful measurement).
@@ -1997,6 +2045,50 @@ mod catacomb_tests {
             self.sent.push((op, payload.to_vec()));
             Ok(Vec::new()) // empty < fc TYPE op ack
         }
+    }
+
+    /// J39: a Sep answering 0x6b with the ENR shapes (before / after the 0x2d) and 0x2d with the empty ack.
+    struct CatSep {
+        sent: Vec<(u8, Vec<u8>)>,
+        no_cat_done: bool,
+        bad_ack: bool,
+    }
+    impl Sep for CatSep {
+        fn cmd(&mut self, op: u8, payload: &[u8]) -> Result<Vec<u8>, String> {
+            self.sent.push((op, payload.to_vec()));
+            match op {
+                sbio_gate::OP_GET_CATACOMB_STATE if self.no_cat_done => Ok([0xff, 0xff, 0xff, 0xff, 3, 0, 0, 0].to_vec()),
+                sbio_gate::OP_GET_CATACOMB_STATE => Ok([0xff, 0xff, 0xff, 0xff, 1, 0, 0, 0].to_vec()),
+                sbio_gate::OP_NO_CATACOMB => {
+                    self.no_cat_done = true;
+                    Ok(if self.bad_ack { vec![0] } else { Vec::new() })
+                }
+                _ => Err("inattendu".into()),
+            }
+        }
+    }
+
+    #[test]
+    fn j39_catacomb_init_order_and_payloads() {
+        let mut lines = Vec::new();
+        let mut log = |s: &str| lines.push(s.to_string());
+        let mut sep = CatSep { sent: Vec::new(), no_cat_done: false, bad_ack: false };
+        j39_catacomb_init(&mut sep, &mut log).unwrap();
+        let ops: Vec<u8> = sep.sent.iter().map(|(o, _)| *o).collect();
+        assert_eq!(ops, [0x6b, 0x2d, 0x6b]);
+        assert!(sep.sent[0].1.is_empty() && sep.sent[2].1.is_empty());
+        assert_eq!(sep.sent[1].1, [0xff; 4]);
+        // Each step passes the kernel gate in this order.
+        for (k, (op, p)) in sep.sent.iter().enumerate() {
+            assert!(sbio_gate::check_j39(k, *op, p).is_ok());
+        }
+        assert!(lines.iter().any(|l| l.contains("Some(1) → Some(3)") && l.contains("POSÉ")));
+        // A non-empty 0x2d ack stops before the 0x03.
+        let mut log = |_: &str| {};
+        let mut sep = CatSep { sent: Vec::new(), no_cat_done: false, bad_ack: true };
+        assert!(j39_catacomb_init(&mut sep, &mut log).is_err());
+        assert_eq!(sep.sent.len(), 2);
+        assert_eq!(catacomb_state_line(&[0u8; 3]), "réponse 3 o : pas une liste d'entrées de 8 o");
     }
 
     fn ltfc(uid: u32, len: usize) -> Vec<u8> {

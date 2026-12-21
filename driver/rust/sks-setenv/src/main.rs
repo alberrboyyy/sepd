@@ -1387,7 +1387,13 @@ fn run(o: &Opts) -> Result<i32, String> {
     if o.passcode_probe || o.enroll_gate {
         for i in 2..records {
             if n >= sks_ipc::OUT_SIZE * (i + 1) {
-                sks_setenv::sanitize_media_record(&mut rec[sks_ipc::OUT_SIZE * i..sks_ipc::OUT_SIZE * (i + 1)]);
+                let r = &mut rec[sks_ipc::OUT_SIZE * i..sks_ipc::OUT_SIZE * (i + 1)];
+                // J38/J39 : le 10e enregistrement est le résumé scrd (pas une réponse EP 0x12) : réencodé, pas effacé.
+                if o.j38 && i == 9 {
+                    sks_setenv::sanitize_j38_summary_record(r);
+                } else {
+                    sks_setenv::sanitize_media_record(r);
+                }
             }
         }
     }
