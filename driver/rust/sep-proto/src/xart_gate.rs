@@ -54,6 +54,8 @@ pub const MAX_DEFERRED_SAVES: u32 = 8;
 pub const SAVE_DEFER_SKS_LEVEL: u32 = 25;
 /// J36 (`docs/native_enroll_gate_j36.md`): the second level admitted with `SAVE_POLICY_DEFER` (never with ACK).
 pub const SAVE_DEFER_J36_LEVEL: u32 = 27;
+/// J37 (`docs/native_enroll_gate_j37.md`): the third level admitted with `SAVE_POLICY_DEFER` (never with ACK).
+pub const SAVE_DEFER_J37_LEVEL: u32 = 28;
 
 /// Decision taken when a SAVE request (TYPE 0x01 / 0x06) arrives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,12 +84,12 @@ pub const fn save_action(allow_save_ack: bool, policy: u32, deferred: u32) -> Sa
     SaveAction::Defer
 }
 
-/// Probe-time check of `xart_save_policy`: 0 always; 1 only with `allow_sks=25` or `27` (J36) and `allow_xart_save_ack=0`; 2 only
+/// Probe-time check of `xart_save_policy`: 0 always; 1 only with `allow_sks=25`, `27` (J36) or `28` (J37) and `allow_xart_save_ack=0`; 2 only
 /// with `allow_sks=25` and `allow_xart_save_ack=1`.
 pub const fn save_policy_ok(policy: u32, allow_sks: u32, allow_save_ack: bool) -> bool {
     match policy {
         SAVE_POLICY_HALT => true,
-        SAVE_POLICY_DEFER => (allow_sks == SAVE_DEFER_SKS_LEVEL || allow_sks == SAVE_DEFER_J36_LEVEL) && !allow_save_ack,
+        SAVE_POLICY_DEFER => (allow_sks == SAVE_DEFER_SKS_LEVEL || allow_sks == SAVE_DEFER_J36_LEVEL || allow_sks == SAVE_DEFER_J37_LEVEL) && !allow_save_ack,
         SAVE_POLICY_ACK_LINUX => allow_sks == SAVE_DEFER_SKS_LEVEL && allow_save_ack,
         _ => false,
     }
@@ -273,6 +275,8 @@ mod tests {
         assert!(!save_policy_ok(1, 25, true) && !save_policy_ok(1, 24, false) && !save_policy_ok(1, 0, false));
         // J36: policy 1 also at allow_sks=27, never with the ack, never policy 2
         assert!(save_policy_ok(1, 27, false) && !save_policy_ok(1, 27, true) && !save_policy_ok(2, 27, true) && !save_policy_ok(1, 26, false));
+        // J37: same rule at allow_sks=28
+        assert!(save_policy_ok(1, 28, false) && !save_policy_ok(1, 28, true) && !save_policy_ok(2, 28, true) && !save_policy_ok(1, 29, false));
         // policy 2 = acknowledge (Linux epoch): only allow_sks=25 WITH the ack parameter
         assert!(save_policy_ok(2, 25, true));
         assert!(!save_policy_ok(2, 25, false) && !save_policy_ok(2, 24, true) && !save_policy_ok(2, 0, true));

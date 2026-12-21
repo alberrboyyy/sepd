@@ -33,6 +33,13 @@ pub const TAG_INIT: u8 = 1;
 /// TAG of a command that expects a reply (ContextCreate returns 21 bytes → output buffer present). VU §12.4.
 /// The reply echoes this SAME TAG (NOT `| 0x80`): a scrd reply is `{ep 0x0a, TAG 3, length 0x15}` (§12.2/§12.7).
 pub const TAG_CMD: u8 = 3;
+/// J37 (`docs/native_enroll_gate_j37.md` §2) : TAG que **macOS 13.7.8 met réellement** sur TOUTES ses commandes scrd, y
+/// compris celles qui attendent une réponse. VU trace `traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll` : les 212
+/// mots `> EP 0x0a` portent TAG 0x01 et DATA 0 ; 46 couples `> TAG 1 longueur 0x0c` → `< TAG 1 longueur 0x15 DATA 0`
+/// (= cadre ContextCreate 8 + 4 o UID → réponse 21 o, `info` 0) ; aucun mot TAG 3. Le TAG 3 de J20-A venait de la lecture
+/// `csinc` du §12.4 (« sortie présente ⇒ 3 »), que la trace contredit : la condition testée n'est pas la présence d'une
+/// sortie. La réponse écho le TAG reçu (J20-A : TAG 3 → écho 3 ; macOS : TAG 1 → écho 1).
+pub const TAG_CMD_MACOS: u8 = 1;
 
 // --- the SCRD command frame (8-byte header) — VU `acm_token.md` §11.0/§11.1 (frame) + §12.5 (init) ----------------
 /// SCRD magic. The Apple symbol is `'SCRD'`, written as the **u32 little-endian `0x53435244`**, so the four bytes ON
@@ -103,6 +110,13 @@ pub const fn scrd_len(w: &Word) -> u16 {
 /// from [`scrd_reply_info`], not from the length. VU §13 (`handleSEPMessage` @0x92f2fc8).
 pub fn is_scrd_reply(w: &Word) -> bool {
     w.ep == EP_SCRD && w.tag == TAG_CMD
+}
+
+/// J37 : réponse scrd appariée à une commande émise avec `tag` (la réponse écho le TAG). Avec `TAG_CMD_MACOS` (1),
+/// l'INIT et le ContextCreate partagent le même TAG : l'appelant DOIT donc attendre l'écho de l'INIT avant d'émettre le
+/// ContextCreate (sinon un écho tardif de l'INIT serait pris pour la réponse). VU trace (écho de l'INIT 1,1 ms après).
+pub fn is_scrd_reply_tag(w: &Word, tag: u8) -> bool {
+    w.ep == EP_SCRD && w.tag == tag
 }
 
 /// The scrd reply `info` field (bits 32-63 of the mailbox word = `w.data`). VU §13: `handleSEPMessage` treats this as
@@ -221,6 +235,19 @@ mod tests {
         assert_eq!(&parse_context_create_reply(&snap).unwrap()[..], &snap[..16]);
         assert!(parse_context_create_reply(&snap[..20]).is_none());
         assert!(parse_context_create_reply(&snap[..21]).is_some());
+    }
+
+    #[test]
+    fn j37_macos_tag_envelope() {
+        // VU trace 20261206-012002 : ContextCreate = `> EP 0x0a TAG 0x01 TYPE 0x0c` → `< EP 0x0a TAG 0x01 TYPE 0x15 DATA 0`.
+        assert_eq!(scrd_word(TAG_CMD_MACOS, CTX_CREATE_CMD_LEN), Word::new(0x0a, 0x01, 0x0c, 0x00, 0));
+        let rep = Word::new(0x0a, 0x01, 0x15, 0x00, 0);
+        assert!(is_scrd_reply_tag(&rep, TAG_CMD_MACOS) && scrd_len(&rep) == CTX_CREATE_REPLY_LEN as u16 && scrd_reply_info(&rep) == 0);
+        assert!(!is_scrd_reply_tag(&rep, TAG_CMD) && !is_scrd_reply(&rep));
+        assert!(!is_scrd_reply_tag(&Word::new(0x12, 0x01, 0x15, 0, 0), TAG_CMD_MACOS));
+        // Même mot que l'INIT au TAG près : seule la longueur les distingue (INIT 8, ContextCreate 12).
+        assert_eq!(scrd_word(TAG_INIT, SCRD_CMD_LEN).tag, scrd_word(TAG_CMD_MACOS, CTX_CREATE_CMD_LEN).tag);
+        assert_ne!(scrd_word(TAG_INIT, SCRD_CMD_LEN), scrd_word(TAG_CMD_MACOS, CTX_CREATE_CMD_LEN));
     }
 
     #[test]

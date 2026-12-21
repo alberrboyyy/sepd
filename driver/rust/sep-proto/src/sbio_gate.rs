@@ -333,6 +333,19 @@ pub fn build_enroll_gate() -> [u8; ENROLL_INDATA_LEN] {
     build_enroll_indata(J36_ENROLL_UID, &J36_ENROLL_CRED).unwrap_or([0u8; ENROLL_INDATA_LEN])
 }
 
+/// J37 (`docs/native_enroll_gate_j37.md`): the kernel replaces the J36 test credential of an ALREADY CHECKED
+/// `enroll_indata_v2_t` (`check_enroll_indata(b, J36_ENROLL_UID, &J36_ENROLL_CRED)`) by `token` = the 16 bytes the
+/// verify_secret 0x8c carried (the scrd ContextCreate handle, never seen by userland), and checks the result again with
+/// that token. Every other byte is unchanged.
+pub fn with_enroll_token(b: &[u8], token: &[u8; ENROLL_TOKEN_LEN]) -> Result<[u8; ENROLL_INDATA_LEN]> {
+    check_enroll_indata(b, J36_ENROLL_UID, &J36_ENROLL_CRED)?;
+    let mut out = [0u8; ENROLL_INDATA_LEN];
+    out.copy_from_slice(b);
+    out[ENROLL_TOKEN_OFF..ENROLL_TOKEN_OFF + ENROLL_TOKEN_LEN].copy_from_slice(token);
+    check_enroll_indata(&out, J36_ENROLL_UID, token)?;
+    Ok(out)
+}
+
 /// Highest value of `allow_sbio_bio` (0 = nothing, 1 = E-ENROLL-START all-zero probe, 2 = J26 faithful enroll probe,
 /// 3 = J36 enroll gate after verify_secret 0x8c).
 pub const BIO_LEVEL_MAX: u32 = 3;
@@ -1362,6 +1375,21 @@ mod tests {
         let mut tail = f;
         tail[0x30] = 1;
         assert!(check_next(LIMIT_PASS2, LIMIT_PASS2, 3, 0x03, &tail).is_err());
+    }
+
+    #[test]
+    fn j37_enroll_token_substitution() {
+        let f = build_enroll_gate();
+        let h = [0x3cu8; ENROLL_TOKEN_LEN]; // valeur synthétique
+        let g = with_enroll_token(&f, &h).unwrap();
+        assert_eq!(&g[0x10..0x20], &h);
+        assert_eq!(&g[..0x10], &f[..0x10]);
+        assert_eq!(&g[0x20..], &f[0x20..]);
+        assert!(check_enroll_indata(&g, J36_ENROLL_UID, &h).is_ok());
+        // Seul un 0x03 J36 déjà conforme est substituable (uid 1000 + credential de test).
+        assert!(with_enroll_token(&build_enroll_indata(501, &J36_ENROLL_CRED).unwrap(), &h).is_err());
+        assert!(with_enroll_token(&build_enroll_probe(1000), &h).is_err());
+        assert!(with_enroll_token(&f[..0x40], &h).is_err());
     }
 
     #[test]

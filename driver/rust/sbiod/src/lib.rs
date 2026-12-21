@@ -1251,6 +1251,7 @@ pub fn enroll_gate<S: Sensor>(sep: &mut dyn Sep, m: &mut Mesa<'_, S>) -> Verdict
     if let StartReply::Answer(w) = &reply {
         dump(m.log, "B8 réponse 0x03", &w.b8);
     }
+    (m.log)("J36/J37 : en J37 (allow_sks=28), le noyau remplace ce credential de test par le handle du scrd ContextCreate si le 0x8c accepté le portait (valeur jamais rendue ici).");
     (m.log)("J36 : ARRÊT immédiat après lecture du 0x03 — AUCUN doigt, AUCUNE pose.");
     Verdict::EnrollProbe { answer, decided }
 }

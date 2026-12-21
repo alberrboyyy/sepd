@@ -838,6 +838,11 @@ Forme OOL d'une requête scrd = **exactement le cadre 'SCRD' de §11** (8 o d'en
 
 ### 12.4 Les TAG (request) — VU
 
+> ⚠️ **(2026-12-21, J37) Contredit par la trace.** Dans `traces/20261206-012002_hv-13_7_8-newacct-keybag-enroll`, les 212
+> commandes scrd de macOS portent **toutes TAG 1** (DATA 0), y compris les 46 ContextCreate (12 o → réponse 21 o, info 0) ;
+> aucun TAG 3. La condition du `csinc` ci-dessous n'est donc pas « tampon de sortie présent ». J20-A (TAG 3 → erreur 94)
+> n'a pas utilisé l'enveloppe de macOS. Détail : `docs/native_enroll_gate_j37.md` §2.3.
+
 `_performCommand` @`0x92f0e2c` émet la commande utile avec (VU) : `cmp w24,#0 ; mov w8,#3 ; csinc w1,w8,wzr,ne` →
 **request = 3 si un tampon de sortie est présent (ne), sinon 1**. `info (w2) = 0`. OOL = le cadre 'SCRD' (x3=inData,
 x4=inLen). → **ContextCreate attend une réponse de 21 o ⇒ tampon de sortie présent ⇒ TAG = 3.** VU (mécanisme) ;
