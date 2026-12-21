@@ -12,6 +12,8 @@ xart_store_*/
 # État de travail SEP (xART dumps, stores d'époque, catacombes .cat) : rattaché au repo
 # mais JAMAIS versionné (données scellées de l'appareil / catacombes). Local uniquement.
 /state/
+# J40+ : copies froides du store d'époque de production prises par les scripts (analyse seulement), même règle.
+logs/*/epoch_froid_*/
 
 # OOL EP 0x12 (keystore) des captures : peuvent contenir des valeurs sensibles
 # (secret passcode / short name) → jamais suivis/poussés (gardés locaux pour l'analyse).
