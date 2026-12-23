@@ -9,12 +9,13 @@
 //!
 //! Service (`docs/sepd_serve.md`), root, store = epoch store only, native uid 1000 only (J42, kernel allow_sks=34):
 //!   sepd serve --store DIR --calib FILE [--enroll DIR] [--passcode FILE]
-//!     needs the enrolment DIR (default /var/lib/sepd-enroll, MANIFEST checked) and the passcode FILE (default
-//!     /etc/sepd/passcode, 0600). xART (/dev/sep_native) in a thread, `sks_setenv --native-chain` (the binary next to
-//!     sepd, passcode on its stdin), sbio init (/dev/sep_sbio, sensor) ONCE, then the socket /run/sepd/sock
-//!   sepd enroll --store DIR --calib FILE [--enroll DIR] [--passcode FILE]   (J42a, kernel allow_sks=33, FINGER)
-//!     xART thread + `sks_setenv --enroll-gate-j38 --keybag-out` + the J41 poses, then the catacomb save; writes the
-//!     enrolment DIR (MANIFEST last). Seals OUR system catacomb in xART.
+//!     needs the enrolment DIR (default /var/lib/sepd-enroll, MANIFEST checked) and the passcode FILE (0600, default
+//!     DIR/passcode-1000, its id must be the one of the MANIFEST ; MANIFEST v1: --passcode required). Refuses to start
+//!     while DIR/passcode-refused exists (written when the SEP refused the passcode). xART (/dev/sep_native) in a
+//!     thread, `sks_setenv --native-chain` (the binary next to sepd, passcode on its stdin), sbio init (/dev/sep_sbio, sensor) ONCE, then the socket /run/sepd/sock
+//!   sepd enroll --store DIR --calib FILE [--enroll DIR]   (J42a, J44, kernel allow_sks=33, FINGER)
+//!     draws the passcode (DIR/passcode-1000, never shown), then xART thread + `sks_setenv --enroll-gate-j38
+//!     --keybag-out` + the J41 poses, then the catacomb save; writes the enrolment DIR (MANIFEST last). Seals OUR system catacomb in xART.
 //!   sepd reset-failures DIR   grants ONE attempt after 3 consecutive refusals (refused at 4), next start of serve
 //!
 //! Stop: SIGTERM, SIGINT and SIGHUP end the process at once, except during a xART SAVE (reply + switch), a HRLB write or an
@@ -339,21 +340,22 @@ const SBIO_DEV: &str = "/dev/sep_sbio";
 /// Wait for /dev/sep_sbio (same bound as the mk29 script: 600 × 0.1 s).
 const SBIO_WAIT_MS: u64 = 60_000;
 
-/// Options of `serve` / `enroll`: `--store` and `--calib` required, `--enroll` and `--passcode` with their defaults.
+/// Options of `serve` / `enroll`: `--store` and `--calib` required, `--enroll` with its default, `--passcode` (serve only).
 struct NativeArgs {
     store: PathBuf,
     calib: PathBuf,
     enroll: PathBuf,
-    passcode: PathBuf,
+    passcode: Option<PathBuf>,
 }
 
 fn native_args(cmd: &str, args: &[String]) -> NativeArgs {
     let usage = || -> ! {
-        eprintln!("usage: sepd {cmd} --store DIR --calib FILE [--enroll DIR (défaut {})] [--passcode FILE (défaut {})]", enroll::ENROLL_DIR, enroll::PASSCODE_FILE);
+        let pass = if cmd == "serve" { format!(" [--passcode FILE (défaut DIR/{} ; obligatoire si MANIFEST v1)]", enroll::PASSCODE) } else { String::new() };
+        eprintln!("usage: sepd {cmd} --store DIR --calib FILE [--enroll DIR (défaut {})]{pass}", enroll::ENROLL_DIR);
         exit(64)
     };
     let (mut store, mut calib) = (None::<PathBuf>, None::<PathBuf>);
-    let (mut edir, mut pass) = (PathBuf::from(enroll::ENROLL_DIR), PathBuf::from(enroll::PASSCODE_FILE));
+    let (mut edir, mut pass) = (PathBuf::from(enroll::ENROLL_DIR), None);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let v = it.next().map(PathBuf::from).unwrap_or_else(|| usage());
@@ -361,7 +363,7 @@ fn native_args(cmd: &str, args: &[String]) -> NativeArgs {
             "--store" => store = Some(v),
             "--calib" => calib = Some(v),
             "--enroll" => edir = v,
-            "--passcode" => pass = v,
+            "--passcode" if cmd == "serve" => pass = Some(v),
             _ => usage(),
         }
     }
@@ -414,7 +416,8 @@ fn spawn_xart(log: &mut Log, d: Daemon) -> std::sync::Arc<std::sync::atomic::Ato
 }
 
 /// `sks_setenv` (EP 0x12), the passcode on its stdin (never in its arguments), its output to our stderr (journald).
-fn spawn_sks(log: &mut Log, sks: &Path, args: &[&str], passcode: &[u8]) -> std::process::Child {
+/// Takes the passcode: wiped on return, sepd keeps no copy.
+fn spawn_sks(log: &mut Log, sks: &Path, args: &[&str], passcode: enroll::Wiped) -> std::process::Child {
     use std::process::{Command, Stdio};
     let mut c = Command::new(sks);
     c.args(args).stdin(Stdio::piped()).stdout(Stdio::inherit()).stderr(Stdio::inherit());
@@ -423,12 +426,9 @@ fn spawn_sks(log: &mut Log, sks: &Path, args: &[&str], passcode: &[u8]) -> std::
         .spawn()
         .unwrap_or_else(|e| log.die(2, &format!("{}: {e}", sks.display())));
     let mut pin = c.stdin.take().unwrap_or_else(|| log.die(2, "sks_setenv : pas d'entrée standard"));
-    let mut line = passcode.to_vec();
-    line.push(b'\n');
-    if let Err(e) = pin.write_all(&line) {
+    if let Err(e) = pin.write_all(&passcode).and_then(|()| pin.write_all(b"\n")) {
         log.die(2, &format!("sks_setenv : passcode non transmis ({e})"));
     }
-    line.fill(0);
     drop(pin);
     log.line(&format!("sks_setenv lancé (pid {}) : {}", c.id(), args.join(" ")));
     c
@@ -459,23 +459,20 @@ fn enroll_cmd(args: &[String]) -> ! {
     handle_stop();
     let mut log = Log(None);
     let (uuid, st, calib, sks, rep) = common_checks(&mut log, &a);
-    let passcode = enroll::load_passcode(&a.passcode).unwrap_or_else(|e| log.die(1, &e));
     let prepared = {
         let _section = stop::section();
-        enroll::prepare_dir(&a.enroll)
+        enroll::prepare_dir(&a.enroll).and_then(|()| enroll::create_passcode(&a.enroll))
     };
-    if let Err(e) = prepared {
-        log.die(1, &e);
-    }
+    let (passcode, passcode_id) = prepared.unwrap_or_else(|e| log.die(1, &e));
     log.line(&format!(
-        "sepd enroll (J42a) : store {} (génération {}), enrôlement {}, uid {} ; passcode {} (non journalisé)",
-        a.store.display(), rep.generation, a.enroll.display(), enroll::UID, a.passcode.display()
+        "sepd enroll (J42a) : store {} (génération {}), enrôlement {}, uid {} ; passcode tiré au hasard, écrit dans {} (non journalisé), id {passcode_id}",
+        a.store.display(), rep.generation, a.enroll.display(), enroll::UID, enroll::PASSCODE
     ));
     // ---- devices from now on ----
     let xart_dead = spawn_xart(&mut log, Daemon::new(st, uuid));
     let kb = a.enroll.join(enroll::KEYBAG);
     let kb_s = kb.to_string_lossy().into_owned();
-    let mut child = spawn_sks(&mut log, &sks, &["run", "--enroll-gate-j38", "--uid", "1000", "--handle-y", "1", "--dev", "/dev/sep_sks", "--wait-s", "400", "--cpx", "2", "--keybag-out", &kb_s, "--passcode-stdin"], &passcode);
+    let mut child = spawn_sks(&mut log, &sks, &["run", "--enroll-gate-j38", "--uid", "1000", "--handle-y", "1", "--dev", "/dev/sep_sks", "--wait-s", "400", "--cpx", "2", "--keybag-out", &kb_s, "--passcode-stdin"], passcode);
     let saved = {
         let mut slog = |s: &str| ts_line(&format!("sbio: {s}"));
         match open_sbio() {
@@ -518,11 +515,11 @@ fn enroll_cmd(args: &[String]) -> ! {
     if saved {
         let _section = stop::section();
         let generation = epoch::inspect(&a.store).map(|r| r.generation).unwrap_or(0);
-        match enroll::write_manifest(&a.enroll, generation) {
+        match enroll::write_manifest(&a.enroll, generation, &passcode_id) {
             Ok(t) => {
                 ok = true;
                 log.line(&format!("ENRÔLEMENT NATIF PERSISTÉ : {}/{} écrit EN DERNIER (génération d'époque {generation}) :", a.enroll.display(), enroll::MANIFEST));
-                for l in t.lines().skip(2) {
+                for l in t.lines().skip(3) {
                     log.line(&format!("  {}…", &l[..16.min(l.len())]));
                 }
             }
@@ -552,11 +549,12 @@ fn serve_cmd(args: &[String]) -> ! {
         log.die(1, &format!("{} exists (another sepd serve, or a previous one this boot: reboot)", sock.display()));
     }
     let (uuid, st, calib, sks, rep) = common_checks(&mut log, &a);
+    enroll::check_not_refused(&a.enroll).unwrap_or_else(|e| log.die(1, &e));
     let en = enroll::load(&a.enroll).unwrap_or_else(|e| log.die(1, &e));
     if rep.generation < en.generation {
         log.die(1, &format!("store à la génération {} < {} du MANIFEST : époque antérieure à l'enrôlement, rien servi", rep.generation, en.generation));
     }
-    let passcode = enroll::load_passcode(&a.passcode).unwrap_or_else(|e| log.die(1, &e));
+    let passcode = enroll::serve_passcode(&a.enroll, &en, a.passcode.as_deref()).unwrap_or_else(|e| log.die(1, &e));
     let fail = sepd::serve::load_failures(&a.store).unwrap_or_else(|e| log.die(1, &e));
     let hrlb = std::fs::read(a.store.join(epoch::HRLB)).map_err(|e| e.to_string())
         .and_then(|b| sep_proto::sbio_gate::check_biolockout_record(&b).map(|()| b).map_err(|e| e.to_string()))
@@ -573,10 +571,18 @@ fn serve_cmd(args: &[String]) -> ! {
     let xart_dead = spawn_xart(&mut log, d);
     // ---- EP 0x12 : chaîne de login native (notre keybag, le passcode), jouée par le noyau après le 0x71 ----
     let kb_s = en.keybag.to_string_lossy().into_owned();
-    let mut child = spawn_sks(&mut log, &sks, &["run", "--native-chain", &kb_s, "--passcode-stdin", "--uid", "1000", "--dev", "/dev/sep_sks"], &passcode);
+    let mut child = spawn_sks(&mut log, &sks, &["run", "--native-chain", &kb_s, "--passcode-stdin", "--uid", "1000", "--dev", "/dev/sep_sks"], passcode);
+    let edir = a.enroll.clone();
     std::thread::spawn(move || {
         let st = child.wait();
+        // Recorded before anything is logged: a blocked stderr must not delay it.
+        let noted = enroll::note_refusal(&edir, st.as_ref().ok().and_then(|s| s.code()));
         ts_line(&format!("sks_setenv terminé : {st:?}"));
+        match noted {
+            Ok(false) => {}
+            Ok(true) => ts_line(&format!("PASSCODE REFUSÉ par le SEP : {} écrit ; sepd serve ne redémarrera pas tant que ce fichier existe", edir.join(enroll::REFUSED).display())),
+            Err(e) => ts_line(&format!("PASSCODE REFUSÉ par le SEP, et refus NON enregistré ({e}) : NE PAS relancer sepd serve")),
+        }
     });
     // ---- sbio: device, sensor, init ----
     let mut slog = |s: &str| ts_line(&format!("sbio: {s}"));

@@ -801,7 +801,7 @@ mod drv {
 
     /// J42b (allow_sks=34, `docs/native_enroll_j42.md` §3) : EXACTEMENT le niveau 25 de mk30 (`mk25_level` couvre 25 et
     /// 34), mais pour l'uid natif 1000 : lockState / porte de match / chaîne keybag sur l'uid 1000, 2e import catacombe
-    /// d'uid 1000, blob du device_state_transition épinglé au passcode de test J35PRB.
+    /// d'uid 1000, blob du device_state_transition = passcode natif (forme contrôlée, J44).
     fn j42b_level() -> bool {
         param_allow_sks() == SAVE_ACK_J42B_LEVEL
     }
@@ -826,10 +826,31 @@ mod drv {
         j36_level() || j37_level()
     }
 
-    /// J35 (26), J36 (27) et J37 (28) : passcode de test épinglé (create_keybag, change_lock_state, secret du
-    /// verify_secret) et réponses EP 0x12 caviardées. La forme 0x7c (sans credential) : 26, et le 1er temps de 28.
+    /// J35 (26) à J42a (33) : la chaîne keybag porte un passcode contrôlé par le noyau (`expected_pass`) et les réponses
+    /// EP 0x12 sont caviardées. La forme 0x7c (sans credential) : 26, et le 1er temps de 28.
     fn pinned_pass_level() -> bool {
         matches!(param_allow_sks(), 26 | 27 | 28 | 29 | 30 | 31 | 32 | 33)
+    }
+
+    /// Passcode que change_lock_state et les verify_secret doivent porter. 26 à 32 : le passcode de test J35PRB. 33 (J44) :
+    /// celui du create_keybag de cette session (accepté une seule fois par chargement du module). None = requête
+    /// create_keybag absente ou effacée : tout est refusé.
+    fn expected_pass(core: &Core) -> Option<[u8; sks_keybag::NATIVE_PASSCODE_LEN]> {
+        if j42a_level() {
+            sks_keybag::createkeybag_native_pass(&core.sks_ckb_req).ok()
+        } else {
+            Some(sks_keybag::J35_PROBE_PASS)
+        }
+    }
+
+    /// Passcode (blob1) d'une requête create_keybag : J35PRB de 26 à 32 ; en 33 (J44) la forme seule, il devient la
+    /// référence de la session. Hors de ces niveaux : rien à contrôler.
+    fn ckb_pass_ok(req: &[u8], account: &[u8]) -> bool {
+        if j42a_level() {
+            sks_keybag::createkeybag_native_pass(req).is_ok()
+        } else {
+            !pinned_pass_level() || account == sks_keybag::J35_PROBE_PASS
+        }
     }
 
     /// verify_secret SANS credential (0x7c) à émettre maintenant : J35 (26), ou le 1er verify_secret de J37.
@@ -3884,7 +3905,10 @@ mod drv {
             if enroll_level() {
                 if j37_level() {
                     // J37 (allow_sks=28) : 0x7c → scrd INIT + ContextCreate (TAG 1) → 0x8c ; chaîne pilotée par `j37_chain`.
-                    self.j37_chain(core, &bufs[KS_SKS].0, &bufs[KS_SKS].1, &bufs[KS_SCRD].0, &bufs[KS_SCRD].1)?;
+                    // Le passcode est effacé quelle que soit l'issue de la chaîne (J44).
+                    let r = self.j37_chain(core, &bufs[KS_SKS].0, &bufs[KS_SKS].1, &bufs[KS_SCRD].0, &bufs[KS_SCRD].1);
+                    self.wipe_pass(core);
+                    r?;
                 } else {
                     self.sks_verify_secret_run(core, &bufs[KS_SKS].0, &bufs[KS_SKS].1)?;
                 }
@@ -4109,6 +4133,35 @@ mod drv {
             self.kbc_close(core, why);
         }
 
+        /// J44 : efface de la mémoire du noyau les requêtes qui portent le passcode (create_keybag, change_lock_state,
+        /// verify_secret, chaîne de login). À appeler quand la chaîne EP 0x12 est finie : plus rien n'y est relu, et
+        /// `expected_pass` refuse alors tout en 33. Niveaux 33 et 34 seulement ; les copies de pile ne sont pas couvertes.
+        fn wipe_pass(&self, core: &mut Core) {
+            if !j42a_level() && !j42b_level() {
+                return;
+            }
+            core.sks_ckb_req.fill(0);
+            core.sks_cls_req.fill(0);
+            core.sks_vs_req.fill(0);
+            core.kbc_req.fill(0);
+            dev_info!(self.dev, "J44 : requêtes portant le passcode effacées de la mémoire du pilote\n");
+        }
+
+        /// J44 : efface le début de A12 (la dernière trame y porte le passcode). Seulement APRÈS la réponse appariée du
+        /// SEP à cette trame : sinon il pourrait encore la lire.
+        fn wipe_a12(&self, a12: &Ool, n: usize) {
+            let n = n.min(a12.len());
+            // SAFETY: `a12` est une allocation cohérente vivante d'au moins `n` octets ; seul ce fil l'écrit, sous `core` ;
+            // le SEP a répondu à la dernière trame (condition d'appel).
+            unsafe {
+                let dst = a12.as_mut_ptr().cast::<u8>();
+                for i in 0..n {
+                    core::ptr::write_volatile(dst.add(i), 0);
+                }
+            }
+            dma_wmb();
+        }
+
         /// Clôt la chaîne keybag : les trames non jouées reçoivent le verdict NON ENVOYÉ, /dev/sep_sks devient lisible,
         /// et la porte de match est décidée (`kbc_ok == KBC_STEPS` → ouverte ; sinon REFUSÉE). Idempotent.
         fn kbc_close(&self, core: &mut Core, why: &str) {
@@ -4122,6 +4175,7 @@ mod drv {
             }
             core.kbc = KbcPhase::Done;
             core.kbc_done = true;
+            self.wipe_pass(core);
             if core.kbc_ok == sks_keybag::KBC_STEPS {
                 dev_info!(self.dev, "CHAÎNE KEYBAG : TERMINÉE ({}) ; la porte de match est maintenant ouverte\n", why);
             } else {
@@ -4238,6 +4292,9 @@ mod drv {
                 return Ok(false);
             };
             core.kbc_out[idx] = sks_ipc::encode_outcome(sks_ipc::OUT_REPLIED, raw, &core.kbc_snap);
+            if j42b_level() && idx == sks_keybag::KBC_STEPS - 1 {
+                self.wipe_a12(a12, n);
+            }
             let w = Word::decode(raw);
             let rw = sks_keybag::reply_word(&w);
             if rw.status != 0 {
@@ -4871,8 +4928,8 @@ mod drv {
                     return Err(EIO);
                 }
             };
-            if pinned_pass_level() && sks_keybag::j35_pin("J35", &f.account[..f.account_len]).is_err() {
-                self.halt(core, "J35 : blob1 du create_keybag != passcode de test au moment de l'envoi (bug)", None);
+            if !ckb_pass_ok(&req, &f.account[..f.account_len]) {
+                self.halt(core, "blob1 du create_keybag : passcode refusé au moment de l'envoi (bug)", None);
                 return Err(EIO);
             }
             if a12.len() < sks_keybag::CKB_LEN {
@@ -5807,22 +5864,24 @@ mod drv {
             if let (Some(h), Some(_)) = (core.j37_handle, j37_cred) {
                 sks_keybag::set_vs_credential(&mut req, &h);
             }
+            let pass = expected_pass(core);
             let form_ok = |b: &[u8]| -> bool {
+                let Some(pass) = pass else { return false };
                 if nocred {
                     match (sks_keybag::check_verify_secret_nocred(b), sks_keybag::check_change_lock_state(&cls_req)) {
-                        (Ok(v), Ok(c)) => sks_keybag::check_j35_vs_against_cls(&c, &v).is_ok(),
+                        (Ok(v), Ok(c)) => sks_keybag::check_j35_vs_against_cls(&c, &v, &pass).is_ok(),
                         _ => false,
                     }
                 } else if let Some(cred) = j37_cred {
                     // J37 : 0x8c, passcode de test + (handle scrd | credential de test J36), même keybag/session.
                     match (sks_keybag::check_verify_secret(b), sks_keybag::check_change_lock_state(&cls_req)) {
-                        (Ok(v), Ok(c)) => sks_keybag::check_vs_cred_against_cls(&c, &v, &cred).is_ok(),
+                        (Ok(v), Ok(c)) => sks_keybag::check_vs_cred_against_cls(&c, &v, &cred, &pass).is_ok(),
                         _ => false,
                     }
                 } else if j36_level() {
                     // J36 : 0x8c, passcode de test + credential de test J36, même keybag/session que l'unlock accepté.
                     match (sks_keybag::check_verify_secret(b), sks_keybag::check_change_lock_state(&cls_req)) {
-                        (Ok(v), Ok(c)) => sks_keybag::check_j36_vs_against_cls(&c, &v).is_ok(),
+                        (Ok(v), Ok(c)) => sks_keybag::check_j36_vs_against_cls(&c, &v, &pass).is_ok(),
                         _ => false,
                     }
                 } else {
@@ -5943,6 +6002,9 @@ mod drv {
             core.j37_stage = 0;
             let r = self.sks_verify_secret_run(core, a12, b12);
             core.vs1_out = core.vs_out;
+            if j42a_level() && core.sks_vs_reply.is_some() {
+                self.wipe_a12(a12, sks_keybag::VS_LEN);
+            }
             if r.is_err() || !vs_ok(&**core) {
                 dev_err!(self.dev, "J37 : verify_secret 0x7c non accepté (ou déverrouillage absent) : scrd, 0x8c et 0x03 NON envoyés\n");
                 self.scrd_context_finish(core);
@@ -6033,6 +6095,9 @@ mod drv {
                       if core.j37_handle.is_some() { "le handle du ContextCreate (CAVIARDÉ)" } else { "le credential de test J36 (ContextCreate sans handle)" });
             let r = self.sks_verify_secret_run(core, a12, b12);
             core.j37_vs2_ok = r.is_ok() && vs_ok(&**core);
+            if j42a_level() && core.sks_vs_reply.is_some() {
+                self.wipe_a12(a12, sks_keybag::VS_LEN);
+            }
             // J38 : APRÈS un 0x8c accepté, la même paire (VerifyPolicy → ExternalizeContext), comme macOS avant son 0x03.
             // Le 0x03 n'est admis que si l'Externalize (2) a la forme macOS ; VerifyPolicy (2) est journalisé (satisfied).
             if j38_level() && core.j37_vs2_ok {
@@ -6083,7 +6148,7 @@ mod drv {
                     let w = Word::decode(raw);
                     let rw = sks_keybag::reply_word(&w);
                     if j37_level() && core.j37_stage == 0 {
-                        let lecture = if rw.status == 0 { "passcode de test reconnu (= J35) ; suite : scrd ContextCreate" } else { "refus (J35 rendait 0) : la suite n'est PAS jouée" };
+                        let lecture = if rw.status == 0 { "passcode du create_keybag reconnu ; suite : scrd ContextCreate" } else { "refus (J35 rendait 0) : la suite n'est PAS jouée" };
                         dev_info!(self.dev, "VERDICT sks verify_secret 0x7c (J37, 1er temps) : PARAM {} (TAG {:#04x}) → {} : {:#018x}\n", rw.status, w.tag, lecture, raw);
                     } else if j37_level() {
                         let src = if core.j37_handle.is_some() { "handle scrd (b)" } else { "credential de test J36 après 0x7c (a)" };
@@ -6400,8 +6465,8 @@ mod drv {
                     return Err(EIO);
                 }
             };
-            if pinned_pass_level() && sks_keybag::j35_pin("J35", &f.account[..f.account_len]).is_err() {
-                self.halt(core, "J35 : blob du change_lock_state != passcode de test au moment de l'envoi (bug)", None);
+            if pinned_pass_level() && expected_pass(core).as_ref().map(|p| &p[..]) != Some(&f.account[..f.account_len]) {
+                self.halt(core, "blob du change_lock_state != passcode attendu au moment de l'envoi (bug)", None);
                 return Err(EIO);
             }
             if a12.len() < n {
@@ -7451,12 +7516,10 @@ mod drv {
                         return Err(EINVAL);
                     }
                 };
-                // J35 (allow_sks=26) : le blob1 du create_keybag (le `data` de création) est ÉPINGLÉ au passcode de test.
-                if pinned_pass_level() {
-                    if let Err(e) = sks_keybag::j35_pin("J35 : blob1 du create_keybag != passcode de test J35PRB", &f.account[..f.account_len]) {
-                        dev_err!(self.dev, "sks create_keybag (J35) : requête refusée ({}) : rien envoyé\n", why(&e));
-                        return Err(EINVAL);
-                    }
+                // Passcode du create_keybag (blob1) : J35PRB de 26 à 32, forme seule en 33 (`ckb_pass_ok`).
+                if !ckb_pass_ok(req, &f.account[..f.account_len]) {
+                    dev_err!(self.dev, "sks create_keybag : passcode refusé (test J35PRB attendu de 26 à 32, 6 caractères imprimables en 33) : rien envoyé\n");
+                    return Err(EINVAL);
                 }
                 core.sks_ckb_req.copy_from_slice(req);
                 core.sks_ckb = CkbPhase::ReqReady;
@@ -7541,12 +7604,10 @@ mod drv {
                         return Err(EINVAL);
                     }
                 };
-                // J35 (allow_sks=26) : le blob1 du create_keybag (le `data` de création) est ÉPINGLÉ au passcode de test.
-                if pinned_pass_level() {
-                    if let Err(e) = sks_keybag::j35_pin("J35 : blob1 du create_keybag != passcode de test J35PRB", &f.account[..f.account_len]) {
-                        dev_err!(self.dev, "sks create_keybag (J35) : requête refusée ({}) : rien envoyé\n", why(&e));
-                        return Err(EINVAL);
-                    }
+                // Passcode du create_keybag (blob1) : J35PRB de 26 à 32, forme seule en 33 (`ckb_pass_ok`).
+                if !ckb_pass_ok(req, &f.account[..f.account_len]) {
+                    dev_err!(self.dev, "sks create_keybag : passcode refusé (test J35PRB attendu de 26 à 32, 6 caractères imprimables en 33) : rien envoyé\n");
+                    return Err(EINVAL);
                 }
                 core.sks_ckb_req.copy_from_slice(req);
                 core.sks_ckb = CkbPhase::ReqReady;
@@ -7619,14 +7680,15 @@ mod drv {
                         return Err(EINVAL);
                     }
                 };
-                if let Err(e) = sks_keybag::check_j35_vs_against_cls(&cls, &f) {
+                let Some(pass) = expected_pass(&core) else { return Err(EINVAL) };
+                if let Err(e) = sks_keybag::check_j35_vs_against_cls(&cls, &f, &pass) {
                     dev_err!(self.dev, "sks verify_secret (J35) : forme refusée ({}) : rien envoyé\n", why(&e));
                     return Err(EINVAL);
                 }
                 core.sks_vs_req[..n].copy_from_slice(req);
                 core.sks_vs_len = n;
                 core.sks_vs = VsPhase::ReqReady;
-                dev_info!(self.dev, "sks verify_secret (J35) : requête acceptée (0x7c, SANS credential ; handle_y {:#018x}, neg_uid {:#010x}, secret = passcode de test épinglé, 6 o ; horodatage {} µs)\n", f.handle_y, f.neg_uid, f.fields.ts_us);
+                dev_info!(self.dev, "sks verify_secret (J35) : requête acceptée (0x7c, SANS credential ; handle_y {:#018x}, neg_uid {:#010x}, secret = passcode attendu, 6 o ; horodatage {} µs)\n", f.handle_y, f.neg_uid, f.fields.ts_us);
                 self.cv.notify_all();
                 return Ok(());
             }
@@ -7650,7 +7712,8 @@ mod drv {
                             return Err(EINVAL);
                         }
                     };
-                    if let Err(e) = sks_keybag::check_j36_vs_against_cls(&cls, &f) {
+                    let Some(pass) = expected_pass(&core) else { return Err(EINVAL) };
+                    if let Err(e) = sks_keybag::check_j36_vs_against_cls(&cls, &f, &pass) {
                         dev_err!(self.dev, "sks verify_secret (J36) : requête refusée ({}) : rien envoyé\n", why(&e));
                         return Err(EINVAL);
                     }
@@ -7686,12 +7749,10 @@ mod drv {
                         return Err(EINVAL);
                     }
                 };
-                // J35 (allow_sks=26) : le blob du change_lock_state est ÉPINGLÉ au passcode de test (= blob1 du create).
-                if pinned_pass_level() {
-                    if let Err(e) = sks_keybag::j35_pin("J35 : blob du change_lock_state != passcode de test J35PRB", &f.account[..f.account_len]) {
-                        dev_err!(self.dev, "sks change_lock_state (J35) : requête refusée ({}) : rien envoyé\n", why(&e));
-                        return Err(EINVAL);
-                    }
+                // Même passcode que le blob1 du create_keybag (`expected_pass`).
+                if pinned_pass_level() && expected_pass(&core).as_ref().map(|p| &p[..]) != Some(&f.account[..f.account_len]) {
+                    dev_err!(self.dev, "sks change_lock_state : passcode != celui attendu (create_keybag de la session) : rien envoyé\n");
+                    return Err(EINVAL);
                 }
                 core.sks_cls_req[..n].copy_from_slice(req);
                 core.sks_cls_len = n;
@@ -7762,11 +7823,12 @@ mod drv {
                         return Err(EINVAL);
                     }
                 };
-                // J42b : le blob du device_state_transition (le passcode) est épinglé au passcode de test, comme le
-                // create_keybag / change_lock_state / verify_secret de J35-J42a. Jamais journalisé.
+                // J44 : le blob du device_state_transition (le passcode natif) : forme seule. Aucune autre trame de ce
+                // niveau ne le porte, le noyau ne peut donc pas dire si c'est le bon ; `sepd serve` contrôle avant que le
+                // fichier du passcode va avec l'enrôlement (identifiant du MANIFEST). Jamais journalisé.
                 if j42b_level() && idx == sks_keybag::KBC_STEPS - 1 {
-                    let pin = sks_keybag::j35_pin("J42b : blob du device_state_transition != passcode de test J35PRB", &req[sks_keybag::KBC_DST_FIXED..sks_keybag::KBC_DST_FIXED + f.blob_len]);
-                    if let Err(e) = pin {
+                    let form = sks_keybag::check_native_passcode(&req[sks_keybag::KBC_DST_FIXED..sks_keybag::KBC_DST_FIXED + f.blob_len]);
+                    if let Err(e) = form {
                         dev_err!(self.dev, "sks chaîne keybag #{} : {} : rien envoyé\n", idx, why(&e));
                         return Err(EINVAL);
                     }
