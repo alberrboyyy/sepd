@@ -43,15 +43,11 @@
 - **Compilation croisée sur le PC** (Albert, 2026-12-21) : `tools/cross_build.sh [commit]` compile et teste tout en ~5 s,
   sortie `~/kbuild/out/<commit>/`. Validé : mk27 recompilé ici = `.text` identique à l'octet à celui du Mac. Les sha
   diffèrent (chemins rustup), donc à reporter dans les scripts `pending/`. Seuls les runs restent sur le Mac.
-- Runs en attente : `docs/file_attente_mac.md`. Tickets : `docs/tickets.md`.
+- Runs en attente : `docs/file_attente_mac.md`. Tickets : issues GitHub du dépôt privé `alberrboyyy/sepd`.
 - `tools/linux_ssh.sh` vise encore l'ancien Linux jetable (10.0.200.4) : à repointer vers ALARM (adresse à donner par
   Albert ; utilisateur root ou albert + sudo — décision d'Albert). Mémoire auto : elle vit dans ~/.claude du Mac ;
   à recopier sur le PC (voir consignes données à Albert).
-- Issues GitHub à créer (gh débloqué sur le PC ; sur ALARM `.claude/settings.json` a un deny `Bash(gh:*)`) :
-  noyau 7.3.9 (DTB -sep + update-m1n1 + .ko) ; unité systemd sepd ; polkit + greetd ; passcode réel = phrase LUKS
-  (sortir /boot → initramfs + keyring, ou idée GRUB→SEP) ; scellement TPM-like de /cryptkey.bin par le SEP ; KeePass
-  scellé SEP ; clé FIDO2 virtuelle (uhid) pour le web ; fuite possible docs/messages.md:1136 (à vérifier par Albert) ;
-  nettoyage logs J41 (J35PRB en clair, non suivis) ; mise à jour ETAT.md / guide.
+- Dépôt renommé `sepd`, repassé en privé le 2026-12-23 ; les 15 tickets y sont créés. L'ancienne adresse redirige.
 
 ---
 

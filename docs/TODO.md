@@ -1,7 +1,7 @@
 # TODO — Touch ID natif — 2026-12-21
 
 Ce qui reste à faire, par priorité. L'état est dans `docs/ETAT.md`. **Les runs sur le Mac, leur ordre et leurs commandes sont dans
-`docs/file_attente_mac.md`**, pas ici. Les tickets à créer sont dans `docs/tickets.md` (numéros T).
+`docs/file_attente_mac.md`**, pas ici. Les tickets sont les issues GitHub du dépôt privé `sepd`.
 
 Priorités : **P0** = bloque la suite · **P1** = usage réel · **P2** = consommateurs suivants · **P3** = idées.
 
