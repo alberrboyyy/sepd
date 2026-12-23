@@ -5600,3 +5600,10 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - VU sans doigt : fin à 8,0 s, « rien envoyé au SEP », `sepctl` code 3, puis sudo ouvert au mot de passe. Aucun SAVE, pas compté comme refus.
 - Non testé : la borne de 12 s avec un `sepd` figé ; ici ce sont les 8 s de `sepctl` qui ont joué.
 - Non relevé : la passe 5 et les SAVE 255 et 256, entre le relevé de 23:30 et celui-ci.
+
+## 2026-12-23 — J44 préparé : passcode natif tiré au hasard (PC, hors matériel, rien installé)
+- Albert est d'accord pour la préparation seule ; chaque premier run demande un go séparé.
+- Commit 9401a1d, binaires `~/kbuild/j44`. Tests : sepd 32, sks-setenv 28, sbiod 48, sep-proto 151 ; `--selftest` des deux scripts OK sur le PC sous qemu, partie root non jouée ; `step5_57` déjà rouge avant.
+- Trouvé en relisant : `sks_setenv` écrivait le passcode de test en clair dans le log de J42a. Corrigé. Logs bruts non touchés.
+- Ancien enrôlement après un enrôlement interrompu : utilisable selon toute probabilité avant `0x37(−1)`, JAMAIS TESTÉ. Essai E1
+  proposé, sans doigt. Détail : `docs/passcode_reel_plan.md` §7.

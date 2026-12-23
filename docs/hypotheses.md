@@ -2213,3 +2213,10 @@ après dans la même session, exclut un capteur ou un SEP bloqué.
 1. **E1** (D1) : le seul doute qui touche la sécurité d'usage.
 2. **Relecture des logs J41 et J42 et sha du sepfw** (D2, D4, D5, D6) : aucun run, lève aussi la réserve « relevé indirect ».
 3. **E2** (D7) : cas réel certain en usage quotidien, enchaîné sur E1.
+
+## J44-E1 — L'enrôlement actuel survit à un enrôlement interrompu avant `0x37(−1)`
+- Statut : ouverte, DÉDUIT du code, JAMAIS TESTÉ. Doute : un 2e keybag uid 1000 créé dans la même époque.
+- **EXPÉRIENCE HUMAINE** : `pending/j44_enroll.sh` sans poser le doigt ; reboot ; `pending/j44_serve.sh ancien` ; bon doigt.
+  Partir d'un compteur de refus à 0. Détail : `docs/passcode_reel_plan.md` §7.
+- Si vraie : init OK et match. Si fausse : `0x6d` ou chaîne de login refusés, ou pas de match : il faudra ré-enrôler.
+- Risque : 3 SAVE acquittés de plus ; perte possible de l'enrôlement actuel, pas du mot de passe ni de Linux.
