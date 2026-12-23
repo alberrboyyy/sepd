@@ -21,7 +21,6 @@ question tranchée depuis ; gardé pour les détails de protocole) · **historiq
 | `ETAT.md` | État du projet en une page | à jour |
 | `TODO.md` | Travail restant par priorité | à jour |
 | `file_attente_mac.md` | Runs qui attendent le Mac, avec commandes et résultats attendus | à jour |
-| `tickets.md` | Tickets GitHub à créer | à jour, provisoire |
 | `handoff.md` | Reprise de session ; seul le bloc du haut est courant | à jour (haut), historique (reste) |
 | `journal.md` | Chronologie de toutes les observations | référence, fait foi |
 | `hypotheses.md` | Hypothèses, revues du sceptique, expériences | référence, à jour au 2026-12-21 |
@@ -185,7 +184,7 @@ question tranchée depuis ; gardé pour les détails de protocole) · **historiq
 ## Guide
 
 `guide/` : documentation pédagogique en dix chapitres, glossaire et annexe des sources, avec son `README.md` et son `STYLE.md`.
-L'enrôlement natif n'y est pas encore ; prévu après J42b (`tickets.md`, T11).
+L'enrôlement natif n'y est pas encore ; prévu après J42b (issue GitHub n° 12).
 
 ## Voisinages à connaître
 

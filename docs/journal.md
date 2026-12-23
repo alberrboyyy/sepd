@@ -5607,3 +5607,4 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - Trouvé en relisant : `sks_setenv` écrivait le passcode de test en clair dans le log de J42a. Corrigé. Logs bruts non touchés.
 - Ancien enrôlement après un enrôlement interrompu : utilisable selon toute probabilité avant `0x37(−1)`, JAMAIS TESTÉ. Essai E1
   proposé, sans doigt. Détail : `docs/passcode_reel_plan.md` §7.
+- Dépôt passé en privé, commits J44 poussés, `docs/tickets.md` remplacé par les issues GitHub n° 1 à 15.
