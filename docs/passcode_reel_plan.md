@@ -1,6 +1,8 @@
 # passcode_reel_plan.md — remplacer le passcode de test du keybag natif
 
-2026-12-21 — conception seulement, hors matériel. Aucun code changé, rien n'est `vérifié` par ce document.
+2026-12-21 — conception, hors matériel. Rien n'est `vérifié` par ce document.
+**2026-12-23 : codé sous le nom J44 (commit 9401a1d, binaires `~/kbuild/j44`), jamais joué sur le Mac.** Écarts avec le plan et
+ordre des essais : §7, qui remplace le §4.
 Légende : **VU** (lu dans le code, un log ou un doc du dépôt), **PUBLIC** (page de manuel ou source publique citée),
 **DÉDUIT**, **JAMAIS TESTÉ**, **INCONNU ICI** (dépend du Mac).
 Numéros de ligne : arbre au commit `59f94e7`. Ils bougeront : chercher aussi le nom de la fonction.
@@ -289,7 +291,7 @@ gabarit reste lié. En attendant, on garde la règle « nouveau passcode = nouve
 ## 4. Migration
 
 **Point de non-retour : étape 6, pendant la sauvegarde de la catacombe système (`0x37(−1)`).** Avant, l'ancien enrôlement
-reste utilisable. Après, le SEP a scellé un nouvel état et l'ancien dossier est probablement refusé (DÉDUIT, JAMAIS TESTÉ).
+reste probablement utilisable (DÉDUIT, JAMAIS TESTÉ, §7.3). Après, le SEP a scellé un nouvel état et l'ancien dossier est probablement refusé (DÉDUIT, JAMAIS TESTÉ).
 
 | # | étape | Mac ? | qui | retour arrière |
 |---|---|---|---|---|
@@ -345,3 +347,45 @@ Le reste (forme du contrôle, emplacement, tirage) est technique et tranché ici
 - GRUB, `cryptomount` : phrase demandée par GRUB ; la page ne mentionne aucune transmission au système démarré.
 - mkinitcpio : `/usr/lib/initcpio/install/sd-encrypt` et `hooks/encrypt` du PC.
 - Apple Platform Security, « Passcodes and passwords ».
+
+---
+
+## 7. J44 : ce qui est codé, et l'ordre des essais (2026-12-23)
+
+### 7.1 Écarts avec le plan
+
+- Le nouvel enrôlement va dans **`/var/lib/sepd-enroll-j44`**. L'ancien dossier et `/etc/sepd/passcode` ne bougent pas.
+- Noyau, 33 : la référence est le `create_keybag` de la session (`expected_pass`) ; 34 : forme seule. 26 à 32 inchangés.
+  Requêtes et début de A12 effacés à la fin de la chaîne ; restent les copies de pile et une chaîne arrêtée avant `verify_secret`.
+- `sepd enroll` tire toujours le secret, sans option `--passcode`. MANIFEST v2 avec `passcode_id` ; v1 servi avec `--passcode` explicite.
+- Passcode refusé par le SEP : `sks_setenv` sort en 3, `sepd serve` écrit `passcode-refused` et ne repart plus. Le marqueur
+  peut manquer si `sepd` est coupé entre le refus et cette écriture.
+- **Fuite corrigée** : `sks_setenv` écrivait le passcode en clair, ligne « voie identité : account », pendant J42a. Seule la
+  valeur de test a fui. Ne jamais donner le vrai secret à un `sks_setenv` d'avant J44.
+
+### 7.2 Ordre des essais. Chaque ligne : service coupé avant, reboot avant, go d'Albert la première fois
+
+| # | essai | doigt | ce que ça prouve |
+|---|---|---|---|
+| E0 | sur le Mac, lire `file=` et `len=` du journal d'époque, rangs 212 à 223 | non | les SAVE d'un enrôlement touchent les mêmes fichiers que ceux d'un login |
+| A | `pending/j44_serve.sh ancien` : nouveaux binaires, enrôlement actuel | oui | le code neuf marche sans changer de secret |
+| E1 | `pending/j44_enroll.sh` **sans poser le doigt** : fin de fenêtre, `0x0b`, pas de MANIFEST ; reboot, `j44_serve.sh ancien` | non, puis oui | l'enrôlement actuel survit à un enrôlement interrompu |
+| B | `pending/j44_enroll.sh` avec le doigt | oui | point de non-retour franchi |
+| C | reboot, `pending/j44_serve.sh nouveau`, deux démarrages | oui | rechargement du nouveau secret ; ensuite seulement, le service au boot |
+
+`sepd-boot.sh`, `sepd_go.sh` et l'installeur ne sont **pas** adaptés à j44 : à faire après C, sinon ils refuseront de démarrer.
+
+### 7.3 Échec à mi-chemin : l'enrôlement actuel reste-t-il utilisable ?
+
+Aucun cas VU d'un ancien enrôlement qui matche encore après un enrôlement interrompu. Rien n'est prouvé impossible.
+
+| coupure | ancien utilisable | statut |
+|---|---|---|
+| avant tout SAVE | très probable | DÉDUIT, époque intacte (J42a n° 1) |
+| après les SAVE du login, pendant les poses, après `0x37(1000)` | probable | DÉDUIT ; doute principal : un 2e keybag uid 1000 dans la même époque, JAMAIS TESTÉ. E1 tranche, sauf les poses |
+| pendant `0x37(−1)` | inconnu | JAMAIS TESTÉ |
+| après `0x37(−1)`, même sans MANIFEST | probablement non | DÉDUIT ; ré-enrôler |
+| coupure de courant pendant un SAVE | refus du service | décision humaine, `store_persistant.md` §4 |
+
+Ré-enrôler sur une époque qui scelle déjà notre catacombe a marché une fois (J42a n° 2 puis n° 3). Linux et le mot de passe ne
+dépendent d'aucune de ces étapes. Après B, `sepd.service` doit rester désactivé : le service actuel enverrait l'ancienne catacombe.

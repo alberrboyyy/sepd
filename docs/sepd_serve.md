@@ -244,3 +244,5 @@ attendre la fin de la demande en cours avant d'envoyer SIGTERM.
 `sepd serve` et `sepd enroll` refusent, avant tout périphérique, un store dont le dernier SAVE n'est pas soldé : code 1,
 message `SAVE xART non soldé`, rien d'écrit dans le store. La suite est une décision humaine (`store_persistant.md` §4).
 `sepd` seul (`sepd --store …`) garde la reprise automatique de `Epoch::open`.
+
+**J44 (2026-12-23, codé, jamais joué)** : le secret et le MANIFEST changent pour le service ; `docs/passcode_reel_plan.md` §7 fait foi.

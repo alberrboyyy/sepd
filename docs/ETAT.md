@@ -34,7 +34,7 @@ pour `vérifié`, est dans `verification_status.md`, section du 2026-12-21.
 - **L'arrêt propre de `sepd`** : vu une fois au repos sur le Mac (j43, code 143). Pendant un SAVE, ou à l'extinction : jamais vu.
 - **hyprlock avec le service natif** : un match uid 1000 par le shim fprintd, client hyprlock probable mais nom non vu.
 - **mk30 ne matche plus après J42a** : déduit, non mesuré. À traiter comme vrai, voir plus bas.
-- **Un autre passcode que celui de test** : jamais essayé, et refusé par le noyau actuel.
+- **Un autre passcode que celui de test** : jamais essayé, et refusé par le noyau installé. Code J44 prêt, jamais joué : `docs/passcode_reel_plan.md` §7.
 
 ## Le store à utiliser : un seul
 

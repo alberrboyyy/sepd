@@ -14,6 +14,10 @@ Règles de la file :
 |---|---|---|---|---|---|
 | 4b' | Reboot avec le service actif : l'arrêt laisse-t-il le store propre ? Lire `journalctl -b -1 -u sepd.service` | oui | oui | au prochain reboot normal | prêt |
 | 5 | Relevés en lecture seule, `docs/passcode_reel_plan.md` §2.3 | non | non | seulement si la dérivation LUKS est retenue | en attente de décision |
+| 7 | E0, lecture du journal d'époque, rangs 212 à 223, `docs/passcode_reel_plan.md` §7.2 | non | non | — | prêt |
+| 8 | `pending/j44_serve.sh ancien` : code J44, enrôlement actuel | oui | oui | 4b', `sepd.service` désactivé, reboot | selftest PC OK ; go d'Albert |
+| 9 | E1 : `pending/j44_enroll.sh` sans poser le doigt, reboot, `j44_serve.sh ancien` | oui | non, puis oui | 8 réussi | go d'Albert |
+| 10 | `pending/j44_enroll.sh` avec le doigt, **sans retour**, puis `j44_serve.sh nouveau` sur deux démarrages | oui | oui | 9 réussi | go d'Albert |
 | 6 | polkit, puis greetd quelques jours après, `docs/polkit_greetd_plan.md` | oui | oui | 4b' | plan écrit, fichiers à préparer |
 
 ## Lancer le service à la main
