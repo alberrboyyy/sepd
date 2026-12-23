@@ -73,7 +73,8 @@
 //!            0 = null_d_key RÉPONDU ; --keybag / --mskb / --loadkeybag / --identity → 0 = make_system_keybag marqué
 //!            system ; --sweep → 0 = one create_keybag returned a handle (PARAM 0), 1 = all names failed ; --unlock /
 //!            --unlock-secret → 0 = keybag DÉVERROUILLÉ (NOTIF < TAG 0x00) ; --acm-context → 0 = scrd ContextCreate
-//!            RÉPONDU with a handle ; 1 = any other final verdict ; 2 = usage/file/device.
+//!            RÉPONDU with a handle ; 1 = any other final verdict ; 2 = usage/file/device ; 3 (--native-chain only) = the
+//!            SEP REFUSED device_state_transition, the frame that carries the passcode (PARAM ≠ 0): never retry.
 use sep_proto::sks_ipc;
 use sep_proto::sks_keybag::{self as proto_kb, UUID_LEN};
 use sep_proto::sks_nulldkey as proto_nd;
@@ -91,7 +92,7 @@ use sks_setenv::{
     KcUnwrapVerdict, KcWrapVerdict, KeybagUserland, MskbVerdict, NulldkeyVerdict, ScrdContextVerdict, SetenvVerdict, VerifySecretVerdict,
     describe_fv_unwrap_verdict, describe_import_loadkeybag_verdict, fv_unwrap_verdict, import_loadkeybag_verdict, CreatekeybagVerdict, FvUnwrapVerdict,
     describe_media_unwrap_verdict, media_unwrap_verdict, MediaUnwrapVerdict,
-    chain_verdict, describe_chain_verdict, ChainVerdict,
+    chain_verdict, describe_chain_verdict,
 };
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
@@ -576,17 +577,22 @@ fn build_mskb_for_loadkeybag(o: &Opts) -> Result<[u8; proto_kb::MSKB_LEN], Strin
 const IDENTITY_ACCOUNT: &[u8] = b"albert";
 const IDENTITY_UID: u32 = 1000;
 
-/// Passcode du keybag natif : `--passcode-stdin` si donné, sinon le passcode de test épinglé J35PRB.
-fn passcode(o: &Opts) -> Vec<u8> {
-    o.passcode.clone().unwrap_or_else(|| proto_kb::J35_PROBE_PASS.to_vec())
+/// Passcode du keybag natif : `--passcode-stdin` si donné. Sans lui, le passcode de test épinglé J35PRB, mais seulement
+/// pour J35 à J41 : avec `--keybag-out` (J42a) ou `--native-chain` (J42b), c'est une erreur.
+fn passcode(o: &Opts) -> Result<&[u8], String> {
+    match &o.passcode {
+        Some(p) => Ok(p),
+        None if o.keybag_out.is_some() || o.native_keybag.is_some() => Err("--keybag-out / --native-chain exigent --passcode-stdin : aucun passcode par défaut".into()),
+        None => Ok(&proto_kb::J35_PROBE_PASS),
+    }
 }
 
-fn identity_account(o: &Opts) -> Vec<u8> {
+fn identity_account(o: &Opts) -> Result<Vec<u8>, String> {
     // J35 : blob1 du create_keybag = blob du change_lock_state = le passcode (de TEST par défaut, épinglé par le noyau).
     if o.passcode_probe || o.enroll_gate {
-        return passcode(o);
+        return passcode(o).map(<[u8]>::to_vec);
     }
-    o.account.clone().unwrap_or_else(|| IDENTITY_ACCOUNT.to_vec())
+    Ok(o.account.clone().unwrap_or_else(|| IDENTITY_ACCOUNT.to_vec()))
 }
 /// J35: verify_secret WITHOUT credential (0x7c, VU 000576/001179/001723): secret = the test passcode (= create blob1),
 /// handle_y = the identity session (same as change_lock_state), neg_uid = the keybag handle.
@@ -595,7 +601,7 @@ fn build_verify_secret_j35(o: &Opts) -> Result<Vec<u8>, String> {
         &keybag_fields(ts_us(o)?, o.uniqueid, identity_uid(o), o.cdhash),
         identity_handle_y(o),
         proto_kb::neg_uid(identity_uid(o)),
-        &passcode(o),
+        passcode(o)?,
     )
     .map_err(|e| format!("verify_secret (J35, 0x7c) : {e}"))?;
     Ok(b.to_vec())
@@ -607,7 +613,7 @@ fn build_verify_secret_j36(o: &Opts) -> Result<Vec<u8>, String> {
         &keybag_fields(ts_us(o)?, o.uniqueid, identity_uid(o), o.cdhash),
         identity_handle_y(o),
         proto_kb::neg_uid(identity_uid(o)),
-        &passcode(o),
+        passcode(o)?,
         &sep_proto::sbio_gate::J36_ENROLL_CRED,
     )
     .map_err(|e| format!("verify_secret (J36, 0x8c) : {e}"))?;
@@ -632,7 +638,7 @@ fn identity_handle_y(o: &Opts) -> u64 {
 }
 
 fn build_createkeybag_identity(o: &Opts) -> Result<[u8; proto_kb::CKB_LEN], String> {
-    proto_kb::encode_createkeybag(&keybag_fields(ts_us(o)?, o.uniqueid, identity_uid(o), o.cdhash), identity_handle_y(o), &identity_account(o))
+    proto_kb::encode_createkeybag(&keybag_fields(ts_us(o)?, o.uniqueid, identity_uid(o), o.cdhash), identity_handle_y(o), &identity_account(o)?)
         .map_err(|e| format!("create_keybag (identité) : {e}"))
 }
 /// copy_keybag: state 0, handle_y, loaded_handle placeholder 0 (the kernel plugs in the create handle and re-digests).
@@ -766,7 +772,7 @@ fn build_chain_frame(o: &Opts, idx: usize) -> Result<(Vec<u8>, Option<u32>), Str
     if let Some(blob) = &o.native_blob {
         // J42b : trame de NOTRE keybag (grille VU de `check_kbc_frame`) ; u64 @0x58 = la session de l'identité (1).
         let mut b = vec![0u8; proto_kb::KBC_FRAME_MAX];
-        let n = proto_kb::build_native_kbc_frame(idx, &mut b, &keybag_fields(ts_us(o)?, o.uniqueid, identity_uid(o), o.cdhash), identity_handle_y(o), identity_uid(o), blob, &passcode(o))
+        let n = proto_kb::build_native_kbc_frame(idx, &mut b, &keybag_fields(ts_us(o)?, o.uniqueid, identity_uid(o), o.cdhash), identity_handle_y(o), identity_uid(o), blob, passcode(o)?)
             .map_err(|e| format!("chaîne native #{idx} ({}) : {e}", proto_kb::KBC_NAMES[idx]))?;
         b.truncate(n);
         return Ok((b, None));
@@ -836,7 +842,7 @@ fn build_change_secret(o: &Opts) -> Result<Vec<u8>, String> {
 /// secret via change_secret BEFORE this). NO credential is ever presented here — whether the SEP unlocks without a prior
 /// FileVault fv_unwrap_vek is exactly what A1 tests.
 fn build_change_lock_state(o: &Opts) -> Result<Vec<u8>, String> {
-    let account = identity_account(o);
+    let account = identity_account(o)?;
     let b = proto_kb::encode_change_lock_state(
         &keybag_fields(ts_us(o)?, o.uniqueid, identity_uid(o), o.cdhash),
         o.unlock_handle.unwrap_or_else(|| identity_handle_y(o)),
@@ -902,7 +908,7 @@ fn write_request(
 }
 
 /// J42 : `--passcode-stdin` (seulement avec --enroll-gate-j38 ou --native-chain), `--keybag-out` (seulement avec
-/// --enroll-gate-j38), `--native-chain FILE` (exige --passcode-stdin ; blob relu ici, contrôlé à la construction).
+/// --enroll-gate-j38 et --passcode-stdin), `--native-chain FILE` (exige --passcode-stdin ; blob relu ici, contrôlé à la construction).
 fn load_j42_inputs(cmd: &str, o: &mut Opts) -> Result<(), String> {
     if o.passcode_stdin && cmd != "run" && cmd != "check-chain" {
         return Err("--passcode-stdin n'est admis qu'avec run ou check-chain".into());
@@ -912,6 +918,9 @@ fn load_j42_inputs(cmd: &str, o: &mut Opts) -> Result<(), String> {
     }
     if o.keybag_out.is_some() && !o.j38 {
         return Err("--keybag-out n'est admis qu'avec --enroll-gate-j38 (J42a, allow_sks=33)".into());
+    }
+    if o.keybag_out.is_some() && !o.passcode_stdin {
+        return Err("--keybag-out exige --passcode-stdin : aucun passcode par défaut".into());
     }
     if o.native_keybag.is_some() && (!o.passcode_stdin || !o.chain.is_empty() || o.mediakey_file.is_some()) {
         return Err("--native-chain exige --passcode-stdin et exclut --chain-frame / --mediakey-file".into());
@@ -940,7 +949,7 @@ fn run(o: &Opts) -> Result<i32, String> {
     }
     // J35 (--passcode-probe): the test passcode is FIXED (kernel pin) — no value may be overridden.
     if (o.passcode_probe || o.enroll_gate) && (o.account.is_some() || o.secret.is_some() || o.token.is_some() || o.unlock_handle.is_some() || o.old_secret.is_some()) {
-        return Err("--passcode-probe : --account/--secret/--token/--unlock-handle/--old-secret interdits (passcode de test épinglé J35PRB, jamais un vrai mot de passe)".into());
+        return Err("--passcode-probe : --account/--secret/--token/--unlock-handle/--old-secret interdits (le secret est le passcode de test ou --passcode-stdin, jamais un vrai mot de passe)".into());
     }
     // J21 (--enroll) / J22 (--enroll-nocs) / J27 (--enroll-setpass) present a FIXED 6-byte secret in verify_secret, so a supplied --secret must be exactly 6 bytes.
     if o.enroll || o.enroll_nocs || o.enroll_setpass {
@@ -959,7 +968,7 @@ fn run(o: &Opts) -> Result<i32, String> {
         keybag_userland(o)?;
     }
     if do_identity {
-        let a = identity_account(o);
+        let a = identity_account(o)?;
         if a.len() < proto_kb::CKB_ACCOUNT_MIN || a.len() > proto_kb::CKB_ACCOUNT_MAX {
             return Err(format!("--account doit faire 5..=8 octets (reçu {}) : {USERLAND_HINT}", a.len()));
         }
@@ -983,7 +992,7 @@ fn run(o: &Opts) -> Result<i32, String> {
     // J27 (--enroll-setpass): minimal set-pass chain (create_keybag type=0 → change_secret → verify_secret). NOT part of
     // do_identity (it writes NO copy_keybag / make_system_keybag). Validate the account and build the bodies offline.
     if o.enroll_setpass {
-        let a = identity_account(o);
+        let a = identity_account(o)?;
         if a.len() < proto_kb::CKB_ACCOUNT_MIN || a.len() > proto_kb::CKB_ACCOUNT_MAX {
             return Err(format!("--account doit faire 5..=8 octets (reçu {}) : {USERLAND_HINT}", a.len()));
         }
@@ -1156,9 +1165,10 @@ fn run(o: &Opts) -> Result<i32, String> {
     //       make_system_keybag, one write per op in lockstep. The kernel reads the handle create_keybag returns and plugs
     //       it into BOTH copy_keybag and make_system_keybag (+0x60) itself, so the tool builds them with a placeholder 0.
     if do_identity && se_accepted {
-        let aname = String::from_utf8_lossy(&identity_account(o)).into_owned();
+        // Avec un passcode (J35 à J42a), l'account du create_keybag EST le passcode : jamais journalisé.
+        let aname = if o.passcode_probe || o.enroll_gate { "(passcode, NON journalisé)".into() } else { format!("« {} »", String::from_utf8_lossy(&identity_account(o)?)) };
         log(&format!(
-            "voie identité : account « {aname} », uid {}, handle_y {:#x} (défauts J15 ; create → copy → make_system)",
+            "voie identité : account {aname}, uid {}, handle_y {:#x} (défauts J15 ; create → copy → make_system)",
             identity_uid(o), identity_handle_y(o)
         ));
         let ckb_accepted = write_request(&mut f, &mut || build_createkeybag_identity(o).map(|b| b.to_vec()), deadline, "create_keybag")?;
@@ -1193,7 +1203,7 @@ fn run(o: &Opts) -> Result<i32, String> {
     //       re-digests, so the tool builds them with a PLACEHOLDER handle 0. verify_secret is written unconditionally; if
     //       change_secret was refused (−13) the kernel skips it and answers EALREADY (Ok(false)) — a coherent stop.
     if o.enroll_setpass && se_accepted {
-        let aname = String::from_utf8_lossy(&identity_account(o)).into_owned();
+        let aname = String::from_utf8_lossy(&identity_account(o)?).into_owned();
         log(&format!(
             "J27 set-pass : account « {aname} », uid {} ; create_keybag(type=0) → change_secret(secret clair 6 o) → verify_secret(secret 6 o + credential 16 o), sur le handle de create (branché par le noyau)",
             identity_uid(o)
@@ -1301,7 +1311,7 @@ fn run(o: &Opts) -> Result<i32, String> {
             "déverrouillage natif : keybag neg_uid {:#010x}, handle_y {:#018x}{}",
             proto_kb::neg_uid(identity_uid(o)),
             o.unlock_handle.unwrap_or_else(|| identity_handle_y(o)),
-            if o.enroll_gate { " ; J36 : create_keybag(blob1 = passcode de test) + A1 unlock (même 6 o) PUIS verify_secret 0x8c (même 6 o + credential de test J36 = celui du 0x03 de sbiod)".into() } else if o.passcode_probe { " ; J35 : create_keybag(blob1 = passcode de test) + A1 unlock (même 6 o) PUIS verify_secret 0x7c (même 6 o, SANS credential)".into() } else if o.enroll { format!(" ; J21 phase 1 : change_secret S {} o PUIS unlock PUIS verify_secret(token 16 o)", unlock_secret_bytes(o).len()) } else if o.enroll_nocs { " ; J22 : A1 unlock (SANS change_secret) PUIS verify_secret(token 16 o)".into() } else if o.enroll_kcwrap { " ; J24 : A1 unlock (SANS change_secret) PUIS kc_wrap(keyclass 7, bio 32 o constante)".into() } else if o.enroll_roundtrip { " ; J25 : A1 unlock (SANS change_secret) PUIS kc_wrap(keyclass 7, bio 32 o) PUIS kc_unwrap chaîné par le noyau".into() } else if o.unlock_secret { format!(" ; A2 : change_secret S {} o (blob#2) AVANT l'unlock", unlock_secret_bytes(o).len()) } else if o.acm_context { " ; J20-A : A1 (short name, sans secret) PUIS scrd ContextCreate".into() } else if o.enroll_probe { " ; J26 : A1 unlock (short name, SANS secret) — le 0x03 FIDÈLE est émis par sbiod sur EP 0x08 (moitié capteur)".into() } else { " ; A1 : short name seul, sans secret (replay VU 001769)".into() }
+            if o.enroll_gate { " ; J36 : create_keybag(blob1 = passcode) + A1 unlock (même passcode) PUIS verify_secret 0x8c (même passcode + credential de test J36 = celui du 0x03 de sbiod)".into() } else if o.passcode_probe { " ; J35 : create_keybag(blob1 = passcode de test) + A1 unlock (même 6 o) PUIS verify_secret 0x7c (même 6 o, SANS credential)".into() } else if o.enroll { format!(" ; J21 phase 1 : change_secret S {} o PUIS unlock PUIS verify_secret(token 16 o)", unlock_secret_bytes(o).len()) } else if o.enroll_nocs { " ; J22 : A1 unlock (SANS change_secret) PUIS verify_secret(token 16 o)".into() } else if o.enroll_kcwrap { " ; J24 : A1 unlock (SANS change_secret) PUIS kc_wrap(keyclass 7, bio 32 o constante)".into() } else if o.enroll_roundtrip { " ; J25 : A1 unlock (SANS change_secret) PUIS kc_wrap(keyclass 7, bio 32 o) PUIS kc_unwrap chaîné par le noyau".into() } else if o.unlock_secret { format!(" ; A2 : change_secret S {} o (blob#2) AVANT l'unlock", unlock_secret_bytes(o).len()) } else if o.acm_context { " ; J20-A : A1 (short name, sans secret) PUIS scrd ContextCreate".into() } else if o.enroll_probe { " ; J26 : A1 unlock (short name, SANS secret) — le 0x03 FIDÈLE est émis par sbiod sur EP 0x08 (moitié capteur)".into() } else { " ; A1 : short name seul, sans secret (replay VU 001769)".into() }
         ));
         // A2 and J21 post a secret S first (change_secret), so verify_secret can later present it. J22 (--enroll-nocs)
         // DELIBERATELY does NOT — it is level 13 minus change_secret, so the kernel never expects one.
@@ -1347,7 +1357,7 @@ fn run(o: &Opts) -> Result<i32, String> {
         if o.j37 {
             let vs1_accepted = write_request(&mut f, &mut || build_verify_secret_j35(o), deadline, "verify_secret 0x7c (J37, 1er temps)")?;
             if vs1_accepted {
-                log("verify_secret 0x7c (J37, 1er temps) : secret 6 o = passcode de test J35PRB, SANS credential");
+                log("verify_secret 0x7c (J37, 1er temps) : secret = passcode (NON journalisé), SANS credential");
             }
         }
         if o.enroll_gate {
@@ -1355,7 +1365,7 @@ fn run(o: &Opts) -> Result<i32, String> {
             if vs_accepted {
                 let vs = build_verify_secret_j36(o)?;
                 // J42 : pas de condensé du corps (il contient le passcode : un sha d'un secret de 6 o se force).
-                log(&format!("verify_secret (J36) : {:#x} o, secret 6 o = passcode, credential 16 o = credential de test J36 (corps NON journalisé)", vs.len()));
+                log(&format!("verify_secret (J36) : {:#x} o, secret = passcode, credential 16 o = credential de test J36 (corps NON journalisé)", vs.len()));
             }
         }
         // J24/J25: after the A1 unlock (NO change_secret), ONE kc_wrap sealing 32 constant bytes in keyclass 7. For J25
@@ -1609,19 +1619,21 @@ fn run(o: &Opts) -> Result<i32, String> {
         // mk25 : records 3..8 = the keybag chain. rc 0 iff the 5 frames were ACCEPTÉ (PARAM 0) ; the lockState signal
         // itself (PARAM 0x02 expected on EP 0x08) is the « LOCKSTATE T3 » line in dmesg, not these PARAMs.
         if chain_on(o) {
-            let mut all_ok = true;
             for idx in 0..proto_kb::KBC_STEPS {
                 let i = 3 + idx;
                 let (cv, craw, csnap) = chain_verdict(&rec[sks_ipc::OUT_SIZE * i..sks_ipc::OUT_SIZE * (i + 1)], idx)?;
                 print!("{}", describe_chain_verdict(idx, &cv, craw, &csnap));
-                all_ok &= matches!(cv, ChainVerdict::Accepted { .. });
             }
-            log(if all_ok {
+            let rc = sks_setenv::chain_rc(&rec[sks_ipc::OUT_SIZE * 3..], o.native_blob.is_some())?;
+            log(if rc == 0 {
                 "chaîne keybag VERDICT : les 5 trames ACCEPTÉES (PARAM 0) — lire « LOCKSTATE T3 » dans dmesg (attendu PARAM 0x02 uid 0x1f5), puis le 0x09"
             } else {
                 "chaîne keybag VERDICT : ARRÊTÉE à la 1re trame non acceptée (fail-closed) — la passe de match est refusée par le noyau ; lire « LOCKSTATE T3 » dans dmesg"
             });
-            return Ok(if all_ok { 0 } else { 1 });
+            if rc == sks_setenv::EXIT_PASSCODE_REFUSED {
+                log("PASSCODE REFUSÉ par le SEP (device_state_transition, PARAM ≠ 0) : ne pas réessayer (code de sortie 3)");
+            }
+            return Ok(rc);
         }
         return Ok(if read { 0 } else { 1 });
     }
@@ -1895,13 +1907,13 @@ fn main() {
             let p = &o;
             let ckb = build_createkeybag_identity(p)?;
             let c = proto_kb::check_createkeybag(&ckb).map_err(|e| format!("create_keybag : {e}"))?;
-            proto_kb::j35_pin("create_keybag blob1", &c.account[..c.account_len]).map_err(|e| e.to_string())?;
+            proto_kb::pass_eq("create_keybag blob1", &c.account[..c.account_len], &proto_kb::J35_PROBE_PASS).map_err(|e| e.to_string())?;
             let cls = build_change_lock_state(p)?;
             let l = proto_kb::check_change_lock_state(&cls).map_err(|e| format!("change_lock_state : {e}"))?;
-            proto_kb::j35_pin("change_lock_state blob", &l.account[..l.account_len]).map_err(|e| e.to_string())?;
+            proto_kb::pass_eq("change_lock_state blob", &l.account[..l.account_len], &proto_kb::J35_PROBE_PASS).map_err(|e| e.to_string())?;
             let vs = build_verify_secret_j35(p)?;
             let v = proto_kb::check_verify_secret_nocred(&vs).map_err(|e| format!("verify_secret 0x7c : {e}"))?;
-            proto_kb::check_j35_vs_against_cls(&l, &v).map_err(|e| e.to_string())?;
+            proto_kb::check_j35_vs_against_cls(&l, &v, &proto_kb::J35_PROBE_PASS).map_err(|e| e.to_string())?;
             for (name, b) in [("create_keybag", &ckb[..]), ("change_lock_state", &cls[..]), ("verify_secret", &vs[..])] {
                 println!("J35 {name} : {:#x} o, porte noyau niveau 26 OK, sha256[0..8] du corps @0x54.. {}", b.len(), sks_setenv::hex(&sep_proto::hash::sha256(&b[0x54..])[..8]));
             }
@@ -1925,21 +1937,21 @@ fn main() {
             let p = &o;
             let ckb = build_createkeybag_identity(p)?;
             let c = proto_kb::check_createkeybag(&ckb).map_err(|e| format!("create_keybag : {e}"))?;
-            proto_kb::j35_pin("create_keybag blob1", &c.account[..c.account_len]).map_err(|e| e.to_string())?;
+            proto_kb::pass_eq("create_keybag blob1", &c.account[..c.account_len], &proto_kb::J35_PROBE_PASS).map_err(|e| e.to_string())?;
             let cls = build_change_lock_state(p)?;
             let l = proto_kb::check_change_lock_state(&cls).map_err(|e| format!("change_lock_state : {e}"))?;
             let vs1 = build_verify_secret_j35(p)?;
             let v1 = proto_kb::check_verify_secret_nocred(&vs1).map_err(|e| format!("verify_secret 0x7c : {e}"))?;
-            proto_kb::check_j35_vs_against_cls(&l, &v1).map_err(|e| e.to_string())?;
+            proto_kb::check_j35_vs_against_cls(&l, &v1, &proto_kb::J35_PROBE_PASS).map_err(|e| e.to_string())?;
             let vs2 = build_verify_secret_j36(p)?;
             let v2 = proto_kb::check_verify_secret(&vs2).map_err(|e| format!("verify_secret 0x8c : {e}"))?;
-            proto_kb::check_j36_vs_against_cls(&l, &v2).map_err(|e| e.to_string())?;
+            proto_kb::check_j36_vs_against_cls(&l, &v2, &proto_kb::J35_PROBE_PASS).map_err(|e| e.to_string())?;
             // Substitution noyau (handle synthétique) : 0x8c re-digéré et 0x03 substitué passent les portes « handle ».
             let synth = [0xa5u8; proto_kb::VS_CRED_LEN];
             let mut vs2h: [u8; proto_kb::VS_LEN] = vs2.as_slice().try_into().map_err(|_| "verify_secret 0x8c : longueur".to_string())?;
             proto_kb::set_vs_credential(&mut vs2h, &synth);
             let v2h = proto_kb::check_verify_secret(&vs2h).map_err(|e| format!("verify_secret 0x8c substitué : {e}"))?;
-            proto_kb::check_vs_cred_against_cls(&l, &v2h, &synth).map_err(|e| e.to_string())?;
+            proto_kb::check_vs_cred_against_cls(&l, &v2h, &synth, &proto_kb::J35_PROBE_PASS).map_err(|e| e.to_string())?;
             let e03 = sep_proto::sbio_gate::build_enroll_gate();
             sep_proto::sbio_gate::check_enroll_indata(&e03, sep_proto::sbio_gate::J36_ENROLL_UID, &v2.credential).map_err(|e| format!("0x03 : {e}"))?;
             sep_proto::sbio_gate::with_enroll_token(&e03, &synth).map_err(|e| format!("0x03 substitué : {e}"))?;
@@ -1973,12 +1985,12 @@ fn main() {
             let p = &o;
             let ckb = build_createkeybag_identity(p)?;
             let c = proto_kb::check_createkeybag(&ckb).map_err(|e| format!("create_keybag : {e}"))?;
-            proto_kb::j35_pin("create_keybag blob1", &c.account[..c.account_len]).map_err(|e| e.to_string())?;
+            proto_kb::pass_eq("create_keybag blob1", &c.account[..c.account_len], &proto_kb::J35_PROBE_PASS).map_err(|e| e.to_string())?;
             let cls = build_change_lock_state(p)?;
             let l = proto_kb::check_change_lock_state(&cls).map_err(|e| format!("change_lock_state : {e}"))?;
             let vs = build_verify_secret_j36(p)?;
             let v = proto_kb::check_verify_secret(&vs).map_err(|e| format!("verify_secret 0x8c : {e}"))?;
-            proto_kb::check_j36_vs_against_cls(&l, &v).map_err(|e| e.to_string())?;
+            proto_kb::check_j36_vs_against_cls(&l, &v, &proto_kb::J35_PROBE_PASS).map_err(|e| e.to_string())?;
             let e03 = sep_proto::sbio_gate::build_enroll_gate();
             sep_proto::sbio_gate::check_enroll_indata(&e03, sep_proto::sbio_gate::J36_ENROLL_UID, &v.credential).map_err(|e| format!("0x03 : {e}"))?;
             for (name, b) in [("create_keybag", &ckb[..]), ("change_lock_state", &cls[..]), ("verify_secret", &vs[..])] {

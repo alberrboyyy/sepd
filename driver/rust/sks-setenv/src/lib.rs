@@ -1354,7 +1354,7 @@ pub fn j36_verdict(recs: &[u8]) -> Result<(String, i32), String> {
     if ok[..4].iter().all(|&x| x) && read[4] {
         let st = vs_word.map(|r| i32::from(sks_keybag::reply_word(&Word::decode(r)).status));
         let lecture = match st {
-            Some(0) => "PARAM 0 : passcode de test reconnu AVEC le credential de test J36 ; le noyau admet le 0x03 (verdict du 0x03 : sbiod / dmesg « VERDICT sbio 0x03 »)",
+            Some(0) => "PARAM 0 : passcode reconnu AVEC le credential de test J36 ; le noyau admet le 0x03 (verdict du 0x03 : sbiod / dmesg « VERDICT sbio 0x03 »)",
             Some(-5) => "PARAM −5 : refus alors que J35 (même secret, SANS credential) rendait 0 → le credential 16 o est en cause ; 0x03 NON envoyé",
             _ => "PARAM inédit : 0x03 NON envoyé, à analyser (docs/native_enroll_gate_j36.md §5)",
         };
@@ -1596,6 +1596,27 @@ pub fn chain_verdict(rec: &[u8], idx: usize) -> Result<(ChainVerdict, u64, Vec<u
         }
     };
     Ok((v, raw, snap))
+}
+
+/// Code de sortie de `run --native-chain` quand le SEP REFUSE le passcode (cf. `chain_rc`). Lu par `sepd serve`
+/// (`sepd::enroll::SKS_PASSCODE_REFUSED`, même valeur), qui ne réessaie alors plus.
+pub const EXIT_PASSCODE_REFUSED: i32 = 3;
+
+/// Code de sortie de la chaîne sur ses 5 enregistrements : 0 = tous PARAM 0. Chaîne `native` arrêtée sur la dernière
+/// trame (device_state_transition, la seule qui porte le passcode) par une réponse appariée de PARAM ≠ 0 =
+/// `EXIT_PASSCODE_REFUSED`. Tout le reste (silence, non envoyé, mot non apparié, trame précédente refusée) = 1.
+pub fn chain_rc(recs: &[u8], native: bool) -> Result<i32, String> {
+    for idx in 0..sks_keybag::KBC_STEPS {
+        let r = recs.get(sks_ipc::OUT_SIZE * idx..sks_ipc::OUT_SIZE * (idx + 1)).ok_or("enregistrements de la chaîne trop courts")?;
+        let (v, raw, _) = chain_verdict(r, idx)?;
+        if matches!(v, ChainVerdict::Accepted { .. }) {
+            continue;
+        }
+        let w = Word::decode(raw);
+        let refused = matches!(v, ChainVerdict::Refus(_)) && sks_keybag::is_kbc_reply(&w, idx, w.ty);
+        return Ok(if native && idx == sks_keybag::KBC_STEPS - 1 && refused { EXIT_PASSCODE_REFUSED } else { 1 });
+    }
+    Ok(0)
 }
 
 pub fn describe_chain_verdict(idx: usize, v: &ChainVerdict, raw: u64, snap: &[u8]) -> String {
@@ -2129,13 +2150,13 @@ pub fn write_private(path: &std::path::Path, data: &[u8]) -> std::io::Result<()>
 }
 
 /// J42 : lit un passcode natif sur `r` (au plus 64 octets, fin de ligne retirée) et contrôle sa forme
-/// (`sks_keybag::check_native_passcode`). Le message d'erreur ne contient jamais la valeur.
+/// (`sks_keybag::check_native_passcode`). Le message d'erreur ne contient jamais la valeur ni sa longueur.
 pub fn read_passcode<R: std::io::Read>(r: R) -> Result<Vec<u8>, String> {
     let mut b = Vec::new();
     std::io::Read::read_to_end(&mut std::io::Read::take(r, 64), &mut b).map_err(|e| format!("passcode : lecture : {e}"))?;
     while b.last().is_some_and(|c| *c == b'\n' || *c == b'\r') {
         b.pop();
     }
-    sep_proto::sks_keybag::check_native_passcode(&b).map_err(|e| format!("passcode : forme refusée ({e})"))?;
+    sep_proto::sks_keybag::check_native_passcode(&b).map_err(|_| "passcode : forme refusée (une seule ligne, 6 caractères ASCII imprimables sans espace)")?;
     Ok(b)
 }

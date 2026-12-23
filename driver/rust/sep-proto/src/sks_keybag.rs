@@ -1257,7 +1257,7 @@ pub struct VerifySecretNcReq {
 
 /// Porte sur les 0x7c o : longueur exacte, constantes d'en-tête, op 1, blob#1 len 6, bourrage nul, blob#2 len 0,
 /// u64 de queue nul, condensé v2, forme du cdhash. Libres ici : handle_y, neg_uid, octets du secret (le niveau 26
-/// épingle le secret à part, `j35_pin`).
+/// épingle le secret à part, `pass_eq`).
 pub fn check_verify_secret_nocred(b: &[u8]) -> Result<VerifySecretNcReq> {
     if b.len() != VS_NC_LEN {
         return Err(Error::OutOfRange("verify_secret (0x7c) request length", b.len() as u64));
@@ -1291,20 +1291,31 @@ pub fn check_verify_secret_nocred(b: &[u8]) -> Result<VerifySecretNcReq> {
     Ok(VerifySecretNcReq { fields, handle_y: le64(b, OFF_VS_HANDLE_Y)?, neg_uid: le32(b, OFF_VS_NEGUID)?, secret })
 }
 
-/// Épinglage J35 : `bytes` doit être EXACTEMENT le passcode de test (`J35_PROBE_PASS`). Appliqué par le noyau au blob1
-/// du create_keybag, au blob du change_lock_state et au secret du verify_secret 0x7c.
-pub fn j35_pin(what: &'static str, bytes: &[u8]) -> Result<()> {
-    if bytes != J35_PROBE_PASS {
+/// `bytes` doit être EXACTEMENT `pass`, le passcode attendu par le noyau : `J35_PROBE_PASS` aux niveaux 26 à 32, celui
+/// du create_keybag de la session au niveau 33 (`createkeybag_native_pass`). L'erreur ne contient jamais la valeur.
+pub fn pass_eq(what: &'static str, bytes: &[u8], pass: &[u8]) -> Result<()> {
+    if bytes != pass {
         return Err(Error::Unexpected(what));
     }
     Ok(())
 }
 
+/// J44 (niveau 33) : passcode natif porté par une requête create_keybag (blob1), forme contrôlée. C'est la référence de
+/// la session : change_lock_state et les deux verify_secret doivent porter le même. Trame invalide ou effacée = erreur.
+pub fn createkeybag_native_pass(req: &[u8]) -> Result<[u8; NATIVE_PASSCODE_LEN]> {
+    let f = check_createkeybag(req)?;
+    let p = &f.account[..f.account_len];
+    check_native_passcode(p)?;
+    let mut out = [0u8; NATIVE_PASSCODE_LEN];
+    out.copy_from_slice(p);
+    Ok(out)
+}
+
 /// Porte de COHÉRENCE J35 (le verify_secret vise le keybag déverrouillé, même session) : neg_uid et handle_y du
-/// verify_secret = ceux du change_lock_state accepté, et le secret = le passcode de test.
-pub fn check_j35_vs_against_cls(cls: &ChangeLockStateReq, vs: &VerifySecretNcReq) -> Result<()> {
-    j35_pin("J35 : secret du verify_secret != passcode de test J35PRB", &vs.secret)?;
-    j35_pin("J35 : blob du change_lock_state != passcode de test J35PRB", &cls.account[..cls.account_len])?;
+/// verify_secret = ceux du change_lock_state accepté, et le secret = `pass` (cf. `pass_eq`).
+pub fn check_j35_vs_against_cls(cls: &ChangeLockStateReq, vs: &VerifySecretNcReq, pass: &[u8]) -> Result<()> {
+    pass_eq("J35 : secret du verify_secret != passcode attendu", &vs.secret, pass)?;
+    pass_eq("J35 : blob du change_lock_state != passcode attendu", &cls.account[..cls.account_len], pass)?;
     if vs.neg_uid != cls.neg_uid {
         return Err(Error::OutOfRange("J35 : neg_uid du verify_secret != celui du change_lock_state", u64::from(vs.neg_uid)));
     }
@@ -1320,11 +1331,11 @@ pub fn check_j35_vs_against_cls(cls: &ChangeLockStateReq, vs: &VerifySecretNcReq
 // 003329 (égalité d'octets), PARAM 0 ; 72 ms plus tard le 0x03 (uid 502 = le keybag −502 visé). J36 rejoue ce couple
 // sur NOTRE keybag : secret = `J35_PROBE_PASS` (J35 : PARAM 0), credential = `sbio_gate::J36_ENROLL_CRED`.
 
-/// Porte de COHÉRENCE J36 sur un verify_secret 0x8c déjà passé par `check_verify_secret` : secret = passcode de test,
+/// Porte de COHÉRENCE J36 sur un verify_secret 0x8c déjà passé par `check_verify_secret` : secret = `pass`,
 /// credential = credential de test J36, neg_uid = celui de l'uid 1000 (`sbio_gate::J36_ENROLL_UID`, l'userID du 0x03),
-/// et neg_uid / handle_y = ceux du change_lock_state accepté (dont le blob est aussi le passcode de test).
-pub fn check_j36_vs_against_cls(cls: &ChangeLockStateReq, vs: &VerifySecretReq) -> Result<()> {
-    check_vs_cred_against_cls(cls, vs, &crate::sbio_gate::J36_ENROLL_CRED)
+/// et neg_uid / handle_y = ceux du change_lock_state accepté (dont le blob est aussi `pass`).
+pub fn check_j36_vs_against_cls(cls: &ChangeLockStateReq, vs: &VerifySecretReq, pass: &[u8]) -> Result<()> {
+    check_vs_cred_against_cls(cls, vs, &crate::sbio_gate::J36_ENROLL_CRED, pass)
 }
 
 // --- J37 (allow_sks=28) : verify_secret 0x7c PUIS scrd ContextCreate PUIS verify_secret 0x8c -------------------------
@@ -1338,11 +1349,11 @@ pub const VS_TXN_J37_FIRST: u8 = VS_TXN_NO_CS;
 /// Compteur de transaction du 2e verify_secret de J37 (0x8c) : **8** (le scrd n'a pas de compteur, VU §12.2).
 pub const VS_TXN_J37_SECOND: u8 = VS_TXN_NO_CS + 1;
 
-/// Porte de cohérence générique (J36/J37) : secret = passcode de test, credential = `cred`, neg_uid = celui de l'uid
-/// 1000, neg_uid / handle_y = ceux du change_lock_state accepté (dont le blob est aussi le passcode de test).
-pub fn check_vs_cred_against_cls(cls: &ChangeLockStateReq, vs: &VerifySecretReq, cred: &[u8; VS_CRED_LEN]) -> Result<()> {
-    j35_pin("J36 : secret du verify_secret != passcode de test J35PRB", &vs.secret)?;
-    j35_pin("J36 : blob du change_lock_state != passcode de test J35PRB", &cls.account[..cls.account_len])?;
+/// Porte de cohérence générique (J36/J37) : secret = `pass`, credential = `cred`, neg_uid = celui de l'uid
+/// 1000, neg_uid / handle_y = ceux du change_lock_state accepté (dont le blob est aussi `pass`).
+pub fn check_vs_cred_against_cls(cls: &ChangeLockStateReq, vs: &VerifySecretReq, cred: &[u8; VS_CRED_LEN], pass: &[u8]) -> Result<()> {
+    pass_eq("J36 : secret du verify_secret != passcode attendu", &vs.secret, pass)?;
+    pass_eq("J36 : blob du change_lock_state != passcode attendu", &cls.account[..cls.account_len], pass)?;
     if vs.credential != *cred {
         return Err(Error::Unexpected("J36/J37 : credential du verify_secret != credential attendu"));
     }
@@ -3008,25 +3019,54 @@ mod tests {
         }
         assert!(encode_verify_secret_nocred(&f, 1, 0, b"J35PR").is_err());
         // Épinglage : seule la valeur de test passe.
-        assert!(j35_pin("x", &J35_PROBE_PASS).is_ok());
-        assert!(j35_pin("x", b"J35PRC").is_err());
-        assert!(j35_pin("x", b"J35PRB\0").is_err());
-        assert!(j35_pin("x", b"albert").is_err());
+        assert!(pass_eq("x", &J35_PROBE_PASS, &J35_PROBE_PASS).is_ok());
+        assert!(pass_eq("x", b"J35PRC", &J35_PROBE_PASS).is_err());
+        assert!(pass_eq("x", b"J35PRB\0", &J35_PROBE_PASS).is_err());
+        assert!(pass_eq("x", b"albert", &J35_PROBE_PASS).is_err());
         // Cohérence avec le change_lock_state accepté (même neg_uid, même handle_y, blob = passcode de test).
         let cls_b = encode_change_lock_state(&f, 1, 0xffff_fc18, &J35_PROBE_PASS).unwrap();
         let cls = check_change_lock_state(&cls_b).unwrap();
-        assert!(check_j35_vs_against_cls(&cls, &r).is_ok());
+        assert!(check_j35_vs_against_cls(&cls, &r, &J35_PROBE_PASS).is_ok());
         let other_uid = check_verify_secret_nocred(&encode_verify_secret_nocred(&f, 1, 0xffff_fe0a, &J35_PROBE_PASS).unwrap()).unwrap();
-        assert!(check_j35_vs_against_cls(&cls, &other_uid).is_err());
+        assert!(check_j35_vs_against_cls(&cls, &other_uid, &J35_PROBE_PASS).is_err());
         let other_hy = check_verify_secret_nocred(&encode_verify_secret_nocred(&f, 2, 0xffff_fc18, &J35_PROBE_PASS).unwrap()).unwrap();
-        assert!(check_j35_vs_against_cls(&cls, &other_hy).is_err());
+        assert!(check_j35_vs_against_cls(&cls, &other_hy, &J35_PROBE_PASS).is_err());
         let wrong = check_verify_secret_nocred(&encode_verify_secret_nocred(&f, 1, 0xffff_fc18, b"j314S!").unwrap()).unwrap();
-        assert!(check_j35_vs_against_cls(&cls, &wrong).is_err());
+        assert!(check_j35_vs_against_cls(&cls, &wrong, &J35_PROBE_PASS).is_err());
         let cls_alb = check_change_lock_state(&encode_change_lock_state(&f, 1, 0xffff_fc18, b"albert").unwrap()).unwrap();
-        assert!(check_j35_vs_against_cls(&cls_alb, &r).is_err());
+        assert!(check_j35_vs_against_cls(&cls_alb, &r, &J35_PROBE_PASS).is_err());
         // Le create_keybag porte la même valeur en blob1 (épinglée par le noyau au niveau 26).
         let ckb = check_createkeybag(&encode_createkeybag(&f, 1, &J35_PROBE_PASS).unwrap()).unwrap();
-        assert!(j35_pin("x", &ckb.account[..ckb.account_len]).is_ok());
+        assert!(pass_eq("x", &ckb.account[..ckb.account_len], &J35_PROBE_PASS).is_ok());
+    }
+
+    /// J44 (niveau 33) : le passcode de référence est celui du create_keybag de la session ; toute trame suivante qui en
+    /// porte un autre, J35PRB compris, est refusée ; une requête effacée ne donne aucune référence.
+    #[test]
+    fn j44_session_pass_from_createkeybag() {
+        let f = fields();
+        let cred = crate::sbio_gate::J36_ENROLL_CRED;
+        let (a, b) = (b"Qz7#pK", b"Qz7#pL");
+        let ckb = encode_createkeybag(&f, 1, a).unwrap();
+        let pass = createkeybag_native_pass(&ckb).unwrap();
+        assert_eq!(&pass, a);
+        let cls = |p: &[u8]| check_change_lock_state(&encode_change_lock_state(&f, 1, 0xffff_fc18, p).unwrap()).unwrap();
+        let nc = |p: &[u8]| check_verify_secret_nocred(&encode_verify_secret_nocred(&f, 1, 0xffff_fc18, p).unwrap()).unwrap();
+        let vc = |p: &[u8]| check_verify_secret(&encode_verify_secret(&f, 1, 0xffff_fc18, p, &cred).unwrap()).unwrap();
+        assert!(check_j35_vs_against_cls(&cls(a), &nc(a), &pass).is_ok());
+        assert!(check_j36_vs_against_cls(&cls(a), &vc(a), &pass).is_ok());
+        assert!(check_vs_cred_against_cls(&cls(a), &vc(a), &cred, &pass).is_ok());
+        for other in [&b[..], &J35_PROBE_PASS[..]] {
+            assert!(check_j35_vs_against_cls(&cls(a), &nc(other), &pass).is_err());
+            assert!(check_j35_vs_against_cls(&cls(other), &nc(a), &pass).is_err());
+            assert!(check_j35_vs_against_cls(&cls(other), &nc(other), &pass).is_err(), "deux trames d'accord entre elles, pas avec le create");
+            assert!(check_j36_vs_against_cls(&cls(other), &vc(other), &pass).is_err());
+        }
+        // Forme : 6 caractères imprimables sans espace. Requête effacée ou de mauvaise longueur : aucune référence.
+        assert!(createkeybag_native_pass(&encode_createkeybag(&f, 1, b"albert1").unwrap()).is_err());
+        assert!(createkeybag_native_pass(&encode_createkeybag(&f, 1, b"ab cde").unwrap()).is_err());
+        assert!(createkeybag_native_pass(&[0u8; CKB_LEN]).is_err());
+        assert!(createkeybag_native_pass(&ckb[..CKB_LEN - 1]).is_err());
     }
 
     #[test]
@@ -3038,16 +3078,16 @@ mod tests {
         assert_eq!(&b[0x74..0x84], &cred);
         let v = check_verify_secret(&b).unwrap();
         let cls = check_change_lock_state(&encode_change_lock_state(&f, 1, 0xffff_fc18, &J35_PROBE_PASS).unwrap()).unwrap();
-        assert!(check_j36_vs_against_cls(&cls, &v).is_ok());
+        assert!(check_j36_vs_against_cls(&cls, &v, &J35_PROBE_PASS).is_ok());
         let bad = |hy: u64, nu: u32, sec: &[u8], cr: &[u8]| check_verify_secret(&encode_verify_secret(&f, hy, nu, sec, cr).unwrap()).unwrap();
-        assert!(check_j36_vs_against_cls(&cls, &bad(1, 0xffff_fc18, b"albert", &cred)).is_err());
-        assert!(check_j36_vs_against_cls(&cls, &bad(1, 0xffff_fc18, &J35_PROBE_PASS, b"J26-PROBE-NOTACM")).is_err());
-        assert!(check_j36_vs_against_cls(&cls, &bad(2, 0xffff_fc18, &J35_PROBE_PASS, &cred)).is_err());
-        assert!(check_j36_vs_against_cls(&cls, &bad(1, 0xffff_fe0b, &J35_PROBE_PASS, &cred)).is_err());
+        assert!(check_j36_vs_against_cls(&cls, &bad(1, 0xffff_fc18, b"albert", &cred), &J35_PROBE_PASS).is_err());
+        assert!(check_j36_vs_against_cls(&cls, &bad(1, 0xffff_fc18, &J35_PROBE_PASS, b"J26-PROBE-NOTACM"), &J35_PROBE_PASS).is_err());
+        assert!(check_j36_vs_against_cls(&cls, &bad(2, 0xffff_fc18, &J35_PROBE_PASS, &cred), &J35_PROBE_PASS).is_err());
+        assert!(check_j36_vs_against_cls(&cls, &bad(1, 0xffff_fe0b, &J35_PROBE_PASS, &cred), &J35_PROBE_PASS).is_err());
         let cls501 = check_change_lock_state(&encode_change_lock_state(&f, 1, 0xffff_fe0b, &J35_PROBE_PASS).unwrap()).unwrap();
-        assert!(check_j36_vs_against_cls(&cls501, &bad(1, 0xffff_fe0b, &J35_PROBE_PASS, &cred)).is_err());
+        assert!(check_j36_vs_against_cls(&cls501, &bad(1, 0xffff_fe0b, &J35_PROBE_PASS, &cred), &J35_PROBE_PASS).is_err());
         let cls_alb = check_change_lock_state(&encode_change_lock_state(&f, 1, 0xffff_fc18, b"albert").unwrap()).unwrap();
-        assert!(check_j36_vs_against_cls(&cls_alb, &v).is_err());
+        assert!(check_j36_vs_against_cls(&cls_alb, &v, &J35_PROBE_PASS).is_err());
         assert_eq!(neg_uid(crate::sbio_gate::J36_ENROLL_UID), 0xffff_fc18);
     }
 
@@ -3058,7 +3098,7 @@ mod tests {
         let mut b = encode_verify_secret(&f, 1, 0xffff_fc18, &J35_PROBE_PASS, &test).unwrap();
         let cls = check_change_lock_state(&encode_change_lock_state(&f, 1, 0xffff_fc18, &J35_PROBE_PASS).unwrap()).unwrap();
         // Avant substitution : le 0x8c écrit par l'espace utilisateur porte le credential de test.
-        assert!(check_vs_cred_against_cls(&cls, &check_verify_secret(&b).unwrap(), &test).is_ok());
+        assert!(check_vs_cred_against_cls(&cls, &check_verify_secret(&b).unwrap(), &test, &J35_PROBE_PASS).is_ok());
         let handle = [0xa5u8; VS_CRED_LEN]; // valeur synthétique (aucune valeur SEP réelle dans les tests)
         let before = b;
         set_vs_credential(&mut b, &handle);
@@ -3070,9 +3110,9 @@ mod tests {
         }
         let v = check_verify_secret(&b).unwrap();
         assert_eq!(v.credential, handle);
-        assert!(check_vs_cred_against_cls(&cls, &v, &handle).is_ok());
-        assert!(check_vs_cred_against_cls(&cls, &v, &test).is_err());
-        assert!(check_j36_vs_against_cls(&cls, &v).is_err());
+        assert!(check_vs_cred_against_cls(&cls, &v, &handle, &J35_PROBE_PASS).is_ok());
+        assert!(check_vs_cred_against_cls(&cls, &v, &test, &J35_PROBE_PASS).is_err());
+        assert!(check_j36_vs_against_cls(&cls, &v, &J35_PROBE_PASS).is_err());
         assert_eq!((VS_TXN_J37_FIRST, VS_TXN_J37_SECOND), (7, 8));
     }
 
