@@ -5630,3 +5630,9 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - VU, recherche sans affichage dans les 3183 requêtes EP 0x12 suivies : 30 champs texte au format longueur + texte, tous égaux à la
   valeur de test de macOS. Limite : un autre encodage ou un autre endpoint aurait échappé à la recherche.
 - Hors de la copie : `docs/`, `pending/`, `analysis/`, `traces/`, `logs/`. Le guide demande une relecture avant d'y entrer.
+
+## 2026-12-24 — E0 fait ; cap sur KeePass (relevé de l'agent du Mac)
+- VU, journal d'époque : enrôlement J42a n° 3 = `master_2` (857 o), un `locker_save` (127 o), `master_2`, `master_1` (1138 o) ×2, rangs 212
+  à 216. Service = les 3 mêmes au login, puis `master_1` ×2 par passe, rangs 217 à 227.
+- Albert vise KeePass. Conflit DÉDUIT avec J44 : un secret du keybag rangé sur disque est lisible par root, alors que root sans doigt ne
+  doit rien obtenir. Étude en cours, essai B en pause. J44 copié sur le Mac, sha256 et selftests OK.

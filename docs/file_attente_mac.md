@@ -13,10 +13,9 @@ Règles de la file :
 | n° | quoi | SEP | doigt | dépend de | état |
 |---|---|---|---|---|---|
 | 5 | Relevés en lecture seule, `docs/passcode_reel_plan.md` §2.3 | non | non | seulement si la dérivation LUKS est retenue | en attente de décision |
-| 7 | E0, lecture du journal d'époque, rangs 212 à 223, `docs/passcode_reel_plan.md` §7.2 | non | non | — | prêt |
 | 8 | `pending/j44_serve.sh ancien` : code J44, enrôlement actuel | oui | oui | `sepd.service` désactivé, reboot | selftest PC OK ; go d'Albert |
 | 9 | E1 : `pending/j44_enroll.sh` sans poser le doigt, reboot, `j44_serve.sh ancien` | oui | non, puis oui | 8 réussi | go d'Albert |
-| 10 | `pending/j44_enroll.sh` avec le doigt, **sans retour**, puis `j44_serve.sh nouveau` sur deux démarrages | oui | oui | 9 réussi | go d'Albert |
+| 10 | `pending/j44_enroll.sh` avec le doigt, **sans retour**, puis `j44_serve.sh nouveau` sur deux démarrages | oui | oui | 9 réussi | **en pause** : secret sur disque à trancher avec KeePass |
 | 6 | polkit, puis greetd quelques jours après, `docs/polkit_greetd_plan.md` | oui | oui | — | plan écrit, fichiers à préparer |
 
 ## Lancer le service à la main
@@ -43,3 +42,4 @@ Ctrl-C arrête proprement `sepd`, à tout moment. Après un `verify`, attendre l
 | 2026-12-21 23:30 | 4b, `sepd.service` au démarrage | réussi, init OK en 5,4 s, 4 matchs sur 4, sudo et shim fprintd compris |
 | 2026-12-22 00:28 | 4c, sudo à attente bornée | réussi : doigt en 2 s environ ; sans doigt, mot de passe demandé après 8 s |
 | 2026-12-24 13:17 | 4b', arrêt du service au reboot | réussi : arrêt en 30 ms, code 143, store identique à la reprise |
+| 2026-12-24 | E0, SAVE d'un enrôlement et d'un login comparés | mêmes fichiers, mêmes tailles, rangs 212 à 227 |
