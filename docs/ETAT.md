@@ -24,14 +24,17 @@ pour `vérifié`, est dans `verification_status.md`, section du 2026-12-21.
 | Finalisation et exports sur disque | n=2 : J42a n°2 et n°3 | VU |
 | Enrôlement complet avec HRLB gardé et MANIFEST écrit, génération 216 | **n=1** : J42a n°3 | VU |
 | Enrôlement natif rechargé après reboot, puis match uid 1000 | **n=4 démarrages** : J42b ×2, j43, `sepd.service` ; 12 matchs sur 12 au 21/12 23:30 | VU |
-| `sepd.service` démarre seul au boot | n=1 (21/12 23:30) | VU |
+| `sepd.service` démarre seul au boot | n=3 démarrages, du 21/12 au 24/12 | VU |
+| `sepd.service` s'arrête proprement à l'extinction, au repos, et repart sur le même store | n=1 (24/12 13:17), code 143, génération 335 avant et après | VU |
+| Match après un réveil, sans relancer le service | n=5 réveils, 23 et 24/12 ; une demande lancée avant 29 min de veille s'est terminée après | VU |
 | sudo uid 1000, attente bornée : doigt, puis repli au mot de passe | n=1 chacun (22/12 00:29) | VU |
 | Un doigt non enrôlé est refusé, uid 1000 | n=1 (22:37), uid rendu `0xffffffff` | VU |
 
 ## Ce qui est encore une hypothèse
 
 - **Le compteur de refus après un reboot** : jamais testé avec un refus en cours.
-- **L'arrêt propre de `sepd`** : vu une fois au repos sur le Mac (j43, code 143). Pendant un SAVE, ou à l'extinction : jamais vu.
+- **L'arrêt propre de `sepd` pendant un SAVE** : jamais vu. Au repos, vu à la main et à l'extinction.
+- **Coupure brutale pendant une mise en veille, 23/12 23:17** : n=1, cause inconnue. Notre module n'est ni accusé ni écarté.
 - **hyprlock avec le service natif** : un match uid 1000 par le shim fprintd, client hyprlock probable mais nom non vu.
 - **mk30 ne matche plus après J42a** : déduit, non mesuré. À traiter comme vrai, voir plus bas.
 - **Un autre passcode que celui de test** : jamais essayé, et refusé par le noyau installé. Code J44 prêt, jamais joué : `docs/passcode_reel_plan.md` §7.
