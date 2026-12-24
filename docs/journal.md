@@ -5608,3 +5608,16 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - Ancien enrôlement après un enrôlement interrompu : utilisable selon toute probabilité avant `0x37(−1)`, JAMAIS TESTÉ. Essai E1
   proposé, sans doigt. Détail : `docs/passcode_reel_plan.md` §7.
 - Dépôt passé en privé, commits J44 poussés, `docs/tickets.md` remplacé par les issues GitHub n° 1 à 15.
+
+## 2026-12-24 — Arrêt au reboot, veille et réveil ; une coupure brutale (relevé de l'agent du Mac, lecture seule)
+- VU, arrêt normal 13:17:36 : capteur éteint, `sepd` code 143 en 30 ms environ, store 335, `files == journal`, aucun SAVE ouvert.
+  Reprise à 335, même manifeste, 0 refus, init OK en 4480 ms.
+- VU, réveils : match 2 à 3 s après le réveil à 18:37, 18:43, 19:31 et 22:14 le 23/12, puis à 13:17:32 le 24/12 après 29 min de veille.
+  Boot du 21/12 : 41 match, 1 no_match, 3 retry, 128 timeout. Timeouts toutes les 30 s : relances du shim écran verrouillé, INTERPRÉTÉ.
+- VU, coupure brutale : journal du boot du 21/12 arrêté le 23/12 à 23:17:14 sur « froze unit 'user.slice' » ; système de fichiers non
+  démonté. `sepd` au repos depuis 22:14:16, store intact à 330 et repris à 330, init OK en 4507 ms.
+- INTERPRÉTÉ : l'absence de « PM: suspend entry » ne date pas la panne. Journald est gelé à ce moment, et ces lignes ne vont sur le disque
+  qu'au réveil. Restent possibles : blocage à l'entrée, pendant la veille ou au réveil, batterie vide, extinction forcée au bouton.
+- `sep_native` n'a aucun rappel de veille ou de réveil : il ne fait rien de particulier à ces moments. Cela ne l'écarte pas, le SEP et sa
+  DART restent actifs. 21 autres entrées en veille du même boot se sont bien passées, module chargé.
+- Pour trancher au prochain cas : heure, batterie, voyant ou écran, bouton maintenu ou non ; compter les veilles avec et sans le service.
