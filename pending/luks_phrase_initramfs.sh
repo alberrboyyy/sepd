@@ -51,10 +51,44 @@ entree_essai() {   # entree_essai GRUBCFG : 1re entrée linux-asahi, sans rd.luk
         && ! grep -qE 'rd\.luks\.key|initramfs-linux-asahi\.img' <<<"$e" || { echo "entrée d'essai inattendue" >&2; return 1; }
     printf '%s\n' "$e"
 }
+bloc_sain() {   # 0 ou 1 paire DEBUT / FIN, dans cet ordre ; sinon sans_bloc effacerait la fin du fichier
+    awk -v d="$DEBUT" -v f="$FIN" '$0 == d { if (o || n) x = 1; o = 1; n++ } $0 == f { if (!o) x = 1; o = 0 } END { exit (x || o) }' "$1"
+}
 sans_bloc() { awk -v d="$DEBUT" -v f="$FIN" '$0 == d { s = 1 } !s { print } $0 == f { s = 0 }' "$1"; }
-modules() { lsinitcpio -l "$1" | grep -oE '[^/]+\.ko(\.[a-z0-9]+)?$' | sort -u; }
-controle_image() {   # controle_image ESSAI
-    local l; l=$(lsinitcpio -l "$1") || fail "$1 illisible"
+fichiers() { lsinitcpio -l "$1" | sort -u; }
+modules() { sed -nE 's#^.*/([^/]+)\.ko(\.[a-z0-9]+)?$#\1#p' "$1" | tr - _ | sort -u; }   # modules LISTE
+modules_clavier() {   # pilotes chargeables entre chaque clavier physique et la racine du bus ; le reste est dans le noyau
+    local i d m
+    for i in /sys/class/input/input*; do
+        case "$(readlink -f "$i")" in */virtual/*) continue ;; esac
+        [[ "$(cat "$i/name")" == *[Kk]eyboard* ]] || continue
+        d=$(readlink -f "$i/device")
+        while [ "$d" != /sys/devices ] && [ "$d" != / ]; do
+            m=$(readlink -f "$d/driver/module" 2>/dev/null || true); m=${m##*/}
+            if [ -n "$m" ] && [ -e "/sys/module/$m/initstate" ]; then echo "$m"; fi
+            d=$(dirname "$d")
+        done
+    done | sort -u
+    for i in /sys/class/input/input*; do
+        case "$(readlink -f "$i")" in */virtual/*) ;; *) if [[ "$(cat "$i/name")" == *[Kk]eyboard* ]]; then return 0; fi ;; esac
+    done
+    return 1
+}
+controle_clavier() {   # controle_clavier LISTE
+    local c m
+    c=$(modules_clavier) || fail "aucun clavier physique trouvé dans /sys/class/input"
+    for m in $c; do modules "$1" | grep -qx "$m" || fail "pilote du clavier absent de l'image d'essai : $m"; done
+    echo "clavier : pilotes chargeables présents dans l'image d'essai (${c//$'\n'/ }) ; les autres sont dans le noyau"
+}
+controle_sources() {   # ce que « mkinitcpio -c » ignorerait, ou un fichier de clé venu d'ailleurs
+    local f
+    for f in /etc/mkinitcpio.conf.d/*.conf; do [ ! -e "$f" ] || fail "$f existe : « mkinitcpio -c » l'ignorerait, l'image d'essai serait différente"; done
+    [ ! -e /etc/crypttab.initramfs ] || fail "/etc/crypttab.initramfs existe : il serait copié dans l'image"
+    command -v keyctl >/dev/null || fail "keyctl absent (paquet keyutils) : le contrôle final serait impossible"
+}
+controle_image() {   # controle_image LISTE
+    local l; l=$(cat "$1"); [ -n "$l" ] || fail "liste de l'image d'essai vide"
+    if grep -qE '(^|/)etc/crypttab$' <<<"$l"; then fail "$1 : l'image contient un crypttab, qui peut désigner un fichier de clé"; fi
     if grep -q 'cryptkey' <<<"$l"; then fail "$1 contient un fichier de clé"; fi
     grep -q 'systemd-cryptsetup$' <<<"$l" || fail "$1 sans systemd-cryptsetup"
     grep -q 'systemd-ask-password' <<<"$l" || fail "$1 sans systemd-ask-password"
@@ -80,7 +114,14 @@ G
     entree_essai "$d/grub.cfg"
     if entree_essai /dev/null 2>/dev/null; then fail "grub.cfg vide accepté"; fi
     { echo avant; echo "$DEBUT"; echo x; echo "$FIN"; echo apres; } > "$d/c"
+    bloc_sain "$d/c" && bloc_sain /dev/null || fail "bloc sain refusé"
     [ "$(sans_bloc "$d/c")" = $'avant\napres' ] || fail "retrait du bloc"
+    grep -vxF "$FIN" "$d/c" > "$d/c2"; if bloc_sain "$d/c2"; then fail "bloc sans FIN accepté"; fi
+    grep -vxF "$DEBUT" "$d/c" > "$d/c2"; if bloc_sain "$d/c2"; then fail "bloc sans DEBUT accepté"; fi
+    controle_sources
+    mkinitcpio -c "$d/conf" -k "$KERNEL" -g "$d/essai.img" > "$d/mk.log" 2>&1 || { tail -5 "$d/mk.log" >&2; fail "mkinitcpio"; }
+    fichiers "$d/essai.img" > "$d/essai.l"; controle_image "$d/essai.l"; controle_clavier "$d/essai.l"
+    echo etc/crypttab >> "$d/essai.l"; if (controle_image "$d/essai.l") 2>/dev/null; then fail "crypttab accepté"; fi
     echo "SELFTEST OK (aucun fichier système touché)"
     exit 0 ;;
 ''|--check|--undo) ;;
@@ -89,13 +130,17 @@ esac
 [ "$(id -u)" = 0 ] || fail "à lancer avec sudo"
 
 if [ "${1:-}" = "--check" ]; then
+    command -v keyctl >/dev/null || { echo "keyctl absent : contrôle IMPOSSIBLE, ce n'est pas « phrase absente »" >&2; exit 2; }
     if grep -q 'rd\.luks\.key=' /proc/cmdline; then echo "démarré par l'entrée HABITUELLE : choisir « essai phrase LUKS » dans le menu GRUB"; exit 1; fi
     if keyctl search @u user cryptsetup >/dev/null 2>&1; then echo "phrase PRÉSENTE dans le trousseau de root : Linux la reçoit bien"
     else echo "phrase ABSENTE (le délai est d'environ 2 min 30 après la saisie ; démarré depuis $(cut -d. -f1 /proc/uptime) s)"; exit 1; fi
     exit 0
 fi
 if [ "${1:-}" = "--undo" ]; then
-    if [ -f "$CUSTOM" ]; then t=$(mktemp "$CUSTOM.XXXXXX"); sans_bloc "$CUSTOM" > "$t"; chmod --reference="$CUSTOM" "$t"; mv -f "$t" "$CUSTOM"; fi
+    if [ -f "$CUSTOM" ]; then
+        bloc_sain "$CUSTOM" || fail "$CUSTOM : lignes de début et de fin de bloc dépareillées, à corriger à la main"
+        t=$(mktemp "$CUSTOM.XXXXXX"); sans_bloc "$CUSTOM" > "$t"; chmod --reference="$CUSTOM" "$t"; mv -f "$t" "$CUSTOM"
+    fi
     rm -f /boot/initramfs-linux-asahi-phrase.img
     echo "entrée et image d'essai retirées"
     exit 0
@@ -104,13 +149,25 @@ fi
 # ---- installation : tout est contrôlé avant de toucher au menu ----
 for f in "$CONF" "$KERNEL" "$IMG" "$GRUBCFG"; do [ -s "$f" ] || fail "$f absent"; done
 grep -q 'custom\.cfg' "$GRUBCFG" || fail "grub.cfg ne lit pas custom.cfg"
+controle_sources
+if [ -f "$CUSTOM" ]; then bloc_sain "$CUSTOM" || fail "$CUSTOM : lignes de début et de fin de bloc dépareillées, à corriger à la main"; fi
 E=$(entree_essai "$GRUBCFG") || fail "grub.cfg : forme inattendue, rien modifié"
 W=$(mktemp -d); trap 'rm -f "$W"/*; rmdir "$W"' EXIT
 conf_essai "$CONF" "$W/conf"
 mkinitcpio -c "$W/conf" -k "$KERNEL" -g "$W/essai.img"
-controle_image "$W/essai.img"
-MANQUE=$(comm -23 <(modules "$IMG") <(modules "$W/essai.img"))
+fichiers "$IMG" > "$W/actuelle.l" || fail "$IMG illisible par lsinitcpio"
+fichiers "$W/essai.img" > "$W/essai.l" || fail "image d'essai illisible par lsinitcpio"
+controle_image "$W/essai.l"
+modules "$W/actuelle.l" > "$W/actuelle.m"; modules "$W/essai.l" > "$W/essai.m"
+[ -s "$W/actuelle.m" ] && [ -s "$W/essai.m" ] || fail "liste de modules vide : comparaison impossible"
+MANQUE=$(comm -23 "$W/actuelle.m" "$W/essai.m")
 [ -z "$MANQUE" ] || fail "modules absents de l'image d'essai : $MANQUE"
+controle_clavier "$W/essai.l"
+ECARTS=$(comm -3 "$W/actuelle.l" "$W/essai.l" | grep -vE 'cryptkey|vconsole|keymaps|kbd|loadkeys|setfont|consolefonts' || true)
+if [ -n "$ECARTS" ]; then echo "autres écarts (à gauche : image actuelle seule ; décalé : essai seul), $(wc -l <<<"$ECARTS") lignes :"; head -40 <<<"$ECARTS"; fi
+echo "--- entrée qui va être ajoutée au menu ---"; printf '%s\n' "$E"; echo "---"
+REP=""; read -r -p "Taper OUI pour l'ajouter (autre chose = abandon, rien n'est modifié) : " REP || true
+[ "$REP" = OUI ] || fail "abandon : rien n'a été modifié"
 install -m 0600 "$W/essai.img" "$IMG_ESSAI"
 cmp -s "$W/essai.img" "$IMG_ESSAI" || fail "copie de l'image différente"
 [ -f "$CUSTOM" ] || install -m 0644 /dev/null "$CUSTOM"
