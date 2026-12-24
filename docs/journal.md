@@ -5621,3 +5621,12 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - `sep_native` n'a aucun rappel de veille ou de réveil : il ne fait rien de particulier à ces moments. Cela ne l'écarte pas, le SEP et sa
   DART restent actifs. 21 autres entrées en veille du même boot se sont bien passées, module chargé.
 - Pour trancher au prochain cas : heure, batterie, voyant ou écran, bouton maintenu ou non ; compter les veilles avec et sans le service.
+
+## 2026-12-24 — Copie publiable préparée en local, rien de publié
+- `tools/export_public.py DOSSIER_NEUF` : liste blanche de 89 fichiers, remplacements, contrôle qui échoue s'il reste une trace interdite.
+  Copie : `~/Desktop/sepd-public`, sans remote ni commit. Tests de la copie : 243 OK.
+- VU en la préparant : le code suivi contient le numéro de série du capteur, un jeton d'enrôlement macOS du 2026-12-06 et des UUID de
+  coffre. Remplacés dans la copie, toujours présents ici et dans l'historique.
+- VU, recherche sans affichage dans les 3183 requêtes EP 0x12 suivies : 30 champs texte au format longueur + texte, tous égaux à la
+  valeur de test de macOS. Limite : un autre encodage ou un autre endpoint aurait échappé à la recherche.
+- Hors de la copie : `docs/`, `pending/`, `analysis/`, `traces/`, `logs/`. Le guide demande une relecture avant d'y entrer.
