@@ -249,5 +249,6 @@ if command -v grub-script-check >/dev/null && ! grub-script-check "$t"; then rm 
 chmod --reference="$CUSTOM" "$t"; mv -f "$t" "$CUSTOM"
 sync
 echo "entrée ajoutée : « Arch - essai phrase LUKS dans Linux ». L'entrée habituelle reste celle par défaut."
-echo "Suite : redémarrer, choisir cette entrée, retaper la phrase avec les MÊMES touches que dans GRUB, puis dans les 2 min :"
+echo "Suite : redémarrer et choisir cette entrée. Dans GRUB : comme d'habitude. Dans Linux : attendre 2 s, puis taper les CARACTÈRES"
+echo "de la phrase, clavier de /etc/vconsole.conf. Si elle est refusée : redémarrer par l'entrée habituelle. Ensuite :"
 echo "  sudo $0 --check"
