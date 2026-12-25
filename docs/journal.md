@@ -5664,3 +5664,9 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - Vérifié dans le code : pour `od`, `Accepted` veut dire clair égal à la donnée de test ; un autre clair donnerait `ClearDiffers`.
 - 3 SAVE au login, rang 372 → 375, aucun pendant la phase X2. Code 0, « files == journal », ni Halt ni panic.
 - Non prouvé : la clé survit-elle à un reboot (`relire`) ; une règle biométrique est-elle acceptée et respectée (X2-B, X2-C).
+
+## 2026-12-25 — X2-A « relire » joué par Albert : réussi, X2-A complet (relevé de l'agent du Mac, logs non relus par l'agent PC)
+- Après un reboot, `od` seul sur la clé et la donnée gardées sur disque : acceptée, PARAM 0, clair égal à la donnée de test, environ 4 ms.
+  La clé enveloppée par le SEP survit donc au redémarrage. Un seul essai de chaque mode.
+- 3 SAVE au login, rang 375 → 378, aucun pendant la phase X2. Code 0, « files == journal », ni Halt ni panic.
+- Prochain : X2-B, règle biométrique, codage en cours hors matériel. Rien ne dit encore que le SEP accepte ou respecte cette règle.

@@ -16,7 +16,8 @@ Règles de la file :
 | 8 | `pending/j44_serve.sh ancien` : code J44, enrôlement actuel | oui | oui | `sepd.service` désactivé, reboot | **réussi le 2026-12-25** ; doigt non enrôlé non essayé |
 | 9 | E1 : `pending/j44_enroll.sh` sans poser le doigt, reboot, `j44_serve.sh ancien` | oui | non, puis oui | 8 réussi | go d'Albert |
 | 10 | `pending/j44_enroll.sh` avec le doigt, **sans retour**, puis `j44_serve.sh nouveau` sur deux démarrages | oui | oui | 9 réussi | **en pause** : secret sur disque à trancher avec KeePass |
-| 11 | X2-A : `pending/x2a_refkey.sh creer`, reboot, puis `relire` ; clé SEP à règle ouverte, `docs/x2_refkey_protocol.md` | oui | non | 8 réussi | **`creer` réussi le 2026-12-25** ; `relire` : reboot puis go d'Albert |
+| 11 | X2-A : `pending/x2a_refkey.sh creer`, reboot, puis `relire` ; clé SEP à règle ouverte, `docs/x2_refkey_protocol.md` | oui | non | 8 réussi | **réussi le 2026-12-25, `creer` et `relire`** |
+| 12 | X2-B : clé à règle biométrique, trois `od` sans doigt qui doivent être refusés, `docs/x2_refkey_protocol.md` §7 | oui | non | 11 réussi | en cours de codage sur le PC |
 | 6 | polkit, puis greetd quelques jours après, `docs/polkit_greetd_plan.md` | oui | oui | — | plan écrit, fichiers à préparer |
 
 ## Lancer le service à la main
