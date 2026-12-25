@@ -5636,3 +5636,11 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
   à 216. Service = les 3 mêmes au login, puis `master_1` ×2 par passe, rangs 217 à 227.
 - Albert vise KeePass. Conflit DÉDUIT avec J44 : un secret du keybag rangé sur disque est lisible par root, alors que root sans doigt ne
   doit rien obtenir. Étude en cours, essai B en pause. J44 copié sur le Mac, sha256 et selftests OK.
+
+## 2026-12-25 — KeePass : piste X2 ; phrase du disque : saut d'horloge (agent PC, relevés de l'agent du Mac)
+- KeePass, lecture seule : « keybag ouvert sans secret » retiré, non démontré. Piste retenue : clé créée dans le SEP avec règle
+  biométrique, `docs/keepass_sep_plan.md` §0. Essai X2-B sans doigt décisif, pas encore codé.
+- Phrase du disque, 1er essai le 2026-12-24 : saisie OK, clé absente à 64 s. VU au journal : saut de +3 822 871 s à 12,68 s, saisie finie à
+  5,61 s. Cause probable, pas prouvée. Conception : `docs/passcode_reel_plan.md` §8.
+- `pending/luks_phrase_initramfs.sh` : sonde placée avant `initrd-cleanup.service`, sinon `isolate` pouvait la couper. Image x86
+  construite et contrôlée sur le PC ; démarrage réel et partie root non testés avec cette version.

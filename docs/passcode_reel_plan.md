@@ -389,3 +389,23 @@ Aucun cas VU d'un ancien enrôlement qui matche encore après un enrôlement int
 
 Ré-enrôler sur une époque qui scelle déjà notre catacombe a marché une fois (J42a n° 2 puis n° 3). Linux et le mot de passe ne
 dépendent d'aucune de ces étapes. Après B, `sepd.service` doit rester désactivé : le service actuel enverrait l'ancienne catacombe.
+
+## 8. Code dérivé de la phrase du disque (2026-12-25, concept, rien de codé)
+
+But : ne plus ranger le passcode du keybag sur le disque. La phrase est saisie sous Linux, dans l'initramfs, puis dérivée.
+
+- VU, 1er essai du 2026-12-24 (`pending/luks_phrase_initramfs.sh`) : saisie réussie, disque ouvert, clé `cryptsetup` absente du trousseau à 64 s.
+- VU : l'horloge saute d'environ 44 jours au switch-root, 7 s après la saisie. La RTC rend une heure de 1970 au démarrage.
+- Lu dans le noyau (`security/keys/key.c`) : l'expiration d'une clé se compte en heure réelle. Le saut suffit donc à expliquer
+  l'absence, DÉDUIT : l'expiration elle-même n'est pas encore observée. La sonde du 2e essai doit trancher.
+
+Conception :
+1. Lire la phrase dans l'initramfs, avant le saut. La clé garde toutes les saisies, erreurs comprises : prendre la dernière.
+2. argon2id au moins aussi coûteux que LUKS, sel aléatoire. Puis deux valeurs par HKDF : le code, et un contrôle.
+3. Contrôle différent : rien n'est envoyé au SEP, pour ne pas consommer un essai.
+4. Remise à `sepd` par une clé séparée sans expiration, retirée après lecture. Survie au switch-root à mesurer.
+5. Un échec ne bloque jamais le démarrage : Touch ID est indisponible, sans repli sur un fichier.
+6. Aucun fichier de clé dans une image de démarrage hors du disque chiffré.
+
+Limites : changer la phrase oblige à réenrôler ; une disposition clavier différente donne une autre phrase ; un démarrage non chiffré
+se piège plus facilement avec la machine en main. Pour KeePass, cela aide mais ne remplace pas X2 (`keepass_sep_plan.md` §0).
