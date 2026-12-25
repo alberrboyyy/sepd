@@ -7,8 +7,8 @@
 # ENDPOINTS SEP TOUCHÉS : aucun.
 # RISQUE : faible. L'entrée habituelle, son initramfs, BOOTAA64.EFI, m1n1 et les clés LUKS ne sont pas modifiés. Si l'essai ne
 #   démarre pas : redémarrer et prendre l'entrée habituelle. Pendant l'essai, la phrase est tapée DEUX fois (GRUB, puis Linux).
-# CLAVIER : GRUB lit le clavier en américain. L'initramfs d'essai n'a pas le hook sd-vconsole : clavier noyau par défaut,
-#   américain aussi. Mêmes touches que dans GRUB.
+# CLAVIER : GRUB lit le clavier en américain (inchangé ici) ; l'initramfs d'essai utilise la disposition de /etc/vconsole.conf
+#   (hook sd-vconsole), comme la console normale.
 # RÉSULTAT ATTENDU : après le démarrage par l'entrée d'essai, `--check` affiche « phrase PRÉSENTE ».
 # RETOUR ARRIÈRE : --undo (retire l'entrée et l'image d'essai).
 # PRÉPARÉ PAR : Claude (Mac), 2026-12-24. JAMAIS LANCÉ en root.
@@ -31,9 +31,10 @@ DEBUT="# >>> essai phrase LUKS (luks_phrase_initramfs.sh)"
 FIN="# <<< essai phrase LUKS"
 fail() { echo "REFUS : $*" >&2; exit 1; }
 
-conf_essai() {   # conf_essai SOURCE DEST : même configuration, sans le fichier de clé ni la disposition clavier
-    sed -E '/^FILES=/s#[[:space:]]*/cryptkey\.bin##; /^HOOKS=/s#[[:space:]]sd-vconsole##' "$1" > "$2"
-    if grep -qE '^[^#]*(cryptkey|sd-vconsole)' "$2"; then fail "cryptkey.bin ou sd-vconsole encore présent dans la configuration d'essai"; fi
+conf_essai() {   # conf_essai SOURCE DEST : même configuration, sans le fichier de clé
+    sed -E '/^FILES=/s#[[:space:]]*/cryptkey\.bin##' "$1" > "$2"
+    if grep -qE '^[^#]*cryptkey' "$2"; then fail "cryptkey.bin encore présent dans la configuration d'essai"; fi
+    grep -qE '^HOOKS=.*[ (]sd-vconsole[ )]' "$2" || fail "hook sd-vconsole attendu dans $1 (disposition du clavier)"
     grep -qE '^HOOKS=.*[ (]systemd .*sd-encrypt' "$2" || fail "hooks systemd / sd-encrypt attendus dans $1"
 }
 entree_essai() {   # entree_essai GRUBCFG : 1re entrée linux-asahi, sans rd.luks.key, avec l'image d'essai
@@ -78,6 +79,10 @@ controle_clavier() {   # controle_clavier LISTE
     local c m
     c=$(modules_clavier) || fail "aucun clavier physique trouvé dans /sys/class/input"
     for m in $c; do modules "$1" | grep -qx "$m" || fail "pilote du clavier absent de l'image d'essai : $m"; done
+    m=$(sed -nE 's/^KEYMAP="?([^"]+)"?$/\1/p' /etc/vconsole.conf); [ -n "$m" ] || fail "KEYMAP absent de /etc/vconsole.conf"
+    grep -qE "/keymaps/.*/$m\.map(\.gz)?$" "$1" && grep -qE 'etc/vconsole\.conf$' "$1" && grep -qE 'bin/loadkeys$' "$1" \
+        || fail "disposition $m incomplète dans l'image d'essai"
+    echo "disposition du clavier dans l'image d'essai : $m"
     echo "clavier : pilotes chargeables présents dans l'image d'essai (${c//$'\n'/ }) ; les autres sont dans le noyau"
 }
 controle_sources() {   # ce que « mkinitcpio -c » ignorerait, ou un fichier de clé venu d'ailleurs
@@ -229,7 +234,7 @@ modules "$W/actuelle.l" > "$W/actuelle.m"; modules "$W/essai.l" > "$W/essai.m"
 MANQUE=$(comm -23 "$W/actuelle.m" "$W/essai.m")
 [ -z "$MANQUE" ] || fail "modules absents de l'image d'essai : $MANQUE"
 controle_clavier "$W/essai.l"
-ECARTS=$(comm -3 "$W/actuelle.l" "$W/essai.l" | grep -vE 'cryptkey|vconsole|keymaps|kbd|loadkeys|setfont|consolefonts|essai-phrase|usr/bin/(keyctl|cut|date)$|libkeyutils' || true)
+ECARTS=$(comm -3 "$W/actuelle.l" "$W/essai.l" | grep -vE 'cryptkey|essai-phrase|usr/bin/(keyctl|cut|date)$|libkeyutils' || true)
 if [ -n "$ECARTS" ]; then echo "autres écarts (à gauche : image actuelle seule ; décalé : essai seul), $(wc -l <<<"$ECARTS") lignes :"; head -40 <<<"$ECARTS"; fi
 echo "--- entrée qui va être ajoutée au menu ---"; printf '%s\n' "$E"; echo "---"
 REP=""; read -r -p "Taper OUI pour l'ajouter (autre chose = abandon, rien n'est modifié) : " REP || true
