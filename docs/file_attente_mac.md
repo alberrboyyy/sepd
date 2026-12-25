@@ -17,7 +17,8 @@ Règles de la file :
 | 9 | E1 : `pending/j44_enroll.sh` sans poser le doigt, reboot, `j44_serve.sh ancien` | oui | non, puis oui | 8 réussi | go d'Albert |
 | 10 | `pending/j44_enroll.sh` avec le doigt, **sans retour**, puis `j44_serve.sh nouveau` sur deux démarrages | oui | oui | 9 réussi | **en pause** : secret sur disque à trancher avec KeePass |
 | 11 | X2-A : `pending/x2a_refkey.sh creer`, reboot, puis `relire` ; clé SEP à règle ouverte, `docs/x2_refkey_protocol.md` | oui | non | 8 réussi | **réussi le 2026-12-25, `creer` et `relire`** |
-| 12 | X2-B : clé à règle biométrique, trois `od` sans doigt qui doivent être refusés, `docs/x2_refkey_protocol.md` §7 | oui | non | 11 réussi | prêt, selftest PC OK ; relecture par l'agent du Mac, puis reboot et go d'Albert |
+| 12 | X2-B : clé à règle biométrique, trois `od` sans doigt qui doivent être refusés, `docs/x2_refkey_protocol.md` §7 | oui | non | 11 réussi | **joué le 2026-12-25 : trois refus, tous les témoins** |
+| 13 | X2-C : la même clé ouverte après un vrai doigt, `docs/x2_refkey_protocol.md` §13 | oui | oui | 12 réussi | étude en cours sur le PC |
 | 6 | polkit, puis greetd quelques jours après, `docs/polkit_greetd_plan.md` | oui | oui | — | plan écrit, fichiers à préparer |
 
 ## Lancer le service à la main

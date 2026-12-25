@@ -5678,3 +5678,9 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
   est compilé et relu, pas exécuté.
 - Lu dans le log de l'enrôlement du 2026-12-21 : 3 SAVE après le 0x7c, aucun entre le 0x8c et la finalisation. Un SAVE au pas 11 reste possible.
 - X2-B peut tuer la piste KeePass, pas la valider. 1er run = go d'Albert.
+
+## 2026-12-25 — X2-B joué par Albert : trois refus attendus, tous les témoins (relevé de l'agent du Mac, logs non relus par l'agent PC)
+- 17 pas sur 17, code 0. Clé à règle `cbio` créée et chiffrante ; `od` refusé sans contexte (−8), avec contexte passcode (−8), avec règle
+  réécrite (−19). Donnée abîmée : −6. Table : `docs/x2_refkey_protocol.md` §13.
+- 3 SAVE au login, rang 378 → 381, aucun pendant l'essai ni après le 0x8c. « files == journal », ni Halt ni panic.
+- La piste KeePass reste ouverte, pas validée : la règle est peut-être impossible à satisfaire. Prochain : X2-C, contexte crédité par un match.

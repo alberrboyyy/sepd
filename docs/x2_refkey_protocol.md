@@ -302,7 +302,7 @@ ses commentaires sont à compléter.
 - Codes de `sepd x2a` : 0 accepté, 10 refus du SEP, 11 non concluant, 1 arrêté avant l'envoi.
 - Un SAVE arrivé plus de 2,5 s après la dernière réponse est servi normalement, mais ne change plus le verdict : lire la fin du journal.
 
-## 12. X2-B codé (2026-12-25, hors matériel, jamais joué)
+## 12. X2-B codé (2026-12-25 ; joué une fois le même jour, résultat au §13)
 
 | morceau | où |
 |---|---|
@@ -363,3 +363,24 @@ ses commentaires sont à compléter.
 | le contexte créé pour « TouchIdEnrollment » vaut pour `od` | INCONNU | (b) refusé pour une autre raison : §8, point 3 |
 | code de refus de `od` | INCONNU | noté tel quel, comparé seulement à N1 |
 | deux clés créées dans une même session | jamais joué | pas 5 : NON CONCLUANT |
+
+## 13. X2-B joué (2026-12-25, un seul essai) : trois refus, tous les témoins
+
+Relevé de l'agent du Mac, logs non relus par l'agent PC. Code 0, 17 pas sur 17.
+
+| pas | trame | réponse |
+|---|---|---|
+| 0, 1 | sbio 0x33, 0x36 | 16 o, 32 o |
+| 2 à 6 | `oc`, `oe`, `od` `K_o` ; `oc`, `oe` `K_b` | acceptées : la règle `cbio` est admise par le SEP |
+| 7 | N1, `tag` modifié | PARAM −6 |
+| 8 | (a) sans `acmh` | PARAM −8 |
+| 9, 10 | (c) `od` puis `oe`, règle réécrite | PARAM −19 |
+| 11, 14 | contexte crédité par le passcode, avant et après (b) | `satisfied` 1 |
+| 12 | `od` `K_o` avec `acmh` | acceptée |
+| 13 | (b) contexte crédité par le passcode seul | PARAM −8 |
+| 15, 16 | `od` `K_o`, `oe` `K_b` | acceptées |
+
+- VU : sans doigt, aucun des trois `od` ne passe, et le passcode seul ne suffit pas. 3 SAVE au login, aucun pendant les 17 pas.
+- DÉDUIT, pas prouvé : −6 = donnée fausse, −8 = règle non satisfaite, −19 = clé altérée. Les trois codes sont distincts.
+- **Pas prouvé : que la règle puisse être satisfaite.** Si 0x33 et 0x36 ne sont pas les bonnes valeurs, −8 sortirait aussi. Seul X2-C tranche :
+  `od` `K_b` accepté après un vrai match, refusé après un doigt non enrôlé.
