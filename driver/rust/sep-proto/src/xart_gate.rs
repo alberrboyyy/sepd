@@ -82,10 +82,13 @@ pub const SAVE_ACK_J42B_LEVEL: u32 = 34;
 /// X2-A (`docs/x2_refkey_protocol.md` §11): level 34 up to the end of the keybag chain, then the 0x22 frames of
 /// `x2a_gate` instead of the match passes. Same SAVE policy: persisted, then acknowledged.
 pub const SAVE_ACK_X2A_LEVEL: u32 = 35;
+/// X2-B (`docs/x2_refkey_protocol.md` §12): level 34 up to the end of the keybag chain, then the 17 steps of `x2b_gate`.
+/// Same SAVE policy: persisted, then acknowledged.
+pub const SAVE_ACK_X2B_LEVEL: u32 = 36;
 
 /// Levels that acknowledge SAVEs in the Linux epoch (policy 2 + save_ack=1 required).
 pub const fn ack_level(allow_sks: u32) -> bool {
-    matches!(allow_sks, SAVE_DEFER_SKS_LEVEL | SAVE_ACK_J40_LEVEL | SAVE_ACK_J41_LEVEL | SAVE_ACK_J42A_LEVEL | SAVE_ACK_J42B_LEVEL | SAVE_ACK_X2A_LEVEL)
+    matches!(allow_sks, SAVE_DEFER_SKS_LEVEL | SAVE_ACK_J40_LEVEL | SAVE_ACK_J41_LEVEL | SAVE_ACK_J42A_LEVEL | SAVE_ACK_J42B_LEVEL | SAVE_ACK_X2A_LEVEL | SAVE_ACK_X2B_LEVEL)
 }
 
 /// Decision of the J40 ACK window for a SAVE (level 31 only).
@@ -112,7 +115,7 @@ pub const fn j40_save_admit(window_open: bool, queued: u32, max: u32) -> J40Save
     J40Save::Queue
 }
 
-/// Probe-time check of levels 31 to 35: they require `allow_xart_save_ack=1` AND `xart_save_policy=2`. Other levels: true.
+/// Probe-time check of levels 31 to 36: they require `allow_xart_save_ack=1` AND `xart_save_policy=2`. Other levels: true.
 pub const fn j40_save_params_ok(allow_sks: u32, policy: u32, allow_save_ack: bool) -> bool {
     !(ack_level(allow_sks) && allow_sks != SAVE_DEFER_SKS_LEVEL) || (allow_save_ack && policy == SAVE_POLICY_ACK_LINUX)
 }
@@ -341,7 +344,7 @@ mod tests {
         assert!(save_policy_ok(1, 29, false) && !save_policy_ok(1, 29, true) && !save_policy_ok(2, 29, true));
         assert!(save_policy_ok(1, 30, false) && !save_policy_ok(1, 30, true) && !save_policy_ok(2, 30, true) && !save_policy_ok(1, 31, false));
         // J40 (31): policy 2 with the ack only; never deferred, never above 35
-        assert!(save_policy_ok(2, 31, true) && !save_policy_ok(2, 31, false) && !save_policy_ok(1, 31, true) && !save_policy_ok(2, 36, true));
+        assert!(save_policy_ok(2, 31, true) && !save_policy_ok(2, 31, false) && !save_policy_ok(1, 31, true) && !save_policy_ok(2, 37, true));
         // J41 (32): same rule as 31
         assert!(save_policy_ok(2, 32, true) && !save_policy_ok(2, 32, false) && !save_policy_ok(1, 32, false));
         // policy 2 = acknowledge (Linux epoch): only allow_sks=25 WITH the ack parameter
@@ -381,13 +384,13 @@ mod tests {
         // J41 (32): same window, same params, larger budget, still below sepd's cap
         assert!(j40_save_params_ok(32, 2, true) && !j40_save_params_ok(32, 2, false) && !j40_save_params_ok(32, 1, false));
         assert!(sks25_save_ack_ok(2, 32, true) && !sks25_save_ack_ok(0, 32, true));
-        // J42a (33) / J42b (34) / X2-A (35): policy 2 + save_ack=1 required, never policy 1
-        for l in [SAVE_ACK_J42A_LEVEL, SAVE_ACK_J42B_LEVEL, SAVE_ACK_X2A_LEVEL] {
+        // J42a (33) / J42b (34) / X2-A (35) / X2-B (36): policy 2 + save_ack=1 required, never policy 1
+        for l in [SAVE_ACK_J42A_LEVEL, SAVE_ACK_J42B_LEVEL, SAVE_ACK_X2A_LEVEL, SAVE_ACK_X2B_LEVEL] {
             assert!(j40_save_params_ok(l, 2, true) && !j40_save_params_ok(l, 2, false) && !j40_save_params_ok(l, 0, false));
             assert!(save_policy_ok(2, l, true) && !save_policy_ok(1, l, false) && !save_policy_ok(2, l, false));
             assert!(sks25_save_ack_ok(2, l, true) && !sks25_save_ack_ok(0, l, true));
         }
-        assert!(!ack_level(36) && !ack_level(30) && !save_policy_ok(2, 36, true));
+        assert!(!ack_level(37) && !ack_level(30) && !save_policy_ok(2, 37, true));
         assert_eq!(j40_save_admit(false, 0, J41_MAX_SAVES), J40Save::HaltEarly);
         assert_eq!(j40_save_admit(true, J40_MAX_SAVES, J41_MAX_SAVES), J40Save::Queue);
         assert_eq!(j40_save_admit(true, J41_MAX_SAVES, J41_MAX_SAVES), J40Save::HaltBudget);

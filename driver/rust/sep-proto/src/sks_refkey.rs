@@ -70,6 +70,8 @@ pub const RK_BLOB_LEN_OPEN: usize = 0xcd;
 pub const RK_BLOB_LEN_BIO: usize = 0x12f;
 /// DER length of the `oe` reply (VU).
 pub const RK_ENC_LEN: usize = 0x7a;
+/// Offset of the value of `tag` in the `oe` reply: SET header, SEQUENCE header, UTF8String "tag", OCTET STRING header.
+const RK_ENC_TAG_OFF: usize = 2 + 2 + 5 + 2;
 /// Largest request (`od`, `cbio` rule, with acmh) and largest reply (`oc`, `cbio` rule).
 pub const REFKEY_REQ_MAX: usize = 0x24c;
 pub const REFKEY_REPLY_MAX: usize = 0x18c;
@@ -405,6 +407,13 @@ impl RefkeyEnc {
     /// Same use as `RefkeyBlob::sha8`.
     pub fn sha8(&self) -> [u8; 8] {
         sha8(&self.0)
+    }
+    /// Witness N1 of X2-B: the same encrypted data with the lowest bit of the first byte of `tag` changed. The SEP must
+    /// refuse it: its answer is the code of a damaged data.
+    pub fn with_tag_bit_flipped(&self) -> Result<Self> {
+        let mut b = self.0;
+        b[RK_ENC_TAG_OFF] ^= 1;
+        RefkeyEnc::parse(&b)
     }
 }
 
@@ -1079,5 +1088,16 @@ mod tests {
         }
         assert!(decode_create_reply(&w(0x84, 0x012c_0000), 0x84, &oc_r[..0x128], &RefkeyAcl::Open).is_err());
         std::println!("[x2] oc / oe / od rebuilt and decoded, chain closed across the reboot");
+    }
+
+    #[test]
+    fn tag_bit_flipped() {
+        let e = enc();
+        let f = e.with_tag_bit_flipped().unwrap();
+        let diff: Vec<usize> = (0..RK_ENC_LEN).filter(|&i| e.as_bytes()[i] != f.as_bytes()[i]).collect();
+        assert_eq!(diff, [RK_ENC_TAG_OFF]);
+        assert_eq!(e.as_bytes()[RK_ENC_TAG_OFF] ^ f.as_bytes()[RK_ENC_TAG_OFF], 1);
+        assert_eq!(e.as_bytes()[4..RK_ENC_TAG_OFF], *b"\x0c\x03tag\x04\x10");
+        assert!(f.with_tag_bit_flipped().unwrap() == e && e.sha8() != f.sha8());
     }
 }

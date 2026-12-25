@@ -245,7 +245,7 @@ gabarit remis en place pourrait donc rouvrir la clé (DÉDUIT).
 
 ## 9. Portes à changer
 
-X2-A est codé, hors matériel : voir §11. Reste ici ce qui concerne X2-B.
+X2-A est codé : voir §11. X2-B est codé, hors matériel : voir §12. Cette liste est gardée comme cahier des charges.
 
 **`kmod/sep_native.rs`**
 - Inclure `sks_refkey.rs` et ajouter un niveau `allow_sks` neuf, construit sur 34. À reporter dans `defer_keystore`,
@@ -281,7 +281,7 @@ ses commentaires sont à compléter.
 - Les trames de macOS sont refusées par notre porte (handle et donnée différents) : c'est voulu.
 - Lancer : `cargo test --lib sks_refkey` dans `driver/rust/sep-proto`. Sans les traces, le rejeu est sauté.
 
-## 11. X2-A codé (2026-12-25 ; `creer` réussi sur matériel le même jour, `relire` jamais joué)
+## 11. X2-A codé (2026-12-25 ; `creer` puis `relire` après reboot réussis sur matériel le même jour)
 
 | morceau | où |
 |---|---|
@@ -301,3 +301,65 @@ ses commentaires sont à compléter.
 - **Un échec ferme la phase sans arrêter le pilote** : les SAVE restent servis jusqu'à l'arrêt propre de `sepd`.
 - Codes de `sepd x2a` : 0 accepté, 10 refus du SEP, 11 non concluant, 1 arrêté avant l'envoi.
 - Un SAVE arrivé plus de 2,5 s après la dernière réponse est servi normalement, mais ne change plus le verdict : lire la fin du journal.
+
+## 12. X2-B codé (2026-12-25, hors matériel, jamais joué)
+
+| morceau | où |
+|---|---|
+| les 17 pas, ce que chacun doit rendre, la lecture finale | `sep-proto/src/x2b_gate.rs` (`X2B_PLAN`, `X2bGate`, `judge`) |
+| les deux lectures sbio | `sep-proto/src/sbio_gate.rs` (`X2B_QUERIES`, `check_x2b_query`) |
+| niveau `allow_sks=36` | `kmod/sep_native.rs` (`x2b_*`), `sep-proto/src/xart_gate.rs` |
+| `sepd x2b` | `sepd/src/x2b.rs`, `sepd/src/main.rs` |
+| script | `pending/x2b_refkey.sh` |
+| faux SEP et tests | `sep-proto/tests/x2b.rs`, `sep-proto/tests/x2b_sep/`, `sepd/tests/x2b.rs` |
+
+**Les 17 pas, un essai chacun.** TYPE donné pour une chaîne de login qui finit à 7.
+
+| pas | envoi | TYPE | attendu | rôle |
+|---|---|---|---|---|
+| 0, 1 | sbio 0x33, 0x36, uid 1000 | | 16 o, 32 o, non nuls | valeurs de la règle |
+| 2, 3, 4 | `oc`, `oe`, `od` de `K_o` | 8, 9, 10 | acceptés | T1 |
+| 5, 6 | `oc`, `oe` de `K_b` | 11, 12 | acceptés, règle identique | T2 |
+| 7 | `od` `K_o`, un bit de `tag` changé | 13 | refusé | N1 |
+| 8 | **(a)** | 14 | refusé | |
+| 9 | **(c)** | 15 | refusé | |
+| 10 | `oe` de `K_b` réécrite | 16 | noté | |
+| 11 | scrd INIT, ContextCreate, VerifyPolicy, Externalize ; 0x8c ; VerifyPolicy | 17 | 0x8c PARAM 0, `satisfied`=1 | T3 |
+| 12 | `od` `K_o` avec `acmh` | 18 | accepté | T4 |
+| 13 | **(b)** | 19 | refusé | |
+| 14 | VerifyPolicy | | `satisfied`=1 | T3 tient encore |
+| 15, 16 | `od` `K_o`, `oe` `K_b` | 20, 21 | acceptés | T5 |
+
+- **Le noyau bâtit toutes les trames.** `sepd` n'écrit sur `/dev/sep_x2` que le numéro du pas, et ne lit que des codes. Clés, règle,
+  `acmh`, passcode et clair ne sortent pas du noyau. Chaque trame est relue dans A12 puis contrôlée : opération, règle, `acmh`, session,
+  uid, et `sha8` de chaque blob. Le blob réécrit de (c) est fait par le noyau à la réponse de `oc` `K_b`, avec son propre `sha8`.
+- **Arrêt au premier résultat inattendu.** (a), (b) ou (c) accepté, même avec un clair faux : phase fermée, « piste morte ». Témoin absent,
+  silence, réponse inconnue : phase fermée, NON CONCLUANT.
+- **(a) ou (b) avec le code de N1** : les pas suivants sont joués quand même, le verdict final est NON CONCLUANT (suspect).
+- **SAVE xART** : guet de 2,5 s après chaque pas et après le 0x8c, contrôle avant chaque mot 0x22, 0x21 ou scrd. Un SAVE est persisté puis
+  acquitté par `sepd` ; plus aucun mot ne part, NON CONCLUANT, le pilote continue de servir. Exception : si (a), (b) ou (c) vient d'être
+  accepté, le verdict reste « piste morte », car le SEP a bien déchiffré.
+- **Passcode du 0x8c** : celui de la trame 0x18 que le SEP vient d'accepter, gardé dans le noyau jusqu'à l'envoi du 0x8c. Ce n'est donc
+  jamais un essai faux. Il est effacé aussi si la phase se ferme ou si `sepd` quitte `/dev/sep_native`.
+- **scrd** : 6 mots, soit tout le budget de J38. Le second Externalize de J38 n'est pas rejoué ; le VerifyPolicy du pas 14 prend sa place.
+- **sbio** : 0x33 et 0x36 ne partent que du pas 0 et du pas 1. Au niveau 36, toute commande sbio après l'init est refusée sans rien envoyer.
+- **Effacement** : A12, B12, A0a, B0a, B8 et le tampon du relais après chaque réponse, le reste à la fermeture. Les copies de pile du
+  noyau ne sont pas couvertes, comme en X2-A.
+- **Limites** : 10 s par réponse (6 s sur sbio), 180 s pour la phase, une phase par chargement.
+- Codes de `sepd x2b` : 0 refus attendus avec tous les témoins, 10 piste morte, 11 non concluant, 1 arrêté avant envoi. Le code 0 **ne valide
+  pas** la piste (§8, point 1).
+- Un SAVE arrivé plus de 2,5 s après le dernier pas est servi, mais ne change plus le verdict : lire la fin du journal.
+
+**Ce qui reste DÉDUIT ou INCONNU**
+
+| point | statut | si c'est faux |
+|---|---|---|
+| forme de la règle `cbio` (`od`, `odel`, `oe`, `pbioc`, `pbioh`) | DÉDUIT, jamais vue sur le fil | pas 5 refusé : NON CONCLUANT |
+| 0x33 = `pbioc` et 0x36 = `pbioh` | DÉDUIT des longueurs et des noms | trois refus quand même : c'est le §8, point 1 |
+| 0x33 et 0x36 en service, après rechargement de la catacombe | jamais joués là | pas 0 ou 1 : NON CONCLUANT |
+| `od` avec `acmh` : place et forme | DÉDUIT de `oc` et `oe` de macOS | pas 12 refusé : NON CONCLUANT |
+| scrd et 0x8c sur un keybag rechargé, sans 0x7c avant | jamais joués ; l'enrôlement avait un 0x7c avant | pas 11 : NON CONCLUANT |
+| SAVE après ce 0x8c | INCONNU ici ; enrôlement du 2026-12-21 : 3 SAVE après le 0x7c, aucun entre le 0x8c et la finalisation 19 s plus tard | NON CONCLUANT au pas 11 ; (a) et (c) sont déjà joués |
+| le contexte créé pour « TouchIdEnrollment » vaut pour `od` | INCONNU | (b) refusé pour une autre raison : §8, point 3 |
+| code de refus de `od` | INCONNU | noté tel quel, comparé seulement à N1 |
+| deux clés créées dans une même session | jamais joué | pas 5 : NON CONCLUANT |

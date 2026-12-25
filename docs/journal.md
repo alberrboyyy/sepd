@@ -5670,3 +5670,11 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
   La clé enveloppée par le SEP survit donc au redémarrage. Un seul essai de chaque mode.
 - 3 SAVE au login, rang 375 → 378, aucun pendant la phase X2. Code 0, « files == journal », ni Halt ni panic.
 - Prochain : X2-B, règle biométrique, codage en cours hors matériel. Rien ne dit encore que le SEP accepte ou respecte cette règle.
+
+## 2026-12-25 — X2-B codé hors matériel, jamais joué (agent PC)
+- Niveau noyau neuf `allow_sks=36`, `sepd x2b`, `pending/x2b_refkey.sh` : 17 pas fixes, trames bâties par le noyau, arrêt au premier
+  résultat inattendu. Description et points DÉDUITS : `docs/x2_refkey_protocol.md` §12.
+- Tests : sep-proto 170 + 10, sepd 41, sbiod 48, sks-setenv 28, tous OK ; rejeu 21 OK et `step5_57` rouge comme avant. Le code du noyau
+  est compilé et relu, pas exécuté.
+- Lu dans le log de l'enrôlement du 2026-12-21 : 3 SAVE après le 0x7c, aucun entre le 0x8c et la finalisation. Un SAVE au pas 11 reste possible.
+- X2-B peut tuer la piste KeePass, pas la valider. 1er run = go d'Albert.
