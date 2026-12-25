@@ -281,7 +281,7 @@ ses commentaires sont à compléter.
 - Les trames de macOS sont refusées par notre porte (handle et donnée différents) : c'est voulu.
 - Lancer : `cargo test --lib sks_refkey` dans `driver/rust/sep-proto`. Sans les traces, le rejeu est sauté.
 
-## 11. X2-A codé (2026-12-25, jamais joué sur matériel)
+## 11. X2-A codé (2026-12-25 ; `creer` réussi sur matériel le même jour, `relire` jamais joué)
 
 | morceau | où |
 |---|---|

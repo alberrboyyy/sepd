@@ -5657,3 +5657,10 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - Message du noyau « requêtes portant le passcode effacées de la mémoire du pilote » présent.
 - 7 SAVE écrits, rang 365 → 372. Arrêt propre sur SIGTERM, contrôle final « files == journal », génération 372, 12 fichiers. Ni Halt ni panic.
 - L'enrôlement J44 et `j44_serve.sh nouveau` restent jamais joués. X2-A : prérequis levé, go d'Albert encore nécessaire pour chaque mode.
+
+## 2026-12-25 — X2-A « creer » joué par Albert : réussi (relevé de l'agent du Mac, logs non relus par l'agent PC)
+- 1re clé créée dans le SEP depuis Linux, règle ouverte, sans doigt, handle −1000 : `oc` acceptée (PARAM 0, 205 o, environ 4 ms), `oe`
+  acceptée (122 o, 5 ms), `od` acceptée (3 ms), sans `ag` ni `acmh`. L'`ag` que macOS envoie n'est donc pas exigé pour cette clé.
+- Vérifié dans le code : pour `od`, `Accepted` veut dire clair égal à la donnée de test ; un autre clair donnerait `ClearDiffers`.
+- 3 SAVE au login, rang 372 → 375, aucun pendant la phase X2. Code 0, « files == journal », ni Halt ni panic.
+- Non prouvé : la clé survit-elle à un reboot (`relire`) ; une règle biométrique est-elle acceptée et respectée (X2-B, X2-C).
