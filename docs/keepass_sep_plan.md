@@ -10,6 +10,38 @@ Modèle d'attaquant retenu : root sur ALARM (parle à l'EP 0x12/0x08 via le modu
 
 ---
 
+## 0. Mise à jour du 2026-12-25 : ce qui change, et la piste retenue
+
+Concept seulement. Rien n'est codé, rien n'est `vérifié`. Cette section l'emporte sur les §1 à §4 là où elles se contredisent.
+
+**Ce qui tombe dans l'ancienne version**
+- « Le keybag s'ouvre sans aucun secret » (§1, §2.4) n'est pas démontré, et sans doute faux : le blob de `0x04` et `0x18` est le
+  passcode donné à `create_keybag` (VU, `native_keybag_passcode.md` §2). Avec un mauvais secret ou sans blob : JAMAIS TESTÉ.
+- `create_keybag` avec secret est accepté (VU, J35) et l'erreur 94 de ContextCreate est levée (VU, J37).
+
+**X1, keybag ouvert par un secret : insuffisant seul (DÉDUIT).** Rangé sur le disque, le secret est lisible par root. Tapé, il peut
+être copié par un `sepd` piégé avant la saisie. La classe 7 reste utilisable keybag verrouillé (VU, macOS) : viser la classe 6.
+
+**X2, clé créée dans le SEP avec une règle « biométrie » : piste retenue (DÉDUIT).** EP 0x12, commande `0x22`, opérations `oc` (créer),
+`oe` (chiffrer), `od` (déchiffrer). La règle voulue : déchiffrer exige un contexte ACM crédité par un match sur la base
+d'empreintes courante. Le code du disque ou le passcode ne doit pas suffire.
+- VU dans les captures macOS : `0x22` accepté avec des règles sans biométrie, clé utilisable après reboot.
+- JAMAIS VU : une règle biométrique, un refus, ni l'égalité supposée entre les champs de la règle et les réponses sbio 0x33 et 0x36.
+- Limites : root déjà actif peut profiter d'un vrai toucher ; la clé est en clair en mémoire après usage ; un keybag recréé perd la
+  clé. Toujours garder une deuxième façon d'ouvrir la base KeePass.
+
+**Essais, dans l'ordre.** Octets constants de test, jamais une vraie phrase. Chaque premier run demande un go.
+
+| essai | doigt | question | résultat attendu |
+|---|---|---|---|
+| X2-A | non | `oc`, `oe`, `od` natifs avec règle ouverte, puis `od` après reboot | acceptés |
+| X2-B | non | règle biométrique : `od` sans contexte, avec contexte crédité par passcode, avec règle réécrite | trois refus ; un seul accepté tue X2 |
+| X2-C | oui | `od` avec contexte crédité par un match | accepté |
+
+Pas de réenrôlement définitif avant X2-B.
+
+---
+
 ## 1. Verdict (en tête)
 
 **Piste principale (classe de clé évincée au verrouillage + déverrouillage par le match) : MURÉE dans le modèle
