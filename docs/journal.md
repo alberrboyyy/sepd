@@ -5698,3 +5698,13 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - Tests : sep-proto 171 + 10 + 10, sepd 47, sbiod 48, sks-setenv 28, tous OK ; rejeu 21 OK et `step5_57` rouge comme avant. Le faux SEP
   suit notre modèle : il prouve la logique, pas les réponses réelles. Code noyau compilé et relu, pas exécuté.
 - Coût prévu : 4 SAVE en plus du login, un refus compté puis remis à 0 par le match. 1er run = go d'Albert.
+
+## 2026-12-26 — X2-C joué deux fois par Albert : NON CONCLUANT, arrêt à la pose 1 (relevé de l'agent du Mac, logs non relus par l'agent PC)
+- Logs sur le Mac : `20261226-001907_x2c`, `20261226-003028_x2c`. Code 11 les deux fois ; le pas 16, la vraie question, n'a pas été posé.
+- Run 1 : pas 0 à 9 bons, aucun doigt vu à temps. Rang 381 → 384.
+- Run 2 : pas 0 à 9 bons ; pas 10 = match uid 1000 alors qu'un doigt non enregistré était demandé, arrêt voulu. Rang 384 → 389.
+- VU, 1re fois en natif : `0x06` de 0xa7 o avec matchFlags `0x89` et handle C1 accepté, 2 SAVE dans la fenêtre, acquittés ; lockState
+  0x0228 → 0x0208. Compteur de refus 0, « files == journal ».
+- CAUSE DU MATCH INCONNUE. (a) Doigt enregistré posé par erreur. (b) Fausse acceptation liée à `0x89` ou au handle, seules différences
+  avec la trame de service. Repère : le 2026-12-21, avec cet enrôlement et la trame de service, un doigt non enregistré a été refusé (n = 1).
+- Affichage du script corrigé : l'écran mêlait les consignes du service, « POSEZ / REPOSEZ », à celles de l'essai. Binaires inchangés.

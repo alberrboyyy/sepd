@@ -35,7 +35,8 @@
 # ARRÊT : Ctrl-C, SIGTERM ou fermeture du terminal : sepd finit l'écriture xART en cours, éteint le capteur, puis sort. À
 #   éviter entre « phase ouverte » et le verdict. Rien ne protège d'un kill -9 ni d'une coupure de courant.
 #
-# PRÉPARÉ PAR : agent driver (PC), 2026-12-25. JAMAIS LANCÉ sur le Mac.
+# PRÉPARÉ PAR : agent driver (PC), 2026-12-25. Joué 2 fois par Albert le 2026-12-26 : NON CONCLUANT, arrêt à la pose 1.
+#   Depuis : seul l'affichage a changé, mêmes binaires.
 #
 # Usage :
 #   pending/x2c_refkey.sh --selftest   # ne touche RIEN (en root : contrôle aussi store, compteur de refus et enrôlement)
@@ -259,7 +260,7 @@ echo
 echo "############################################################"
 echo "#  sepd x2c : journal $LOG/sepd.log"
 echo "#  Ne pose RIEN pour l'instant. L'init prend environ une minute."
-echo "#  Pose 1 : un doigt que tu n'as PAS enregistré."
+echo "#  Pose 1 : un doigt que tu n'as PAS enregistré. Le plus simple : un doigt de l'AUTRE main."
 echo "#  Pose 2 : ton doigt enregistré."
 echo "#  Pose seulement quand une ligne « DOIGT : POSE MAINTENANT » s'affiche, retire à la ligne RETIRE."
 echo "#  Le script s'arrête seul après le verdict."
@@ -274,7 +275,7 @@ set +e
 trap arret INT TERM HUP
 # L'écran ne montre que les consignes de doigt, les pas et le verdict ; tout le reste est dans le journal. `tee -p` continue
 # d'écrire le journal si le terminal est fermé.
-exec 3> >(trap '' INT TERM HUP; tee -ip "$LOG/sepd.log" | grep --line-buffered -aE 'DOIGT|X2-C #|VERDICT|STOP:|init OK|init en ÉCHEC'); TEE=$!
+exec 3> >(trap '' INT TERM HUP; tee -ip "$LOG/sepd.log" | grep --line-buffered -aE 'DOIGT( [12] sur 2)? :|X2-C #|VERDICT|STOP:|init OK|init en ÉCHEC'); TEE=$!
 "$J/sepd" "${X2C_ARGS[@]}" >&3 2>&1 3>&- &
 SEPD=$!
 exec 3>&-
