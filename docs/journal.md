@@ -5684,3 +5684,10 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
   réécrite (−19). Donnée abîmée : −6. Table : `docs/x2_refkey_protocol.md` §13.
 - 3 SAVE au login, rang 378 → 381, aucun pendant l'essai ni après le 0x8c. « files == journal », ni Halt ni panic.
 - La piste KeePass reste ouverte, pas validée : la règle est peut-être impossible à satisfaire. Prochain : X2-C, contexte crédité par un match.
+
+## 2026-12-25 — X2-C : étude hors ligne du lien entre match et contexte (agent PC)
+- `docs/x2c_match_context.md`. VU à l'enrôlement, par égalité : les 16 o à +0x97 du `0x06` de 0xa7 o sont le handle du contexte ACM.
+  DÉDUIT au déverrouillage : `matchFlags` 0x89, et le SEP crédite lui-même ce contexte au verdict positif.
+- JAMAIS VU dans une trace : un `od` avec un contexte crédité par un doigt. X2-C serait la première observation.
+- Ordre retenu : doigt non enrôlé, puis doigt enrôlé sur le même contexte, puis contexte neuf sans match. 2 SAVE attendus par passe.
+- Codage hors matériel lancé. Trame jamais jouée en natif : 1er run = go d'Albert.
