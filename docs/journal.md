@@ -5644,3 +5644,9 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
   5,61 s. Cause probable, pas prouvée. Conception : `docs/passcode_reel_plan.md` §8.
 - `pending/luks_phrase_initramfs.sh` : sonde placée avant `initrd-cleanup.service`, sinon `isolate` pouvait la couper. Image x86
   construite et contrôlée sur le PC ; démarrage réel et partie root non testés avec cette version.
+
+## 2026-12-25 — X2-A codé hors matériel, jamais joué (agent PC)
+- Niveau noyau neuf `allow_sks=35`, `/dev/sep_x2`, `sepd x2a creer|relire`, `pending/x2a_refkey.sh`. Description : `docs/x2_refkey_protocol.md` §11.
+- Correction du §9 : un SAVE xART pendant l'essai est persisté puis acquitté, l'essai s'arrête et devient NON CONCLUANT.
+- Le sha256 des binaires reste « À REMPLIR » dans le script. 1er run = go d'Albert, pour « creer » puis pour « relire ».
+- Ces binaires contiennent aussi le code J44, jamais joué : `pending/j44_serve.sh ancien` d'abord évite deux nouveautés à la fois.
