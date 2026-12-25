@@ -16,6 +16,7 @@ Règles de la file :
 | 8 | `pending/j44_serve.sh ancien` : code J44, enrôlement actuel | oui | oui | `sepd.service` désactivé, reboot | selftest PC OK ; go d'Albert |
 | 9 | E1 : `pending/j44_enroll.sh` sans poser le doigt, reboot, `j44_serve.sh ancien` | oui | non, puis oui | 8 réussi | go d'Albert |
 | 10 | `pending/j44_enroll.sh` avec le doigt, **sans retour**, puis `j44_serve.sh nouveau` sur deux démarrages | oui | oui | 9 réussi | **en pause** : secret sur disque à trancher avec KeePass |
+| 11 | X2-A : `pending/x2a_refkey.sh creer`, reboot, puis `relire` ; clé SEP à règle ouverte, `docs/x2_refkey_protocol.md` | oui | non | 8 réussi | selftest PC OK ; go d'Albert pour chaque mode |
 | 6 | polkit, puis greetd quelques jours après, `docs/polkit_greetd_plan.md` | oui | oui | — | plan écrit, fichiers à préparer |
 
 ## Lancer le service à la main
