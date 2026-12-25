@@ -5691,3 +5691,10 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - JAMAIS VU dans une trace : un `od` avec un contexte crédité par un doigt. X2-C serait la première observation.
 - Ordre retenu : doigt non enrôlé, puis doigt enrôlé sur le même contexte, puis contexte neuf sans match. 2 SAVE attendus par passe.
 - Codage hors matériel lancé. Trame jamais jouée en natif : 1er run = go d'Albert.
+
+## 2026-12-25 — X2-C codé hors matériel, jamais joué (agent PC)
+- Niveau noyau neuf `allow_sks=37`, `sepd x2c`, `pending/x2c_refkey.sh` : 24 pas fixes, deux poses de doigt, handle du contexte posé dans le
+  `0x06` par le noyau. Description et points DÉDUITS : `docs/x2_refkey_protocol.md` §14.
+- Tests : sep-proto 171 + 10 + 10, sepd 47, sbiod 48, sks-setenv 28, tous OK ; rejeu 21 OK et `step5_57` rouge comme avant. Le faux SEP
+  suit notre modèle : il prouve la logique, pas les réponses réelles. Code noyau compilé et relu, pas exécuté.
+- Coût prévu : 4 SAVE en plus du login, un refus compté puis remis à 0 par le match. 1er run = go d'Albert.

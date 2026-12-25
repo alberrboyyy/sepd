@@ -384,3 +384,78 @@ Relevé de l'agent du Mac, logs non relus par l'agent PC. Code 0, 17 pas sur 17.
 - DÉDUIT, pas prouvé : −6 = donnée fausse, −8 = règle non satisfaite, −19 = clé altérée. Les trois codes sont distincts.
 - **Pas prouvé : que la règle puisse être satisfaite.** Si 0x33 et 0x36 ne sont pas les bonnes valeurs, −8 sortirait aussi. Seul X2-C tranche :
   `od` `K_b` accepté après un vrai match, refusé après un doigt non enrôlé.
+
+## 14. X2-C codé (2026-12-25 ; jamais joué)
+
+Plan et raisons : `docs/x2c_match_context.md` §4 et §5. Niveau `allow_sks=37` (0 par défaut) : le niveau 34 jusqu'à la fin de la chaîne
+keybag, puis 24 pas fixes demandés un par un sur `/dev/sep_x2`. Il exige `match_variant=112`, `match_passes` d'au moins 8 et
+`scrd_acm_uid=0`.
+
+| pièce | fichier |
+|---|---|
+| plan, porte, jugement | `sep-proto/src/x2c_gate.rs` |
+| 0x06 de 0xa7 o | `sep-proto/src/sbio_gate.rs` : `with_match_handle`, `check_match_handle` |
+| VerifyPolicy biométrique | `sep-proto/src/scrd.rs` : `verify_policy_bio_cmd`, `parse_vp_bio_reply` |
+| pilote | `kmod/sep_native.rs`, fonctions `x2c_*` |
+| `sepd x2c` | `sepd/src/x2c.rs`, `sepd/src/main.rs` |
+| script | `pending/x2c_refkey.sh` |
+| faux SEP et tests | `sep-proto/tests/x2c.rs`, `sep-proto/tests/x2c_sep/`, `sepd/tests/x2c.rs` |
+
+**Les 24 pas, un essai chacun.** « n° » = ligne du §4.2 ; TYPE donné pour une chaîne de login qui finit à 7.
+
+| pas | n° | envoi | TYPE | attendu |
+|---|---|---|---|---|
+| 0, 1 | 1 | sbio 0x33, 0x36, uid 1000 | | 16 o, 32 o, non nuls |
+| 2, 3, 4 | 2a | `oc`, `oe`, `od` de `K_o` | 8, 9, 10 | acceptés |
+| 5, 6 | 2b | `oc`, `oe` de `K_b` | 11, 12 | acceptés |
+| 7 | 3a | scrd INIT, puis ContextCreate C1 | | handle non nul |
+| 8 | 3b | VerifyPolicy C1 | | satisfait 0 |
+| 9 | 3c | Externalize C1 | | info 0, longueur 0 |
+| 10 | 4 | passe 1, doigt non enregistré, 0x06 avec C1 | | refus, 2 SAVE |
+| 11 | 5a | VerifyPolicy C1 | | satisfait 0 |
+| 12 | 5b | `od` `K_b` avec C1 | 13 | refusé, PARAM −8 |
+| 13 | 5c | `od` `K_o` avec C1 | 14 | accepté |
+| 14 | 6 | passe 2, doigt enregistré, 0x06 avec C1 | | match uid 1000, 2 SAVE |
+| 15 | 7a | VerifyPolicy C1 | | satisfait 1, type 3, état 2, deux comparaisons |
+| 16 | 7b | `od` `K_b` avec C1 | 15 | accepté, clair égal |
+| 17, 18, 19 | 8a | ContextCreate C2, VerifyPolicy C2, Externalize C2 | | satisfait 0 |
+| 20 | 8b | `od` `K_b` avec C2 | 16 | refusé, PARAM −8 |
+| 21 | 8c | `od` `K_b` sans contexte | 17 | refusé, PARAM −8 |
+| 22, 23 | 9 | `od` `K_b` avec C1, `od` `K_o` | 18, 19 | acceptés |
+
+- **Passe.** `sepd` demande le pas, ce qui ouvre une fenêtre, joue la passe de service (`sbiod::serve::verify`), puis demande la fin.
+  Hors fenêtre, toute commande de match est refusée sans rien envoyer et sans arrêter le pilote. Une fenêtre admet un seul verdict et
+  4 images au plus ; aucun 0x23 ne part après 300 s.
+- **0x06.** `sbiod` donne la trame de service de 0x97 o. Le noyau la contrôle comme en service, pose les quatre différences, relit A8,
+  puis efface A8 à la réponse. Si le SEP refuse cette trame, seul le 0x0b de clôture part ensuite : ni 0x09, ni refus compté.
+- **scrd** : 9 mots, comptés dans la porte de X2-C. Celle de J38 et de X2-B garde son budget de 6.
+- **VerifyPolicy** : rien ne sort sauf satisfait, type, état et « égal / différent » pour `+0x28` et `+0x38`. « Différent » est noté sans
+  arrêter l'essai : c'est `od` qui tranche.
+- **SAVE** : comptés de l'ouverture à la fin de la fenêtre, après 2,5 s de silence sur 0x13. Exactement 2, tous acquittés. Hors passe,
+  guet de 2,5 s après chaque pas ; un SAVE y arrête l'essai, persisté et acquitté. Un SAVE entre l'ouverture de la fenêtre et le premier
+  0x23 est traité de même.
+- **Temps** : les 8 minutes partent de l'ouverture de la fenêtre de la passe 2, donc avant le match. Au-delà, aucun pas ne commence, et
+  un pas fini trop tard ne compte pas. Phase entière : aucun pas ne commence après 15 minutes.
+- **Compteur de refus** : `sepd x2c` refuse de démarrer s'il n'est pas à 0. La passe 1 le met à 1, le match le remet à 0. Un essai arrêté
+  entre les deux le laisse à 1 : il faut alors un déverrouillage réussi par le service habituel.
+- **HRLB** : rangé par le chemin de service. S'il n'a pas été rangé après une passe, l'essai s'arrête.
+- Codes : 0 réussi ; 10 piste morte (5b, 8b ou 8c accepté, même avec un clair faux ou un SAVE) ; 12 match réel et contexte satisfait, mais 7b
+  refusé, quel que soit le code ; 11 non concluant ; 1 arrêté avant envoi.
+- 5b, 8b ou 8c refusé avec un autre code que −8 : NON CONCLUANT, ce n'est pas le refus de la règle vu en X2-B.
+
+**Ce qui reste DÉDUIT ou INCONNU**
+
+| point | statut | si c'est faux |
+|---|---|---|
+| 0x06 de 0xa7 o accepté en natif | forme VUE sous macOS, jamais jouée ici | pas 10 : NON CONCLUANT, code GT noté |
+| matchFlags `0x89` | VU sous macOS ; bit 7 INCONNU | pas 10, ou un comportement de match différent |
+| un `0x06` avec handle donne aussi 2 SAVE par passe | DÉDUIT de la passe de service | pas 10 : NON CONCLUANT |
+| `UserIdentificationWithBiometrics` | nom DÉDUIT de la longueur 0x42 | pas 8 : NON CONCLUANT |
+| offsets de la réponse de 0xb0 o | `source: kext`, jamais lus dans une trace | pas 8, 11, 15 ou 18 : NON CONCLUANT |
+| `+0x28` = réponse du 0x33, `+0x38` = réponse du 0x36 | DÉDUIT | « différent » au pas 15 |
+| contexte non satisfait : info 0 et 0xb0 o aussi | DÉDUIT | pas 8 : NON CONCLUANT |
+| ContextCreate de C2 sans nouvel INIT, deux contextes vivants | jamais joué | pas 17 : NON CONCLUANT |
+| crédit valable 10 minutes | `source: kext` | pas 22 refusé : NON CONCLUANT |
+| le 0x0b après un 0x06 refusé | admis en service après une erreur au 0x07, jamais vu après le 0x06 | au pire le pilote s'arrête, reboot |
+
+Le module est compilé, les démons aussi ; tout le reste n'est essayé que contre un faux SEP, qui suit notre propre modèle.

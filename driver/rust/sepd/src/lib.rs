@@ -33,6 +33,7 @@ pub mod serve;
 pub mod stop;
 pub mod x2;
 pub mod x2b;
+pub mod x2c;
 
 use sep_proto::word::Word;
 use sep_proto::xart::*;

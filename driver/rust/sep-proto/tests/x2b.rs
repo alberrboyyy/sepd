@@ -281,14 +281,14 @@ fn module_level_lists() {
     let mut lists = 0;
     for l in code {
         if l.contains("| 35") {
-            assert!(l.contains("34 | 35 | 36"), "{l}");
+            assert!(l.contains("34 | 35 | 36 | 37"), "{l}");
             lists += 1;
         }
-        assert!(!l.contains("| 36") || l.contains("34 | 35 | 36"), "{l}");
-        assert!(!l.contains("param_allow_sks() == 36"), "{l}");
+        assert!(!(l.contains("| 36") || l.contains("| 37")) || l.contains("34 | 35 | 36 | 37"), "{l}");
+        assert!(!l.contains("param_allow_sks() == 36") && !l.contains("param_allow_sks() == 37"), "{l}");
     }
     assert_eq!(lists, 12);
-    for f in ["fn x2a_level() -> bool {\n        param_allow_sks() == SAVE_ACK_X2A_LEVEL", "fn x2b_level() -> bool {\n        param_allow_sks() == SAVE_ACK_X2B_LEVEL"] {
+    for f in ["fn x2a_level() -> bool {\n        param_allow_sks() == SAVE_ACK_X2A_LEVEL", "fn x2b_level() -> bool {\n        param_allow_sks() == SAVE_ACK_X2B_LEVEL", "fn x2c_level() -> bool {\n        param_allow_sks() == SAVE_ACK_X2C_LEVEL"] {
         assert!(src.contains(f));
     }
 }

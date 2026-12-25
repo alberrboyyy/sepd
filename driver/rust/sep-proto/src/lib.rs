@@ -36,6 +36,7 @@ pub mod sks_setenv;
 pub mod word;
 pub mod x2a_gate;
 pub mod x2b_gate;
+pub mod x2c_gate;
 pub mod xart;
 pub mod xart_responder;
 pub mod xart_gate;

@@ -231,6 +231,70 @@ pub fn parse_vp_reply(b: &[u8]) -> Option<VpReply> {
     Some(VpReply { satisfied: le32(b, 0), req_type: le32(b, 4), req_state: le32(b, 8), req_data_len: le32(b, 0x10) })
 }
 
+// --- X2-C (`docs/x2c_match_context.md` §2.4) : VerifyPolicy « UserIdentificationWithBiometrics » ------------------------
+// La commande a la forme J38 avec un autre nom ; 0x42 = longueur VUE sous macOS, le nom est DÉDUIT de cette longueur. La
+// réponse de 0xb0 o est VUE par sa longueur seulement : ses offsets viennent du kext et n'ont jamais été lus dans une trace.
+
+/// Politique biométrique sans paramètre, 32 caractères.
+pub const POLICY_BIOMETRICS: &[u8; 32] = b"UserIdentificationWithBiometrics";
+/// En-tête 8 + handle 16 + nom 32 + NUL + preflight u8 + u32 + nombre de paramètres u32 (0) = 0x42.
+pub const VP_BIO_CMD_LEN: usize = SCRD_CMD_LEN + CTX_CREATE_HANDLE_LEN + POLICY_BIOMETRICS.len() + 1 + 1 + 4 + 4;
+pub const VP_BIO_REPLY_LEN: usize = 0xb0;
+/// Longueur annoncée (`+0x10`) des données de l'exigence, qui vont de `+0x14` à la fin.
+pub const VP_BIO_DATA_LEN: u32 = 0x9c;
+/// Exigence de type 3 et état 2 : ce que rend un contexte crédité par un doigt.
+pub const VP_REQ_BIOMETRY: u32 = 3;
+pub const VP_REQ_SATISFIED: u32 = 2;
+/// X2-C : INIT, 2 ContextCreate, 4 VerifyPolicy, 2 ExternalizeContext. Pas un mot de plus.
+pub const SCRD_MAX_WORDS_X2C: u8 = 9;
+
+/// Cadre VerifyPolicy biométrique : preflight 0, usage maximal sans limite, 0 paramètre (comme J38).
+pub fn verify_policy_bio_cmd(handle: &[u8; CTX_CREATE_HANDLE_LEN]) -> [u8; VP_BIO_CMD_LEN] {
+    let mut f = [0u8; VP_BIO_CMD_LEN];
+    f[..4].copy_from_slice(&SCRD_MAGIC.to_le_bytes());
+    f[4..8].copy_from_slice(&[CAT_VERIFY_POLICY, CTX_CMD, CTX_SUBCMD, CTX_VERSION]);
+    f[8..24].copy_from_slice(handle);
+    let n = 24 + POLICY_BIOMETRICS.len();
+    f[24..n].copy_from_slice(POLICY_BIOMETRICS);
+    // f[n] = 0 : NUL ; f[n + 1] = 0 : preflight.
+    f[n + 2..n + 6].copy_from_slice(&VP_MAX_USAGE_ANY.to_le_bytes());
+    f
+}
+
+/// Tout ce qui sort d'une réponse de 0xb0 o. L'identité du gabarit (`+0x18`) n'est jamais lue, les deux valeurs de la base
+/// ne sont que comparées.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VpBioReply {
+    pub satisfied: bool,
+    pub req_type: u32,
+    pub req_state: u32,
+    /// `+0x28` (16 o) égal à la réponse du sbio 0x33.
+    pub catacomb_equal: bool,
+    /// `+0x38` (32 o) égal à la réponse du sbio 0x36.
+    pub db_equal: bool,
+}
+
+pub fn parse_vp_bio_reply(b: &[u8], catacomb: &[u8; 16], db_hash: &[u8; 32]) -> crate::Result<VpBioReply> {
+    if b.len() != VP_BIO_REPLY_LEN {
+        return Err(crate::Error::Unexpected("VerifyPolicy: reply is not 0xb0 bytes"));
+    }
+    if le32(b, 0x10) != VP_BIO_DATA_LEN {
+        return Err(crate::Error::Unexpected("VerifyPolicy: requirement data length is not 0x9c"));
+    }
+    let satisfied = match le32(b, 0) {
+        0 => false,
+        1 => true,
+        _ => return Err(crate::Error::Unexpected("VerifyPolicy: satisfied is neither 0 nor 1")),
+    };
+    Ok(VpBioReply {
+        satisfied,
+        req_type: le32(b, 4),
+        req_state: le32(b, 8),
+        catacomb_equal: b[0x28..0x38] == *catacomb,
+        db_equal: b[0x38..0x58] == *db_hash,
+    })
+}
+
 /// Les quatre opérations scrd que J38 ajoute, dans l'ordre macOS (trace ENR) : VP et EXT avant le 0x8c, puis VP et
 /// EXT après.
 pub const J38_OPS: usize = 4;
@@ -313,6 +377,10 @@ impl ScrdCtxGate {
     pub const fn closed_with_budget(budget: u8) -> Self {
         let b = if budget > SCRD_MAX_WORDS_J38 { SCRD_MAX_WORDS_J38 } else { budget };
         ScrdCtxGate { armed: false, word: Word::new(0, 0, 0, 0, 0), sent: 0, budget: b }
+    }
+    /// X2-C : même porte, budget fixe de `SCRD_MAX_WORDS_X2C` mots.
+    pub const fn closed_x2c() -> Self {
+        ScrdCtxGate { armed: false, word: Word::new(0, 0, 0, 0, 0), sent: 0, budget: SCRD_MAX_WORDS_X2C }
     }
     /// Arms the gate for exactly `word` (must be on EP 0x0a, else it will never admit). No effect once the budget of
     /// `SCRD_MAX_WORDS` is spent (fail-closed).
@@ -507,5 +575,41 @@ mod tests {
         let mut g2 = ScrdCtxGate::closed();
         g2.arm(Word::new(0x12, 0x03, 0x08, 0, 0));
         assert!(!g2.admit(&Word::new(0x12, 0x03, 0x08, 0, 0)));
+    }
+
+    #[test]
+    fn x2c_biometric_policy_frame_reply_and_budget() {
+        assert_eq!((VP_BIO_CMD_LEN, VP_BIO_REPLY_LEN), (0x42, 0xb0));
+        let f = verify_policy_bio_cmd(&[0x5a; 16]);
+        assert_eq!(f[..8], [0x44, 0x52, 0x43, 0x53, 3, 0, 0, 1]);
+        assert!(f[8..24] == [0x5a; 16] && &f[24..56] == b"UserIdentificationWithBiometrics" && f[56..58] == [0, 0]);
+        assert!(f[58..62] == [0xff; 4] && f[62..] == [0; 4]);
+        let mut r = [0u8; VP_BIO_REPLY_LEN];
+        (r[0], r[4], r[8], r[0x10]) = (1, 3, 2, 0x9c);
+        r[0x28..0x38].fill(0xc1);
+        r[0x38..0x58].fill(0xd2);
+        let ok = VpBioReply { satisfied: true, req_type: 3, req_state: 2, catacomb_equal: true, db_equal: true };
+        assert_eq!(parse_vp_bio_reply(&r, &[0xc1; 16], &[0xd2; 32]), Ok(ok));
+        // Chaque octet compte dans les comparaisons ; le reste, gabarit compris, ne change rien.
+        for i in 0x14..VP_BIO_REPLY_LEN {
+            let mut x = r;
+            x[i] ^= 1;
+            let want = VpBioReply { catacomb_equal: !(0x28..0x38).contains(&i), db_equal: !(0x38..0x58).contains(&i), ..ok };
+            assert_eq!(parse_vp_bio_reply(&x, &[0xc1; 16], &[0xd2; 32]), Ok(want), "{i:#x}");
+        }
+        for (i, v) in [(0, 2), (1, 1), (0x10, 0x9b), (0x11, 1)] {
+            let mut x = r;
+            x[i] = v;
+            assert!(parse_vp_bio_reply(&x, &[0xc1; 16], &[0xd2; 32]).is_err());
+        }
+        assert!(parse_vp_bio_reply(&r[..0xaf], &[0xc1; 16], &[0xd2; 32]).is_err());
+        let mut g = ScrdCtxGate::closed_x2c();
+        let w = scrd_word(TAG_CMD_MACOS, VP_BIO_CMD_LEN);
+        for _ in 0..9 {
+            g.arm(w);
+            assert!(g.admit(&w) && !g.admit(&w));
+        }
+        g.arm(w);
+        assert!(!g.admit(&w), "pas de 10e mot");
     }
 }
