@@ -91,7 +91,7 @@ controle_image() {   # controle_image LISTE
     if grep -qE '(^|/)etc/crypttab$' <<<"$l"; then fail "$1 : l'image contient un crypttab, qui peut désigner un fichier de clé"; fi
     if grep -q 'cryptkey' <<<"$l"; then fail "$1 contient un fichier de clé"; fi
     grep -q 'systemd-cryptsetup$' <<<"$l" || fail "$1 sans systemd-cryptsetup"
-    for f in usr/bin/keyctl usr/bin/cut usr/bin/date usr/lib/essai-phrase.sh usr/lib/systemd/system/initrd.target.wants/essai-phrase.service; do
+    for f in usr/bin/{sh,mkdir,cat,ln,keyctl,cut,date} usr/lib/essai-phrase.sh usr/lib/systemd/system/initrd.target.wants/essai-phrase.service; do
         grep -qxE "\.?/?$f" <<<"$l" || fail "$1 sans $f (sonde)"
     done
     grep -q 'systemd-ask-password' <<<"$l" || fail "$1 sans systemd-ask-password"
@@ -124,11 +124,13 @@ S
 Description=essai : phrase LUKS presente ou absente du trousseau
 DefaultDependencies=no
 After=systemd-cryptsetup@cryptroot.service
-Before=initrd-switch-root.target
+# initrd-cleanup lance « isolate », qui arrêterait une sonde encore en cours : passer avant lui
+Before=initrd-cleanup.service initrd-switch-root.target
 [Service]
 Type=oneshot
 KeyringMode=shared
 TimeoutStartSec=5
+TimeoutStopSec=2
 ExecStart=/bin/sh /usr/lib/essai-phrase.sh initramfs
 S
     cat > "$1/install/essai-phrase" <<S
@@ -227,7 +229,7 @@ modules "$W/actuelle.l" > "$W/actuelle.m"; modules "$W/essai.l" > "$W/essai.m"
 MANQUE=$(comm -23 "$W/actuelle.m" "$W/essai.m")
 [ -z "$MANQUE" ] || fail "modules absents de l'image d'essai : $MANQUE"
 controle_clavier "$W/essai.l"
-ECARTS=$(comm -3 "$W/actuelle.l" "$W/essai.l" | grep -vE 'cryptkey|vconsole|keymaps|kbd|loadkeys|setfont|consolefonts' || true)
+ECARTS=$(comm -3 "$W/actuelle.l" "$W/essai.l" | grep -vE 'cryptkey|vconsole|keymaps|kbd|loadkeys|setfont|consolefonts|essai-phrase|usr/bin/(keyctl|cut|date)$|libkeyutils' || true)
 if [ -n "$ECARTS" ]; then echo "autres écarts (à gauche : image actuelle seule ; décalé : essai seul), $(wc -l <<<"$ECARTS") lignes :"; head -40 <<<"$ECARTS"; fi
 echo "--- entrée qui va être ajoutée au menu ---"; printf '%s\n' "$E"; echo "---"
 REP=""; read -r -p "Taper OUI pour l'ajouter (autre chose = abandon, rien n'est modifié) : " REP || true
