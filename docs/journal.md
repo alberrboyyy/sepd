@@ -5650,3 +5650,10 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - Correction du §9 : un SAVE xART pendant l'essai est persisté puis acquitté, l'essai s'arrête et devient NON CONCLUANT.
 - Le sha256 des binaires reste « À REMPLIR » dans le script. 1er run = go d'Albert, pour « creer » puis pour « relire ».
 - Ces binaires contiennent aussi le code J44, jamais joué : `pending/j44_serve.sh ancien` d'abord évite deux nouveautés à la fois.
+
+## 2026-12-25 — J44 « ancien » joué par Albert : réussi (relevé de l'agent du Mac, logs non relus par l'agent PC)
+- 1er run du code J44, enrôlement J42a inchangé : init OK en 4471 ms, chaîne keybag 5/5 acceptées, lockState 0x0228, 2 matchs sur 2 avec
+  le doigt enrôlé, uid 1000. Doigt non enrôlé : non essayé.
+- Message du noyau « requêtes portant le passcode effacées de la mémoire du pilote » présent.
+- 7 SAVE écrits, rang 365 → 372. Arrêt propre sur SIGTERM, contrôle final « files == journal », génération 372, 12 fichiers. Ni Halt ni panic.
+- L'enrôlement J44 et `j44_serve.sh nouveau` restent jamais joués. X2-A : prérequis levé, go d'Albert encore nécessaire pour chaque mode.
