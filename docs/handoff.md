@@ -1,4 +1,35 @@
-# ▶️ COMMENCE ICI — 2026-12-21 (soir) — 🎯 ENRÔLEMENT 100 % NATIF ; passage du dev sur le PC
+# ▶️ COMMENCE ICI — 2026-12-26 — RETOUR DU DEV SUR LE MAC (ALARM), en local
+
+**Tout se fait maintenant dans une seule session, sur le Mac.** Le PC est éteint : plus de session du PC à consulter, plus
+de `scp`, plus de sha à attendre. Cette session code, compile, teste, tient le journal et prépare les runs.
+
+## Où on en est
+- **X2 (clé du SEP pour KeePass)** : X2-A réussi (`creer`, `relire` après reboot), X2-B joué (trois refus sans doigt, tous
+  les témoins bons). **X2-C joué deux fois le 2026-12-26, non concluant** : run 1 sans doigt posé à temps ; run 2 arrêté à la
+  pose 1, le doigt annoncé NON enregistré a été reconnu (match uid 1000). Cause non établie.
+- **Question ouverte pour Albert : quel doigt a servi à la pose 1 du run 2 ?**
+  - Doigt enregistré, posé par erreur : reboot, go d'Albert, puis `pending/x2c_refkey.sh` (affichage corrigé, mêmes
+    binaires `~/kbuild/x2c`). Pose 1 = un doigt de l'autre main, nommé avant de lancer. Un second match à la pose 1 =
+    arrêt, pas de quatrième run.
+  - Autre doigt, ou pas sûr : ne pas relancer X2-C. Après reboot et go, avec le service habituel : ce même doigt
+    (attendu : refus, compteur 1), puis le doigt enregistré (attendu : match, compteur 0) ; lire les lignes du 0x09.
+- **`sepd.service` est DÉSACTIVÉ** pour ces essais. À la fin : `sudo systemctl enable sepd.service`, puis reboot.
+- **Phrase LUKS** : sonde de l'initramfs jouée ; la phrase est présente dans l'initramfs et expirée côté système après le
+  saut d'horloge, donc la lire et dériver avant. Suite en attente de X2-C. J44 enrôlement : en pause.
+
+## Compiler et tester sur le Mac
+- Module : `LOCALVERSION= KDIR=~/kbuild/src/linux-asahi-7.3.7 driver/rust/build.sh`. Vérifié le 2026-12-26 sur les sources
+  fusionnées. Démons : `cargo build --release --locked` dans `driver/rust/{sepd,sks-setenv}`.
+- `tools/cross_build.sh` est fait pour le PC x86. Un binaire refait ici aura un autre sha : le reporter dans le script
+  `pending/` concerné. Les binaires déjà livrés (`~/kbuild/j44`, `x2a`, `x2b`, `x2c`) restent valables tels quels.
+- `cargo test` le 2026-12-26 : `sepd` et `sks-setenv` passent ; `sep-proto` a **un échec**,
+  `step5_57_commands_on_all_captures` (23 captures sur 27 commencent par la séquence attendue). Cause non cherchée ;
+  `cross_build.sh` ne lance pas les tests de `sep-proto`.
+- Fichiers repris du PC, hors dépôt : `~/pc-rapatrie/` (à garder tant qu'Albert ne dit pas de trier).
+
+---
+
+# (bloc du 2026-12-21, conservé) — 🎯 ENRÔLEMENT 100 % NATIF ; passage du dev sur le PC
 
 ## Où on en est (tout est VU sur matériel, journal 2026-12-20/21)
 - **Service Touch ID (mk30/mk31)** : `pending/mk30_serve_go.sh` → `sepd serve` (socket /run/sepd/sock), `sepctl verify`,

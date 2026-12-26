@@ -1,13 +1,12 @@
 # File d'attente du Mac
 
-Tout ce qui attend le Mac, dans l'ordre. Le dev avance sur le PC et remplit cette file ; Albert la dépile sur le Mac.
+Tout ce qui attend le Mac, dans l'ordre. Depuis le 2026-12-26, le dev se fait aussi sur le Mac ; Albert dépile la file.
 Une ligne n'entre en « prêt » que si le script existe, que son `--selftest` passe et que l'échec est prévu.
 
 Règles de la file :
 - Un seul run qui touche le SEP par démarrage : **reboot entre deux lignes marquées SEP**.
-- Avant de commencer : `git pull --rebase` dans le dépôt du Mac.
 - Une ligne échoue : on s'arrête là, on garde le dossier `logs/` du run, on ne passe pas à la suivante si elle en dépend.
-- Résultat : coller la sortie dans la session du PC. L'agent met à jour cette table et `docs/journal.md`.
+- Résultat : l'agent lit le dossier `logs/` du run, puis met à jour cette table et `docs/journal.md`.
 - 1er run d'un script neuf = go d'Albert ; doigt et reboot = Albert.
 
 | n° | quoi | SEP | doigt | dépend de | état |
