@@ -1,7 +1,7 @@
 # passcode_reel_plan.md — remplacer le passcode de test du keybag natif
 
 2026-12-21 — conception, hors matériel. Rien n'est `vérifié` par ce document.
-**2026-12-23 : codé sous le nom J44 (commit 9401a1d, binaires `~/kbuild/j44`), jamais joué sur le Mac.** Écarts avec le plan et
+**2026-12-23 : codé sous le nom J44 (commit 9401a1d, binaires `~/kbuild/j44`). `j44_serve.sh ancien` réussi sur le Mac le 2026-12-25 ; enrôlement J44 jamais joué.** Écarts avec le plan et
 ordre des essais : §7, qui remplace le §4.
 Légende : **VU** (lu dans le code, un log ou un doc du dépôt), **PUBLIC** (page de manuel ou source publique citée),
 **DÉDUIT**, **JAMAIS TESTÉ**, **INCONNU ICI** (dépend du Mac).

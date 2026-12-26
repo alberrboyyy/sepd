@@ -5644,3 +5644,67 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
   5,61 s. Cause probable, pas prouvée. Conception : `docs/passcode_reel_plan.md` §8.
 - `pending/luks_phrase_initramfs.sh` : sonde placée avant `initrd-cleanup.service`, sinon `isolate` pouvait la couper. Image x86
   construite et contrôlée sur le PC ; démarrage réel et partie root non testés avec cette version.
+
+## 2026-12-25 — X2-A codé hors matériel, jamais joué (agent PC)
+- Niveau noyau neuf `allow_sks=35`, `/dev/sep_x2`, `sepd x2a creer|relire`, `pending/x2a_refkey.sh`. Description : `docs/x2_refkey_protocol.md` §11.
+- Correction du §9 : un SAVE xART pendant l'essai est persisté puis acquitté, l'essai s'arrête et devient NON CONCLUANT.
+- Le sha256 des binaires reste « À REMPLIR » dans le script. 1er run = go d'Albert, pour « creer » puis pour « relire ».
+- Ces binaires contiennent aussi le code J44, jamais joué : `pending/j44_serve.sh ancien` d'abord évite deux nouveautés à la fois.
+
+## 2026-12-25 — J44 « ancien » joué par Albert : réussi (relevé de l'agent du Mac, logs non relus par l'agent PC)
+- 1er run du code J44, enrôlement J42a inchangé : init OK en 4471 ms, chaîne keybag 5/5 acceptées, lockState 0x0228, 2 matchs sur 2 avec
+  le doigt enrôlé, uid 1000. Doigt non enrôlé : non essayé.
+- Message du noyau « requêtes portant le passcode effacées de la mémoire du pilote » présent.
+- 7 SAVE écrits, rang 365 → 372. Arrêt propre sur SIGTERM, contrôle final « files == journal », génération 372, 12 fichiers. Ni Halt ni panic.
+- L'enrôlement J44 et `j44_serve.sh nouveau` restent jamais joués. X2-A : prérequis levé, go d'Albert encore nécessaire pour chaque mode.
+
+## 2026-12-25 — X2-A « creer » joué par Albert : réussi (relevé de l'agent du Mac, logs non relus par l'agent PC)
+- 1re clé créée dans le SEP depuis Linux, règle ouverte, sans doigt, handle −1000 : `oc` acceptée (PARAM 0, 205 o, environ 4 ms), `oe`
+  acceptée (122 o, 5 ms), `od` acceptée (3 ms), sans `ag` ni `acmh`. L'`ag` que macOS envoie n'est donc pas exigé pour cette clé.
+- Vérifié dans le code : pour `od`, `Accepted` veut dire clair égal à la donnée de test ; un autre clair donnerait `ClearDiffers`.
+- 3 SAVE au login, rang 372 → 375, aucun pendant la phase X2. Code 0, « files == journal », ni Halt ni panic.
+- Non prouvé : la clé survit-elle à un reboot (`relire`) ; une règle biométrique est-elle acceptée et respectée (X2-B, X2-C).
+
+## 2026-12-25 — X2-A « relire » joué par Albert : réussi, X2-A complet (relevé de l'agent du Mac, logs non relus par l'agent PC)
+- Après un reboot, `od` seul sur la clé et la donnée gardées sur disque : acceptée, PARAM 0, clair égal à la donnée de test, environ 4 ms.
+  La clé enveloppée par le SEP survit donc au redémarrage. Un seul essai de chaque mode.
+- 3 SAVE au login, rang 375 → 378, aucun pendant la phase X2. Code 0, « files == journal », ni Halt ni panic.
+- Prochain : X2-B, règle biométrique, codage en cours hors matériel. Rien ne dit encore que le SEP accepte ou respecte cette règle.
+
+## 2026-12-25 — X2-B codé hors matériel, jamais joué (agent PC)
+- Niveau noyau neuf `allow_sks=36`, `sepd x2b`, `pending/x2b_refkey.sh` : 17 pas fixes, trames bâties par le noyau, arrêt au premier
+  résultat inattendu. Description et points DÉDUITS : `docs/x2_refkey_protocol.md` §12.
+- Tests : sep-proto 170 + 10, sepd 41, sbiod 48, sks-setenv 28, tous OK ; rejeu 21 OK et `step5_57` rouge comme avant. Le code du noyau
+  est compilé et relu, pas exécuté.
+- Lu dans le log de l'enrôlement du 2026-12-21 : 3 SAVE après le 0x7c, aucun entre le 0x8c et la finalisation. Un SAVE au pas 11 reste possible.
+- X2-B peut tuer la piste KeePass, pas la valider. 1er run = go d'Albert.
+
+## 2026-12-25 — X2-B joué par Albert : trois refus attendus, tous les témoins (relevé de l'agent du Mac, logs non relus par l'agent PC)
+- 17 pas sur 17, code 0. Clé à règle `cbio` créée et chiffrante ; `od` refusé sans contexte (−8), avec contexte passcode (−8), avec règle
+  réécrite (−19). Donnée abîmée : −6. Table : `docs/x2_refkey_protocol.md` §13.
+- 3 SAVE au login, rang 378 → 381, aucun pendant l'essai ni après le 0x8c. « files == journal », ni Halt ni panic.
+- La piste KeePass reste ouverte, pas validée : la règle est peut-être impossible à satisfaire. Prochain : X2-C, contexte crédité par un match.
+
+## 2026-12-25 — X2-C : étude hors ligne du lien entre match et contexte (agent PC)
+- `docs/x2c_match_context.md`. VU à l'enrôlement, par égalité : les 16 o à +0x97 du `0x06` de 0xa7 o sont le handle du contexte ACM.
+  DÉDUIT au déverrouillage : `matchFlags` 0x89, et le SEP crédite lui-même ce contexte au verdict positif.
+- JAMAIS VU dans une trace : un `od` avec un contexte crédité par un doigt. X2-C serait la première observation.
+- Ordre retenu : doigt non enrôlé, puis doigt enrôlé sur le même contexte, puis contexte neuf sans match. 2 SAVE attendus par passe.
+- Codage hors matériel lancé. Trame jamais jouée en natif : 1er run = go d'Albert.
+
+## 2026-12-25 — X2-C codé hors matériel, jamais joué (agent PC)
+- Niveau noyau neuf `allow_sks=37`, `sepd x2c`, `pending/x2c_refkey.sh` : 24 pas fixes, deux poses de doigt, handle du contexte posé dans le
+  `0x06` par le noyau. Description et points DÉDUITS : `docs/x2_refkey_protocol.md` §14.
+- Tests : sep-proto 171 + 10 + 10, sepd 47, sbiod 48, sks-setenv 28, tous OK ; rejeu 21 OK et `step5_57` rouge comme avant. Le faux SEP
+  suit notre modèle : il prouve la logique, pas les réponses réelles. Code noyau compilé et relu, pas exécuté.
+- Coût prévu : 4 SAVE en plus du login, un refus compté puis remis à 0 par le match. 1er run = go d'Albert.
+
+## 2026-12-26 — X2-C joué deux fois par Albert : NON CONCLUANT, arrêt à la pose 1 (relevé de l'agent du Mac, logs non relus par l'agent PC)
+- Logs sur le Mac : `20261226-001907_x2c`, `20261226-003028_x2c`. Code 11 les deux fois ; le pas 16, la vraie question, n'a pas été posé.
+- Run 1 : pas 0 à 9 bons, aucun doigt vu à temps. Rang 381 → 384.
+- Run 2 : pas 0 à 9 bons ; pas 10 = match uid 1000 alors qu'un doigt non enregistré était demandé, arrêt voulu. Rang 384 → 389.
+- VU, 1re fois en natif : `0x06` de 0xa7 o avec matchFlags `0x89` et handle C1 accepté, 2 SAVE dans la fenêtre, acquittés ; lockState
+  0x0228 → 0x0208. Compteur de refus 0, « files == journal ».
+- CAUSE DU MATCH INCONNUE. (a) Doigt enregistré posé par erreur. (b) Fausse acceptation liée à `0x89` ou au handle, seules différences
+  avec la trame de service. Repère : le 2026-12-21, avec cet enrôlement et la trame de service, un doigt non enregistré a été refusé (n = 1).
+- Affichage du script corrigé : l'écran mêlait les consignes du service, « POSEZ / REPOSEZ », à celles de l'essai. Binaires inchangés.

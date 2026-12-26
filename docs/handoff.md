@@ -21,7 +21,7 @@
   **sudo borné INSTALLÉ (22/12 00:28)** : doigt et repli au mot de passe vus. Retour arrière : `--sudo-undo`.
   **Arrêt au reboot et réveils VUS (24/12)** ; une coupure brutale en entrée de veille le 23/12, cause inconnue, issue n° 3.
   PROCHAIN : `docs/file_attente_mac.md`, J44 (lignes 7 à 10), puis polkit.
-  **J44 PRÉPARÉ, jamais joué (23/12)** : passcode tiré au hasard par `sepd enroll`, binaires `~/kbuild/j44` sur le PC,
+  **J44 : `j44_serve.sh ancien` RÉUSSI le 25/12, enrôlement J44 jamais joué** : passcode tiré au hasard par `sepd enroll`, binaires `~/kbuild/j44` sur le PC,
   `docs/passcode_reel_plan.md` §7. Chaque premier run = go d'Albert.
   Binaires ~/kbuild/j42 : .ko 34903dd5, sepd 7cb67cba.
   ⚠️ J42a scelle notre catacombe système : retour à mk30/uid 501 = DFU (accepté par Albert, bascule uid 1000).

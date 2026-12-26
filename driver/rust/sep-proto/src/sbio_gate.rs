@@ -1194,6 +1194,52 @@ pub fn check_match_params_exact(b: &[u8], uid: u32, v: &MatchVariant) -> Result<
     Ok(())
 }
 
+// --- X2-C (allow_sks=37) : le 0x06 qui nomme un contexte ACM, `docs/x2c_match_context.md` §1.4 --------------------------
+// Forme VUE sous macOS (déverrouillage), JAMAIS JOUÉE en natif. Bâtie par le noyau seul, à partir de la trame de service déjà
+// admise par `check_match_v` : l'espace utilisateur ne peut pas la demander, toutes les portes ci-dessus la refusent.
+
+pub const MATCH_PARAMS_HANDLE_LEN: usize = MATCH_PARAMS_LEN + MATCH_HANDLE_BLOCK_LEN;
+/// `+0x93` et taille du bloc `+0x97`.
+pub const MATCH_HANDLE_BLOCK_LEN: usize = 16;
+/// matchFlags VU au déverrouillage. Bit 0 ForUnlock, bit 3 ForCredentialSet, bit 7 INCONNU : ne pas simplifier.
+pub const MATCH_FLAGS_WITH_HANDLE: u32 = 0x89;
+
+/// Trame de service `service` (0x97 o, uid 1000, aucune variante) avec les quatre différences du §1.4.
+pub fn with_match_handle(service: &[u8], h: &[u8; MATCH_HANDLE_BLOCK_LEN]) -> Result<[u8; MATCH_PARAMS_HANDLE_LEN]> {
+    check_match_params_exact(service, J36_ENROLL_UID, &MatchVariant::default())?;
+    if *h == [0; MATCH_HANDLE_BLOCK_LEN] {
+        return Err(Error::Unexpected("match 0x06: no context handle"));
+    }
+    let mut b = [0u8; MATCH_PARAMS_HANDLE_LEN];
+    b[..MATCH_PARAMS_LEN].copy_from_slice(service);
+    b[MATCH_FLAGS_OFF..MATCH_FLAGS_OFF + 4].copy_from_slice(&MATCH_FLAGS_WITH_HANDLE.to_le_bytes());
+    b[MATCH_ACM_LEN_OFF..MATCH_PARAMS_LEN].copy_from_slice(&(MATCH_HANDLE_BLOCK_LEN as u32).to_le_bytes());
+    b[MATCH_PARAMS_LEN..].copy_from_slice(h);
+    Ok(b)
+}
+
+/// Contrôle de la copie relue dans A8 : les quatre différences à leur place, la trame de service partout ailleurs.
+pub fn check_match_handle(b: &[u8], service: &[u8], h: &[u8; MATCH_HANDLE_BLOCK_LEN]) -> Result<()> {
+    if b.len() != MATCH_PARAMS_HANDLE_LEN || service.len() != MATCH_PARAMS_LEN {
+        return Err(Error::Unexpected("match 0x06 with a handle: length"));
+    }
+    let same = b[MATCH_FLAGS_OFF + 4..MATCH_ACM_LEN_OFF] == service[MATCH_FLAGS_OFF + 4..MATCH_ACM_LEN_OFF];
+    let four = b[..4] == [0x89, 0, 0, 0] && b[MATCH_ACM_LEN_OFF..MATCH_PARAMS_LEN] == [0x10, 0, 0, 0] && b[MATCH_PARAMS_LEN..] == *h;
+    if !same || !four {
+        return Err(Error::Unexpected("match 0x06 with a handle: not the expected form"));
+    }
+    Ok(())
+}
+
+/// gt_packet du 0x06 de 0xa7 o. À part de `build_packet`, dont la borne `MAX_CMD` reste 0x97 pour tout le reste.
+pub fn match_handle_packet(b: &[u8; MATCH_PARAMS_HANDLE_LEN]) -> [u8; OOL_HDR + MATCH_PARAMS_HANDLE_LEN] {
+    let mut out = [0u8; OOL_HDR + MATCH_PARAMS_HANDLE_LEN];
+    let len = b.len() as u32;
+    out[..OOL_HDR].copy_from_slice(&OolHeader { valid: 1, total: len, offset: 0, ty: u32::from(OP_IMG_PARAMS), len }.to_bytes());
+    out[OOL_HDR..].copy_from_slice(b);
+    out
+}
+
 /// Porte d'une commande de la passe (allow_sks=25). Comme `check_match`, avec : 0x06 contrôlé par
 /// `check_match_params_exact`, et si `v.skip_28` le rang du 0x28 est SAUTÉ (le 0x28 n'est alors plus admis du tout).
 pub fn check_match_v(next: usize, op: u8, payload: &[u8], uid: u32, v: &MatchVariant) -> Result<&'static Step> {
@@ -1724,6 +1770,29 @@ pub const J42A_FINALIZE: [(u8, FinArg); 13] = [
     (OP_CATACOMB_SAVED, FinArg::CatSystem),
     (OP_SAVE_BIOLOCKOUT, FinArg::Empty),
 ];
+
+/// X2-B (`docs/x2_refkey_protocol.md` §12, allow_sks=36) : les deux lectures de l'uid 1000 qui donnent les valeurs de la règle
+/// `cbio`. Bornes larges : la longueur exacte (16 puis 32 o) est jugée par `x2b_gate`, sans arrêter le pilote.
+pub static X2B_QUERIES: [Step; 2] = [
+    step(OP_FIN_QUERY_33, "x2bQuery33(uid)", 4, None, (0, MAX_REPLY)),
+    step(OP_FIN_QUERY_36, "x2bQuery36(uid)", 4, None, (0, MAX_REPLY)),
+];
+
+/// Porte à deux pas de X2-B : 0x33 (`rank` 0) puis 0x36 (`rank` 1), charge = uid 1000 exact. Rien d'autre.
+pub fn check_x2b_query(rank: usize, op: u8, payload: &[u8]) -> Result<&'static Step> {
+    let s = X2B_QUERIES.get(rank).ok_or(Error::Unexpected("X2-B query: both already sent"))?;
+    if op != s.op {
+        return Err(Error::Unexpected("X2-B query: opcode not expected at this rank"));
+    }
+    if payload != J36_ENROLL_UID.to_le_bytes() {
+        return Err(Error::Unexpected("X2-B query: payload is not uid 1000"));
+    }
+    Ok(s)
+}
+
+pub fn is_x2b_query(step: &'static Step) -> bool {
+    X2B_QUERIES.iter().any(|s| core::ptr::eq(s, step))
+}
 
 /// Les pas relayés (bornes de réponse larges : seules les réponses 0x6c / 0x70 sont contrôlées, par `on_reply`).
 pub static J42A_STEPS: [Step; 13] = [
@@ -2933,5 +3002,23 @@ mod tests {
         let mut g = J41Gate::new(1000);
         j41_capture(&mut g, 1, true, Some(j42a_complete_info(1000)));
         assert_eq!(g.phase, J41Phase::Match);
+    }
+
+    #[test]
+    fn x2b_two_queries_only() {
+        let uid = 1000u32.to_le_bytes();
+        for (rank, op) in [(0, 0x33), (1, 0x36)] {
+            let s = check_x2b_query(rank, op, &uid).unwrap();
+            assert!(s.op == op && is_x2b_query(s) && !s.frag_in && s.reply_min == 0);
+            assert!(!is_j42a_step(s) && !is_match_step(s) && !is_j41_step(s) && !is_tail_step(s));
+            for other in 0..=255u8 {
+                assert_eq!(check_x2b_query(rank, other, &uid).is_ok(), other == op, "{other:#x}");
+            }
+            for p in [&[][..], &501u32.to_le_bytes(), &uid[..3], &[0xe8, 3, 0, 0, 0]] {
+                assert!(check_x2b_query(rank, op, p).is_err());
+            }
+        }
+        assert!(check_x2b_query(2, 0x33, &uid).is_err());
+        assert!(!J42A_STEPS.iter().any(is_x2b_query) && !RELAY_SEQUENCE.iter().any(is_x2b_query));
     }
 }

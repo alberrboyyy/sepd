@@ -253,4 +253,4 @@ Réponses d'Albert (2026-12-21) : (1) bascule complète vers l'uid natif 1000 ; 
 `/etc/sepd/passcode` (root 0600) ; le vrai passcode (dérivé de la phrase LUKS) viendra plus tard ; (3) pas de mk30 de
 contrôle (sans objet après la bascule) ; intégration dans `sepd` (`sepd enroll`, `sepd serve`).
 
-**J44 (2026-12-23, codé, jamais joué)** : le secret et le MANIFEST changent pour l'enrôlement ; `docs/passcode_reel_plan.md` §7 fait foi.
+**J44 (2026-12-23, codé ; service avec l'ancien enrôlement joué le 2026-12-25, enrôlement J44 jamais joué)** : le secret et le MANIFEST changent pour l'enrôlement ; `docs/passcode_reel_plan.md` §7 fait foi.
