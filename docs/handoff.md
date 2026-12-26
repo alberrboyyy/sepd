@@ -25,7 +25,8 @@ de `scp`, plus de sha à attendre. Cette session code, compile, teste, tient le 
 - `cargo test` le 2026-12-26 : `sepd` et `sks-setenv` passent ; `sep-proto` a **un échec**,
   `step5_57_commands_on_all_captures` (23 captures sur 27 commencent par la séquence attendue). Cause non cherchée ;
   `cross_build.sh` ne lance pas les tests de `sep-proto`.
-- Fichiers repris du PC, hors dépôt : `~/pc-rapatrie/` (à garder tant qu'Albert ne dit pas de trier).
+- Restent sur le PC, qu'Albert peut rallumer au besoin : `~/Desktop/sep-touchid-hors-git` (dont `macos/`, pour le reverse),
+  `~/kbuild` (sources, builds), `~/alarm-recovery` et `~/mac-dfu` (filet DFU). Ne pas les recopier sur le Mac.
 
 ---
 
