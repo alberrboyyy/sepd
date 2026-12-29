@@ -23,7 +23,9 @@
 //!     same start, then the 17 steps of `x2b.rs`; writes no file. Exit code: 0 the three `od` refused with every witness (does
 //!     NOT validate the track), 10 dead track, 11 proves nothing, 1 stopped before sending.
 //!   sepd x2c --store DIR --calib FILE [--enroll DIR] [--passcode FILE]   (X2-C, kernel allow_sks=37, FINGER, twice)
-//!     same start, then the 24 steps of `x2c.rs`, two of them being match passes: first a finger that is NOT enrolled, then the
+//!   sepd x2d creer|relire (same options)   (X2-D, kernel allow_sks=37 x2d_mode=1|2): the key of X2-C kept in /var/lib/sepd-x2d,
+//!     opened by the FINGER after a reboot
+//!     x2c: same start, then the 24 steps of `x2c.rs`, two of them being match passes: first a finger that is NOT enrolled, then the
 //!     enrolled one. Refuses to start unless the refusal counter is 0. Exit code: 0 success, 10 dead track, 12 real match but
 //!     the key stays refused, 11 proves nothing, 1 stopped before sending.
 //!   sepd reset-failures DIR   grants ONE attempt after 3 consecutive refusals (refused at 4), next start of serve
@@ -37,6 +39,7 @@
 //!   sepd store verify DIR     files == journal ? exit 0 : exit 1 (read only)
 use sep_proto::xart::op_name;
 use sep_proto::xart_gate::{RecHdr, REC_MAX};
+use sep_proto::x2c_gate::X2cMode;
 use sepd::{enroll, epoch, parse_uuid, stop, x2, x2b, x2c, Daemon, Store, DEFAULT_DEV, DEFAULT_STORE, DEFAULT_UUID_FILE};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
@@ -148,28 +151,39 @@ fn main() {
         store_cmd(&all[1..]);
     }
     if all.first().map(String::as_str) == Some("serve") {
-        serve_cmd(&all[1..], None, false, false);
+        serve_cmd(&all[1..], None, false, None);
     }
     if all.first().map(String::as_str) == Some("x2a") {
         let Some(mode) = all.get(1).and_then(|m| x2::Mode::parse(m)) else {
             eprintln!("usage: sepd x2a creer|relire --store DIR --calib FILE [--enroll DIR] [--passcode FILE]");
             exit(64)
         };
-        serve_cmd(&all[2..], Some(mode), false, false);
+        serve_cmd(&all[2..], Some(mode), false, None);
     }
     if all.first().map(String::as_str) == Some("x2b") {
         if all.len() == 1 {
             eprintln!("usage: sepd x2b --store DIR --calib FILE [--enroll DIR] [--passcode FILE]");
             exit(64)
         }
-        serve_cmd(&all[1..], None, true, false);
+        serve_cmd(&all[1..], None, true, None);
     }
     if all.first().map(String::as_str) == Some("x2c") {
         if all.len() == 1 {
             eprintln!("usage: sepd x2c --store DIR --calib FILE [--enroll DIR] [--passcode FILE]");
             exit(64)
         }
-        serve_cmd(&all[1..], None, false, true);
+        serve_cmd(&all[1..], None, false, Some(X2cMode::Session));
+    }
+    if all.first().map(String::as_str) == Some("x2d") {
+        let mode = match all.get(1).map(String::as_str) {
+            Some("creer") => X2cMode::Create,
+            Some("relire") => X2cMode::Reopen,
+            _ => {
+                eprintln!("usage: sepd x2d creer|relire --store DIR --calib FILE [--enroll DIR] [--passcode FILE]");
+                exit(64)
+            }
+        };
+        serve_cmd(&all[2..], None, false, Some(mode));
     }
     if all.first().map(String::as_str) == Some("enroll") {
         enroll_cmd(&all[1..]);
@@ -635,6 +649,7 @@ fn x2c_dev(sks_end: &std::sync::mpsc::Receiver<Option<i32>>) -> Result<File, Str
 /// X2-C on the real devices.
 struct X2cLive<'a, 'b, 'c, S: sbiod::Sensor> {
     dev: File,
+    mode: X2cMode,
     sep: &'a mut EpochSep<'b>,
     m: &'a mut sbiod::Mesa<'c, S>,
     serve: &'a mut sbiod::serve::Serve,
@@ -642,7 +657,7 @@ struct X2cLive<'a, 'b, 'c, S: sbiod::Sensor> {
 }
 impl<S: sbiod::Sensor> x2c::Sep for X2cLive<'_, '_, '_, S> {
     fn step(&mut self, ask: sep_proto::x2c_gate::X2cAsk) -> std::io::Result<Option<Vec<u8>>> {
-        x2c::dev_step(&mut self.dev, ask)
+        x2c::dev_step(&mut self.dev, self.mode, ask)
     }
     fn verify(&mut self, timeout_ms: u64, ev: &mut dyn FnMut(sbiod::serve::Event)) -> sbiod::serve::Outcome {
         let dead = self.xart_dead;
@@ -665,8 +680,8 @@ impl<S: sbiod::Sensor> x2c::Sep for X2cLive<'_, '_, '_, S> {
 }
 
 /// `sepd serve`, or `sepd x2a` when `x2` is given, or `sepd x2b`, or `sepd x2c`: same session up to the end of the sbio init.
-fn serve_cmd(args: &[String], x2: Option<x2::Mode>, x2b: bool, x2c: bool) -> ! {
-    let a = native_args(if x2c { "x2c" } else if x2b { "x2b" } else if x2.is_some() { "x2a creer|relire" } else { "serve" }, args);
+fn serve_cmd(args: &[String], x2: Option<x2::Mode>, x2b: bool, x2c: Option<X2cMode>) -> ! {
+    let a = native_args(if let Some(m) = x2c { if m == X2cMode::Session { "x2c" } else { "x2d creer|relire" } } else if x2b { "x2b" } else if x2.is_some() { "x2a creer|relire" } else { "serve" }, args);
     handle_stop();
     let mut log = Log(None);
     // ---- everything checked BEFORE any device is opened (nothing sent on error) ----
@@ -682,7 +697,7 @@ fn serve_cmd(args: &[String], x2: Option<x2::Mode>, x2b: bool, x2c: bool) -> ! {
     }
     let passcode = enroll::serve_passcode(&a.enroll, &en, a.passcode.as_deref()).unwrap_or_else(|e| log.die(1, &e));
     let fail = sepd::serve::load_failures(&a.store).unwrap_or_else(|e| log.die(1, &e));
-    if x2c {
+    if x2c.is_some_and(|m| m != X2cMode::Create) {
         x2c::check_failures(&fail).unwrap_or_else(|e| log.die(1, &e));
     }
     let hrlb = std::fs::read(a.store.join(epoch::HRLB)).map_err(|e| e.to_string())
@@ -702,10 +717,19 @@ fn serve_cmd(args: &[String], x2: Option<x2::Mode>, x2b: bool, x2c: bool) -> ! {
     if x2b {
         log.line("sepd x2b (X2-B, règle cbio, sans doigt) : jamais de match, jamais de socket, aucun fichier d'essai");
     }
-    if x2c {
-        log.line("sepd x2c (X2-C, règle cbio, DEUX poses de doigt) : jamais de socket, aucun fichier d'essai");
-    }
-    let max_passes = if x2c { x2c::MAX_IMAGES } else { sep_proto::sbio_gate::MATCH_PASSES_MAX };
+    // X2-D : comme X2-A, le dossier des deux fichiers est contrôlé avant tout périphérique.
+    let x2c = x2c.map(|mode| {
+        let dir = Path::new(x2c::DIR);
+        let keybag = std::fs::read(&en.keybag).unwrap_or_else(|e| log.die(1, &format!("{}: {e}", en.keybag.display())));
+        let saved = match mode {
+            X2cMode::Session => Ok(None),
+            X2cMode::Create => x2::prepare(dir).map(|()| None),
+            X2cMode::Reopen => x2::load(dir, &keybag).map(Some),
+        };
+        log.line(&format!("sepd {} (règle cbio, {}) : jamais de socket", mode.label(), if mode == X2cMode::Create { "sans doigt" } else { "DEUX poses de doigt" }));
+        (mode, saved.unwrap_or_else(|e| log.die(1, &e)), keybag)
+    });
+    let max_passes = if x2c.is_some() { x2c::MAX_IMAGES } else { sep_proto::sbio_gate::MATCH_PASSES_MAX };
     let variant = sep_proto::sbio_gate::MatchVariant::from_bits(SERVE_VARIANT).unwrap_or_else(|| log.die(1, "match_variant"));
     log.line(&format!(
         "sepd serve (natif uid {}) : store {} (génération {}), enrôlement {} (génération {}), {} lockers, HRLB {} o, refus d'affilée {} (grant {}), passes max {}",
@@ -753,7 +777,7 @@ fn serve_cmd(args: &[String], x2: Option<x2::Mode>, x2b: bool, x2c: bool) -> ! {
                 xart_calm(&xart_dead);
                 log.die(1, "sepd x2b : aucun pas envoyé");
             }
-            if x2c {
+            if x2c.is_some() {
                 xart_calm(&xart_dead);
                 log.die(1, "sepd x2c : aucun pas envoyé");
             }
@@ -782,7 +806,7 @@ fn serve_cmd(args: &[String], x2: Option<x2::Mode>, x2b: bool, x2c: bool) -> ! {
     let mut m = sbiod::Mesa { s: &mut sensor, log: &mut slog };
     if serve.dead.is_none() {
         match sbiod::serve::init(&mut sep, &mut m, &calib, &en.imports, &hrlb) {
-            Ok(()) => log.line(&format!("sepd serve: init OK en {} ms{}", t0.elapsed().as_millis(), if x2.is_some() || x2b || x2c { String::new() } else { format!(" ; en attente sur {}", sepd::serve::SOCK) })),
+            Ok(()) => log.line(&format!("sepd serve: init OK en {} ms{}", t0.elapsed().as_millis(), if x2.is_some() || x2b || x2c.is_some() { String::new() } else { format!(" ; en attente sur {}", sepd::serve::SOCK) })),
             Err(e) => {
                 log.line(&format!("sepd serve: init en ÉCHEC ({e}) ; toute demande -> unavailable (pas de relance ; reboot)"));
                 serve.dead = Some(e);
@@ -807,21 +831,22 @@ fn serve_cmd(args: &[String], x2: Option<x2::Mode>, x2b: bool, x2c: bool) -> ! {
         xart_calm(&xart_dead);
         log.die(end.code(), &format!("sepd x2b terminé (code {})", end.code()));
     }
-    if x2c {
+    if let Some((mode, saved, keybag)) = x2c {
         let ready = match &serve.dead {
             Some(e) => Err(format!("init : {e}")),
-            None => x2c_dev(&sks_end),
+            None => x2c_dev(&sks_end).and_then(|mut f| x2c::dev_load(&mut f, saved.as_ref()).map(|()| f)),
         };
         let end = match ready {
             Err(e) => x2c::End::NotSent(e),
             Ok(dev) => {
-                let mut live = X2cLive { dev, sep: &mut sep, m: &mut m, serve: &mut serve, xart_dead: &xart_dead };
-                x2c::run(&mut live, &mut |s| ts_line(s))
+                let mut live = X2cLive { dev, mode, sep: &mut sep, m: &mut m, serve: &mut serve, xart_dead: &xart_dead };
+                let (end, made) = x2c::run(&mut live, mode, &mut |s| ts_line(s));
+                if end == x2c::End::Created { x2c::keep(Path::new(x2c::DIR), &made, &keybag) } else { end }
             }
         };
-        log.line(&format!("VERDICT sepd x2c : {}", end.line()));
+        log.line(&format!("VERDICT sepd {} : {}", mode.label(), end.line()));
         xart_calm(&xart_dead);
-        log.die(end.code(), &format!("sepd x2c terminé (code {})", end.code()));
+        log.die(end.code(), &format!("sepd {} terminé (code {})", mode.label(), end.code()));
     }
     serve_socket(&mut log, &mut |t, ev, cancel| {
         if xart_dead.load(std::sync::atomic::Ordering::SeqCst) {

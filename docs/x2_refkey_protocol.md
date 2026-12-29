@@ -478,3 +478,34 @@ Log `logs/20261229-213906_x2c`, code 0, 24 pas sur 24. Les runs 1 à 3 n'avaient
 - VU : la règle `cbio` peut être satisfaite, avec 0x33 et 0x36 comme `pbioc` et `pbioh`. Le crédit reste dans le contexte nommé par le `0x06`.
 - VU : le même contexte peut être crédité après avoir subi un refus.
 - Pas prouvé : reproductibilité (n = 1), ouverture après un reboot, refus d'un doigt ajouté plus tard.
+
+## 16. X2-D codé (2026-12-29 ; jamais joué) : la clé survit-elle à un reboot, et le doigt l'ouvre-t-il encore ?
+
+C'est l'usage voulu pour KeePass : une clé créée une fois, gardée sur disque, ouverte au doigt à chaque démarrage. X2-A a montré la
+relecture après un reboot avec une règle ouverte, X2-C l'ouverture au doigt dans une seule session. X2-D joint les deux.
+
+Même niveau `allow_sks=37` et même porte que X2-C, avec un plan plus court choisi par `x2d_mode` : 0 = X2-C, 1 = `creer`, 2 = `relire`.
+Aucune nouvelle forme de trame.
+
+| `creer`, sans doigt | attendu |
+|---|---|
+| 0, 1 : sbio 0x33, 0x36 | 16 o, 32 o |
+| 2, 3 : `oc`, `oe` de `K_b` | acceptés, rendus à `sepd` |
+| 4 : `od` `K_b` sans contexte | PARAM −8 |
+
+| `relire`, après un reboot | attendu |
+|---|---|
+| 0, 1 : sbio 0x33, 0x36 | 16 o, 32 o |
+| 2 : `od` `K_b` sans contexte | PARAM −8 |
+| 3, 4, 5 : contexte C1, VerifyPolicy, Externalize | non satisfait |
+| 6, 7, 8 : doigt non enregistré, VerifyPolicy, `od` avec C1 | refus, non satisfait, PARAM −8 |
+| 9, 10 : doigt enregistré, VerifyPolicy | match uid 1000, satisfait |
+| **11 : `od` `K_b` avec C1** | **accepté, clair exact** |
+| 12 : `od` `K_b` sans contexte | PARAM −8 |
+
+- Fichiers : `/var/lib/sepd-x2d`, forme de X2-A (0600, MANIFEST lié au keybag, rien d'écrasé). La clé y est enveloppée par le SEP.
+- `relire` donne ces octets au noyau avant le premier pas ; ils deviennent les seuls admis dans une trame.
+- Le noyau note le sha256 tronqué des réponses 0x33 et 0x36 aux deux runs. S'ils diffèrent et que le pas 11 est refusé, la règle est
+  périmée : la catacombe a changé entre les deux démarrages.
+- Codes : ceux du §14. `creer` rend 0 seulement si les fichiers sont écrits.
+- Pas prouvé par X2-D : le refus d'un doigt ajouté plus tard.

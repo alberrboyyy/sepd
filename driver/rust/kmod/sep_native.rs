@@ -334,6 +334,10 @@ kernel::module_platform_driver! {
             default: 0,
             description: "X2-A (allow_sks=35 only, docs/x2_refkey_protocol.md section 11): 1 = oc, oe, od with the open rule; 2 = od alone on the key blob and data pinned by x2a_rk_sha8 / x2a_enc_sha8. One try per frame, one phase per load. NEVER PLAYED ON HARDWARE: 1st run = go Albert",
         },
+        x2d_mode: u32 {
+            default: 0,
+            description: "allow_sks=37 only, docs/x2_refkey_protocol.md section 16: 0 = X2-C, 24 steps; 1 = X2-D creer, 5 steps, no finger, the wrapped key and its data are handed to userspace; 2 = X2-D relire, after a reboot, 13 steps on the key written to /dev/sep_x2, FINGER. 1 and 2 NEVER PLAYED ON HARDWARE: 1st run = go Albert",
+        },
         x2a_rk_sha8: u64 {
             default: 0,
             description: "X2-A, x2a_mode=2: first 8 bytes (big endian) of the sha256 of the only key blob admitted",
@@ -396,7 +400,7 @@ mod drv {
     use crate::sks_refkey::{REFKEY_REPLY_MAX, REFKEY_REQ_MAX};
     use crate::x2a_gate::{x2a_params_ok, X2aGate, X2aMode, X2aRec, X2aVerdict, X2A_HDR, X2A_PAYLOAD_MAX, X2A_REC_MAX};
     use crate::x2b_gate::{self, X2bAct, X2bGate, X2bRec, X2bVerdict, X2B_CMD_LEN, X2B_PLAN, X2B_REC_LEN, X2B_UID};
-    use crate::x2c_gate::{self, X2cAct, X2cAsk, X2cGate, X2cRec, X2cSeen, X2cVerdict, X2C_CMD_LEN, X2C_PLAN, X2C_REC_LEN, X2C_UID};
+    use crate::x2c_gate::{self, X2cAct, X2cAsk, X2cGate, X2cMode, X2cRec, X2cSeen, X2cVerdict, X2C_CMD_LEN, X2C_REC_LEN, X2C_UID, X2D_LOAD_LEN};
     use kernel::time::{Instant, Monotonic};
     use kernel::{
         bindings, c_str, device, dma,
@@ -965,6 +969,10 @@ mod drv {
     fn x2c_level() -> bool {
         param_allow_sks() == SAVE_ACK_X2C_LEVEL
     }
+    /// X2-C, ou X2-D `creer` / `relire`. None = valeur refusée au probe.
+    fn x2c_mode() -> Option<X2cMode> {
+        X2cMode::from_param(*crate::module_parameters::x2d_mode.value_ref())
+    }
     /// Durée maximale de la phase X2-C : 22 pas courts et deux passes au doigt. Aucun pas ne commence au-delà.
     const X2C_PHASE_MAX_MS: i64 = 900_000;
     /// Durée maximale d'une fenêtre de passe : aucun 0x23 ne part au-delà (au plus 4 images, 60 s d'attente chacune).
@@ -995,7 +1003,7 @@ mod drv {
             let t = Instant::now();
             Ok(KBox::new(
                 X2c {
-                    gate: X2cGate::new(), busy: false, req: [0; REFKEY_REQ_MAX], reply: None, snap: [0; REFKEY_REPLY_MAX], rec: None, save0: 0,
+                    gate: X2cGate::with_mode(x2c_mode().ok_or(EINVAL)?), busy: false, req: [0; REFKEY_REQ_MAX], reply: None, snap: [0; REFKEY_REPLY_MAX], rec: None, save0: 0,
                     t0: t, t_window: t, t_credit: None,
                 },
                 GFP_KERNEL,
@@ -5255,6 +5263,24 @@ mod drv {
             r
         }
 
+        /// X2-D `relire` : la clé et la donnée gardées, avant le premier pas. Rien n'est envoyé au SEP. Échec : phase fermée.
+        fn x2d_load(&self, b: &[u8]) -> Result {
+            let mut core = self.core.lock();
+            let x = core.x2c.as_mut().ok_or(EPERM)?;
+            if x.busy {
+                return Err(EBUSY);
+            }
+            if let Err(e) = x.gate.load(b) {
+                x.close();
+                dev_err!(self.dev, "X2-D : clé ou donnée refusée ({}) : rien envoyé, phase fermée\n", why(&e));
+                return Err(EINVAL);
+            }
+            if let Some(sha) = x.gate.key_sha8(x2c_gate::X2cKey::Bio) {
+                dev_info!(self.dev, "X2-D : clé relue, sha256[0..8] {:02x?}\n", sha);
+            }
+            Ok(())
+        }
+
         /// Premier pas : mêmes conditions que `x2b_open`.
         fn x2c_open(&self, core: &mut MutexGuard<'_, Core>) -> Result {
             let Some(session) = core.kbc_y else { return Err(EPERM) };
@@ -5278,7 +5304,7 @@ mod drv {
             }
             x.save0 = saves;
             x.t0 = Instant::now();
-            dev_warn!(self.dev, "X2-C : phase ouverte, 1re trame TYPE {:#04x}, {} SAVE déjà acquitté(s)\n", last + 1, saves);
+            dev_warn!(self.dev, "X2-C : phase ouverte, plan {}, 1re trame TYPE {:#04x}, {} SAVE déjà acquitté(s)\n", x.gate.mode().label(), last + 1, saves);
             Ok(())
         }
 
@@ -5313,7 +5339,7 @@ mod drv {
                     return Err(EINVAL);
                 }
             };
-            dev_info!(self.dev, "X2-C #{} ({}) : {}\n", step, X2C_PLAN[step].n, X2C_PLAN[step].name);
+            dev_info!(self.dev, "X2-C #{} ({}) : {}\n", step, x.gate.mode().plan()[step].n, x.gate.mode().plan()[step].name);
             let rec = match act {
                 X2cAct::Pass(enrolled) => {
                     x.t_window = Instant::now();
@@ -5347,7 +5373,8 @@ mod drv {
             })?;
             x.save0 = saves;
             dev_info!(self.dev, "X2-C #{} : fenêtre de la passe FERMÉE ; {} SAVE reçu(s), {} acquitté(s) dans la fenêtre, 0x13 {} ; fin de passe {:#04x}\n", step, seen, acked, if calm { "calme" } else { "PAS calme" }, tail);
-            self.x2c_done(core, rec, X2C_PLAN[step].act)
+            let act = x.gate.mode().plan()[step].act;
+            self.x2c_done(core, rec, act)
         }
 
         /// Range le résultat du pas, après le contrôle des SAVE hors passe et du temps écoulé.
@@ -5366,7 +5393,7 @@ mod drv {
                 rec = x.gate.too_late(rec);
                 dev_err!(self.dev, "X2-C #{} : fini plus de 8 minutes après l'ouverture de la passe 2 : NON CONCLUANT, plus aucun mot\n", rec.step);
             }
-            dev_warn!(self.dev, "VERDICT X2-C #{} {} : {:?}, TYPE {:#04x}, sous-code {}, PARAM {}, état {:#x}, {} SAVE, drapeaux {:#x}\n", rec.step, X2C_PLAN[usize::from(rec.step)].name, rec.verdict, rec.txn, rec.sub, rec.param, rec.state, rec.saves, rec.flags);
+            dev_warn!(self.dev, "VERDICT X2-C #{} {} : {:?}, TYPE {:#04x}, sous-code {}, PARAM {}, état {:#x}, {} SAVE, drapeaux {:#x}\n", rec.step, x.gate.mode().plan()[usize::from(rec.step)].name, rec.verdict, rec.txn, rec.sub, rec.param, rec.state, rec.saves, rec.flags);
             if let X2cAct::Create(k) = act {
                 if let Some(sha) = x.gate.key_sha8(k) {
                     dev_info!(self.dev, "X2-C : clé {:?}, sha256[0..8] {:02x?}\n", k, sha);
@@ -5652,6 +5679,10 @@ mod drv {
                     x.gate.give_up(v.unwrap_or(X2cVerdict::Interrupted), 0)
                 }
             };
+            if rank == 1 && rec.verdict == X2cVerdict::Accepted {
+                let [c33, c36] = x.gate.rule_sha8();
+                dev_info!(self.dev, "X2-C : règle, sha256[0..8] du 0x33 {:02x?}, du 0x36 {:02x?}\n", c33, c36);
+            }
             rec.sub = op;
             wipe(&mut c.relay.buf[..]);
             c.relay.buf.clear();
@@ -10961,8 +10992,18 @@ mod drv {
                 if iov.len() < X2C_REC_LEN {
                     return Err(EINVAL);
                 }
-                let rec = me.core.lock().x2c.as_mut().ok_or(EPERM)?.rec.take().ok_or(EAGAIN)?;
-                return if iov.copy_to_iter(&rec.encode()) == X2C_REC_LEN { Ok(X2C_REC_LEN) } else { Err(EFAULT) };
+                let mut core = me.core.lock();
+                let x = core.x2c.as_mut().ok_or(EPERM)?;
+                let rec = x.rec.as_ref().ok_or(EAGAIN)?;
+                // X2-D `creer` : la clé enveloppée ou la donnée chiffrée suit le résultat. Vide dans tous les autres cas.
+                let out = x.gate.export(rec);
+                let n = X2C_REC_LEN + out.len();
+                if iov.len() < n {
+                    return Err(EINVAL);
+                }
+                let ok = iov.copy_to_iter(&rec.encode()) == X2C_REC_LEN && iov.copy_to_iter(out) == out.len();
+                x.rec = None;
+                return if ok { Ok(n) } else { Err(EFAULT) };
             }
             if iov.len() < X2A_REC_MAX {
                 return Err(EINVAL);
@@ -10987,6 +11028,15 @@ mod drv {
                     Ok(m) if m == n => me.x2b_write(&buf).map(|()| n),
                     _ => Err(EFAULT),
                 };
+            }
+            if x2c_level() && n == X2D_LOAD_LEN {
+                let mut buf = KVec::with_capacity(n, GFP_KERNEL)?;
+                let r = match iov.copy_from_iter_vec(&mut buf, GFP_KERNEL) {
+                    Ok(m) if m == n => me.x2d_load(&buf),
+                    _ => Err(EFAULT),
+                };
+                wipe(&mut buf);
+                return r.map(|()| n);
             }
             if x2c_level() {
                 if n != X2C_CMD_LEN {
@@ -11204,7 +11254,7 @@ mod drv {
                                     }
                                     if x2c_level() {
                                         match register_x2_dev(&data) {
-                                            Ok(()) => dev_info!(dev, "/dev/sep_x2 prêt (X2-C, 24 pas)\n"),
+                                            Ok(()) => dev_info!(dev, "/dev/sep_x2 prêt ({})\n", x2c_mode().map_or("?", X2cMode::label)),
                                             Err(e) => dev_err!(dev, "/dev/sep_x2 non créé : {:?} (aucun pas X2-C possible)\n", e),
                                         }
                                     }
@@ -11403,6 +11453,11 @@ mod drv {
             // X2-B : mêmes prérequis que 35 (chaîne keybag) ; l'uid du contexte ACM est fixé par le pilote.
             if x2b_level() && (!kbchain_enabled() || param_scrd_acm_uid() != 0) {
                 dev_err!(pdev, "allow_sks=36 (X2-B) exige la chaîne keybag (match_variant bit4) et scrd_acm_uid=0 : refus\n");
+                return Err(EINVAL);
+            }
+            // X2-D : un plan connu, et seulement au niveau 37.
+            if x2c_mode().is_none_or(|m| m != X2cMode::Session && !x2c_level()) {
+                dev_err!(pdev, "x2d_mode vaut 0, 1 (creer) ou 2 (relire), les deux derniers avec allow_sks=37 seulement : refus\n");
                 return Err(EINVAL);
             }
             // X2-C : la passe de service exacte (chaîne keybag, 0x70, fin macOS) et assez de passes pour les images refusées.

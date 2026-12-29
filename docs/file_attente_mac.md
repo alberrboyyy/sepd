@@ -19,7 +19,7 @@ Règles de la file :
 | 12 | X2-B : clé à règle biométrique, trois `od` sans doigt qui doivent être refusés, `docs/x2_refkey_protocol.md` §7 | oui | non | 11 réussi | **joué le 2026-12-25 : trois refus, tous les témoins** |
 | 13 | X2-C : la même clé ouverte après un vrai doigt, `docs/x2_refkey_protocol.md` §15 | oui | oui | 14 réussi | **réussi le 2026-12-29, 24 pas sur 24** (4e run) |
 | 14 | Départage au service habituel, trois doigts nommés | oui | oui | — | **fait le 2026-12-29** : majeur et annulaire refusés, index reconnu |
-| 15 | X2-D : clé `cbio` créée, gardée sur disque, puis ouverte au doigt après un reboot | oui | oui | 13 réussi | à écrire ; 1er run = go d'Albert |
+| 15 | X2-D : `pending/x2d_refkey.sh creer`, sans doigt, reboot, puis `relire` ; clé `cbio` gardée sur disque et ouverte au doigt, `docs/x2_refkey_protocol.md` §16 | oui | non, puis oui | 13 réussi, reboot | **prêt** ; 1er run = go d'Albert, pour `creer` puis pour `relire` |
 | 6 | polkit, puis greetd quelques jours après, `docs/polkit_greetd_plan.md` | oui | oui | — | plan écrit, fichiers à préparer |
 
 ## Lancer le service à la main

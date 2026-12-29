@@ -417,7 +417,7 @@ impl RefkeyEnc {
     }
 }
 
-fn sha8(b: &[u8]) -> [u8; 8] {
+pub fn sha8(b: &[u8]) -> [u8; 8] {
     let mut s = Sha256::new();
     s.update(b);
     let mut o = [0u8; 8];

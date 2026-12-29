@@ -7,7 +7,8 @@ de `scp`, plus de sha à attendre. Cette session code, compile, teste, tient le 
 - **X2 (clé du SEP pour KeePass)** : X2-A et X2-B joués, **X2-C RÉUSSI le 2026-12-29** (`logs/20261229-213906_x2c`, 24 pas sur 24, n = 1).
   Le doigt enregistré ouvre la clé à règle biométrique ; un mauvais doigt, un contexte neuf ou l'absence de contexte ne l'ouvrent pas.
 - **Doigt enregistré : l'index.** Majeur et annulaire refusés par le service. Toujours noter le doigt posé.
-- **Prochain : X2-D, à écrire.** Une clé `cbio` créée, gardée sur disque, puis ouverte au doigt après un reboot : c'est ce que KeePass demande.
+- **Prochain : X2-D, prêt, jamais joué.** Reboot, `sudo pending/x2d_refkey.sh creer` (sans doigt), reboot, `… relire` (majeur, puis index).
+  Une clé `cbio` gardée sur disque puis ouverte au doigt après un reboot : c'est ce que KeePass demande. Binaires `~/kbuild/x2d`, faits sur le Mac.
 - **`sepd.service` est DÉSACTIVÉ** pour ces essais. À la fin : `sudo systemctl enable sepd.service`, puis reboot.
 - **Phrase LUKS** : sonde de l'initramfs jouée ; la phrase est présente dans l'initramfs et expirée côté système après le
   saut d'horloge, donc la lire et dériver avant. Suite en attente de X2-C. J44 enrôlement : en pause.

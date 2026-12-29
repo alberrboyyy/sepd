@@ -7,7 +7,7 @@ pub mod base;
 pub use base::{blob, enc, reply, tlv, LAST_TXN, SESSION, V33, V36};
 use sep_proto::sbio_gate as sg;
 use sep_proto::sks_ipc::EP_SKS;
-use sep_proto::sks_refkey::{check_refkey_request, RefkeyAcl, RefkeyOp, REFKEY_REPLY_TAG, REFKEY_TEST_DATA};
+use sep_proto::sks_refkey::{check_refkey_request, BioRule, RefkeyAcl, RefkeyBlob, RefkeyEnc, RefkeyOp, REFKEY_REPLY_TAG, REFKEY_TEST_DATA};
 use sep_proto::word::Word;
 use sep_proto::x2c_gate::*;
 
@@ -83,6 +83,12 @@ pub enum SbioErr {
     Halted,
 }
 
+/// Ce que `creer` rend, dans la forme du `write` de `relire`.
+pub fn kept() -> [u8; X2D_LOAD_LEN] {
+    let rule = RefkeyAcl::Bio(BioRule::new(&V33, &V36).unwrap());
+    encode_load(&RefkeyBlob::parse(&blob(2, &rule)).unwrap(), &RefkeyEnc::parse(&enc(4)).unwrap()).unwrap()
+}
+
 pub struct Kernel {
     pub gate: X2cGate,
     pub faults: Vec<(usize, Fault)>,
@@ -113,7 +119,17 @@ pub const ETIMEDOUT: i32 = 110;
 
 impl Kernel {
     pub fn new(faults: &[(usize, Fault)], world: World) -> Self {
-        let mut gate = X2cGate::new();
+        Self::with_gate(X2cGate::new(), faults, world)
+    }
+    /// X2-D : `relire` reçoit d'abord la clé et la donnée, comme le fait `sepd`.
+    pub fn x2d(mode: X2cMode, faults: &[(usize, Fault)], world: World) -> Self {
+        let mut gate = X2cGate::with_mode(mode);
+        if mode == X2cMode::Reopen {
+            gate.load(&kept()).unwrap();
+        }
+        Self::with_gate(gate, faults, world)
+    }
+    fn with_gate(mut gate: X2cGate, faults: &[(usize, Fault)], world: World) -> Self {
         gate.open(SESSION, LAST_TXN).unwrap();
         Kernel {
             gate, faults: faults.to_vec(), world, sent: vec![], saves: 3, acked: 3, save0: 3, halted: false, asked: vec![], params: vec![],
@@ -134,7 +150,7 @@ impl Kernel {
     }
 
     /// Un `write` de /dev/sep_x2, et le `read` qui suit (None = fenêtre ouverte, rien à lire).
-    pub fn play(&mut self, cmd: &[u8]) -> Result<Option<[u8; X2C_REC_LEN]>, i32> {
+    pub fn play(&mut self, cmd: &[u8]) -> Result<Option<Vec<u8>>, i32> {
         let ask = decode_cmd(cmd).map_err(|_| EINVAL)?;
         self.asked.push(ask);
         let (i, mut rec) = match ask {
@@ -155,7 +171,7 @@ impl Kernel {
                 }
             }
             X2cAsk::Play(i) => {
-                let pass = matches!(X2C_PLAN[i].act, X2cAct::Pass(_));
+                let pass = matches!(self.gate.mode().plan().get(i).map(|p| p.act), Some(X2cAct::Pass(_)));
                 if !pass && self.fault(i, Fault::SaveBefore) && self.saves == self.save0 {
                     self.save();
                 }
@@ -195,7 +211,7 @@ impl Kernel {
         if self.fault(i, Fault::Late) && i >= X2C_PASS2 {
             rec = self.gate.too_late(rec);
         }
-        Ok(Some(rec.encode()))
+        Ok(Some([&rec.encode()[..], self.gate.export(&rec)].concat()))
     }
 
     fn query(&mut self, i: usize, k: usize) -> X2cRec {

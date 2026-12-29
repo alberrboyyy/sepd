@@ -41,7 +41,7 @@ const GOOD: [&[u8]; 2] = [&[F_STRANGER], &[F_ENROLLED]];
 /// Joue les pas jusqu'au premier arrêt.
 fn play(k: &mut Kernel, images: [&[u8]; 2], upto: usize) -> Vec<X2cRec> {
     let mut recs = vec![];
-    for (i, p) in X2C_PLAN.iter().enumerate().take(upto) {
+    for (i, p) in k.gate.mode().plan().iter().enumerate().take(upto) {
         let mut r = k.play(&encode_cmd(X2cAsk::Play(i)));
         if let (Ok(None), X2cAct::Pass(second)) = (&r, p.act) {
             if pass(k, images[usize::from(second)]).is_err() {
@@ -50,7 +50,7 @@ fn play(k: &mut Kernel, images: [&[u8]; 2], upto: usize) -> Vec<X2cRec> {
             r = k.play(&encode_cmd(X2cAsk::EndPass(i)));
         }
         let Ok(Some(b)) = r else { break };
-        recs.push(X2cRec::decode(&b).unwrap());
+        recs.push(X2cRec::decode(&b[..X2C_REC_LEN]).unwrap());
         if !k.gate.is_idle() {
             break;
         }
@@ -395,7 +395,7 @@ fn opening_order_late_replies_and_formats() {
     g.close();
     assert!(g.late_reply(&Word::new(0x0a, 1, 0xb0, 0, 0)) && !g.in_flight());
 
-    for a in [X2cAsk::Play(0), X2cAsk::Play(23), X2cAsk::Play(X2C_PASS1), X2cAsk::EndPass(X2C_PASS1), X2cAsk::EndPass(X2C_PASS2)] {
+    for a in [X2cAsk::Play(0), X2cAsk::Play(23), X2cAsk::Play(X2C_PASS1), X2cAsk::EndPass(X2C_PASS1), X2cAsk::EndPass(X2C_PASS2), X2cAsk::EndPass(6), X2cAsk::EndPass(9)] {
         assert_eq!(decode_cmd(&encode_cmd(a)), Ok(a));
     }
     for a in [X2cAsk::Play(24), X2cAsk::EndPass(0), X2cAsk::EndPass(23)] {
@@ -442,4 +442,97 @@ fn every_secret_is_wiped() {
     });
     assert_eq!(N.load(Ordering::SeqCst), 16 + 32 + 2 * RK_BLOB_LEN_BIO + 2 * RK_ENC_LEN + 2 * 16);
     g.wipe_with(|b| assert!(b.iter().all(|&x| x == 0)));
+}
+
+// --- X2-D -------------------------------------------------------------------------------------------------------
+
+fn x2d(mode: X2cMode, images: [&[u8]; 2], faults: &[(usize, Fault)], w: World) -> (Kernel, X2cOutcome, usize) {
+    let mut k = Kernel::x2d(mode, faults, w);
+    let recs = play(&mut k, images, X2C_STEPS);
+    let n = k.sent.len();
+    for i in 0..X2C_STEPS {
+        assert!(k.play(&encode_cmd(X2cAsk::Play(i))).is_err() && k.sent.len() == n);
+    }
+    let o = judge_mode(mode, &recs);
+    (k, o, recs.len())
+}
+
+#[test]
+fn x2d_create_hands_over_the_key_and_the_data_only() {
+    let mut k = Kernel::x2d(X2cMode::Create, &[], World::default());
+    let mut out = vec![];
+    for i in 0..5 {
+        let b = k.play(&encode_cmd(X2cAsk::Play(i))).unwrap().unwrap();
+        out.push(b[X2C_REC_LEN..].to_vec());
+    }
+    assert!(k.gate.complete() && k.saves == 3 && !k.halted);
+    assert_eq!([&out[2][..], &out[3]].concat(), kept()[4..], "exactement ce que relire attend");
+    assert!(out[0].is_empty() && out[1].is_empty() && out[4].is_empty());
+    let sent: Vec<_> = k.sent.iter().map(|s| (s.0, s.1, s.2, s.3)).collect();
+    assert_eq!(sent, [(8, 0xfc, 0x33, 4), (8, 0xfc, 0x36, 4), (0x12, 0x22, 8, 0x108), (0x12, 0x22, 9, 0x1d8), (0x12, 0x22, 10, 0x230)]);
+    // Aucune commande de match, aucun mot scrd possible dans ce plan.
+    let mut k = Kernel::x2d(X2cMode::Create, &[], World::default());
+    assert!(k.sbio(0x23, &[]).is_err());
+    k.play(&encode_cmd(X2cAsk::Play(0))).unwrap();
+    assert!(k.sbio(0x23, &[]).is_err() && k.gate.scrd_frame().is_err());
+    // Un pas raté, ou un SAVE pendant le pas : rien n'est rendu.
+    for f in [Fault::Param(-6), Fault::Garbage, Fault::Save] {
+        let mut k = Kernel::x2d(X2cMode::Create, &[(2, f)], World::default());
+        for i in 0..2 {
+            k.play(&encode_cmd(X2cAsk::Play(i))).unwrap();
+        }
+        assert_eq!(k.play(&encode_cmd(X2cAsk::Play(2))).unwrap().unwrap().len(), X2C_REC_LEN, "{f:?}");
+    }
+    let (_, o, n) = x2d(X2cMode::Create, GOOD, &[(4, Fault::Accept)], World::default());
+    assert_eq!((o, n), (X2cOutcome::DeadTrack(4), 5));
+}
+
+#[test]
+fn x2d_reopen_needs_the_enrolled_finger() {
+    let m = X2cMode::Reopen;
+    let d = World::default();
+    let (k, o, n) = x2d(m, GOOD, &[], d);
+    assert_eq!((o, n), (X2cOutcome::Success, 13));
+    assert!(k.gate.complete() && k.saves == 3 + 4 && k.acked == k.saves);
+    // Jamais de création ni de chiffrement : seulement quatre `od`.
+    let sks: Vec<_> = k.sent.iter().filter(|s| s.0 == 0x12).map(|s| (s.2, s.3)).collect();
+    assert_eq!(sks, [(8, 0x230), (9, 0x24c), (10, 0x24c), (11, 0x230)]);
+    for step in [2, 8, 12] {
+        for f in [Fault::Accept, Fault::OtherClear] {
+            assert_eq!(x2d(m, GOOD, &[(step, f)], d).1, X2cOutcome::DeadTrack(step));
+        }
+        inconclusive(x2d(m, GOOD, &[(step, Fault::Param(-6))], d).1, step, "autre code");
+    }
+    assert_eq!(x2d(m, GOOD, &[], World { rule_refuses: true, ..d }).1, X2cOutcome::BioRefused);
+    inconclusive(x2d(m, GOOD, &[], World { stranger_matches: true, ..d }).1, 6, "mauvais doigt");
+    inconclusive(x2d(m, [&[F_ENROLLED], &[]], &[], d).1, 6, "mauvais doigt");
+    inconclusive(x2d(m, GOOD, &[], World { enrolled_refused: true, ..d }).1, 9, "pas été reconnu");
+    inconclusive(x2d(m, GOOD, &[], World { no_credit: true, ..d }).1, 10, "pas crédité");
+    for i in 0..13 {
+        for f in [Fault::Save, Fault::SaveBefore] {
+            assert!(matches!(x2d(m, GOOD, &[(i, f)], d).1, X2cOutcome::Inconclusive(s, _) if s == i), "{i} {f:?}");
+        }
+    }
+}
+
+#[test]
+fn x2d_load_is_strict() {
+    let b = kept();
+    // Sans clé, la phase ne s'ouvre pas ; la clé n'entre qu'une fois, avant l'ouverture, et seulement dans ce mode.
+    let mut g = X2cGate::with_mode(X2cMode::Reopen);
+    assert!(g.open(SESSION, LAST_TXN).is_err());
+    let mut g = X2cGate::with_mode(X2cMode::Reopen);
+    g.load(&b).unwrap();
+    assert!(g.load(&b).is_err());
+    g.open(SESSION, LAST_TXN).unwrap();
+    for m in [X2cMode::Session, X2cMode::Create] {
+        assert!(X2cGate::with_mode(m).load(&b).is_err());
+    }
+    assert!(X2cGate::with_mode(X2cMode::Reopen).load(&b[..b.len() - 1]).is_err());
+    let mut x = b;
+    x[0] ^= 1;
+    assert!(X2cGate::with_mode(X2cMode::Reopen).load(&x).is_err());
+    let open = RefkeyBlob::parse(&blob(1, &RefkeyAcl::Open)).unwrap();
+    assert!(encode_load(&open, &RefkeyEnc::parse(&enc(4)).unwrap()).is_err());
+    assert_eq!([0, 1, 2, 3].map(X2cMode::from_param), [Some(X2cMode::Session), Some(X2cMode::Create), Some(X2cMode::Reopen), None]);
 }

@@ -109,7 +109,7 @@ struct Live<'a, 'b> {
 }
 impl x2c::Sep for Live<'_, '_> {
     fn step(&mut self, ask: X2cAsk) -> std::io::Result<Option<Vec<u8>>> {
-        self.k.borrow_mut().play(&encode_cmd(ask)).map(|r| r.map(|b| b.to_vec())).map_err(std::io::Error::from_raw_os_error)
+        self.k.borrow_mut().play(&encode_cmd(ask)).map_err(std::io::Error::from_raw_os_error)
     }
     fn verify(&mut self, ms: u64, ev: &mut dyn FnMut(Event)) -> Outcome {
         verify(&mut self.sep, &mut self.m, self.serve, ms, ev, &mut || false)
@@ -130,10 +130,15 @@ struct Ran {
     log: String,
     refus: Vec<u32>,
     k: Rc<RefCell<Kernel>>,
+    made: Vec<Vec<u8>>,
 }
 
 fn go(images: &[u8], faults: &[(usize, Fault)], w: World, disk_full: bool) -> Ran {
-    let k = Rc::new(RefCell::new(Kernel::new(faults, w)));
+    go_on(Kernel::new(faults, w), images, disk_full)
+}
+fn go_on(k: Kernel, images: &[u8], disk_full: bool) -> Ran {
+    let mode = k.gate.mode();
+    let k = Rc::new(RefCell::new(k));
     let refus = Rc::new(RefCell::new(vec![]));
     let r2 = refus.clone();
     let v = sg::MatchVariant::from_bits(112).unwrap();
@@ -145,14 +150,14 @@ fn go(images: &[u8], faults: &[(usize, Fault)], w: World, disk_full: bool) -> Ra
     let sbio_log = RefCell::new(String::new());
     let mut slog = |s: &str| sbio_log.borrow_mut().push_str(&format!("{s}\n"));
     let mut log = String::new();
-    let end = {
+    let (end, made) = {
         let mut live = Live {
             k: k.clone(),
             sep: Relay { k: k.clone(), kept: 0, disk_full },
             m: Mesa { s: &mut sensor, log: &mut slog },
             serve: &mut serve,
         };
-        x2c::run(&mut live, &mut |s| log.push_str(&format!("{s}\n")))
+        x2c::run(&mut live, mode, &mut |s| log.push_str(&format!("{s}\n")))
     };
     drop(serve);
     assert!(!k.borrow().halted, "{log}");
@@ -163,7 +168,7 @@ fn go(images: &[u8], faults: &[(usize, Fault)], w: World, disk_full: bool) -> Ra
         assert!(!all.contains(bad), "{bad} dans {all}");
     }
     let refus = refus.borrow().clone();
-    Ran { end, log, refus, k }
+    Ran { end, log, refus, k, made }
 }
 const GOOD: [u8; 2] = [F_STRANGER, F_ENROLLED];
 fn code(faults: &[(usize, Fault)], w: World) -> i32 {
@@ -258,10 +263,38 @@ fn nothing_sent_exits_1_and_the_counter_must_be_zero() {
 #[test]
 fn command_line_refuses_before_any_device() {
     let run = |a: &[&str]| Command::new(env!("CARGO_BIN_EXE_sepd")).args(a).output().unwrap();
-    for a in [&["x2c"][..], &["x2c", "--store", "/x"], &["x2c", "creer", "--store", "/x", "--calib", "/x"]] {
+    for a in [&["x2c"][..], &["x2c", "--store", "/x"], &["x2c", "creer", "--store", "/x", "--calib", "/x"], &["x2d"], &["x2d", "autre", "--store", "/x", "--calib", "/x"]] {
         assert_eq!(run(a).status.code(), Some(64), "{a:?}");
     }
     let o = run(&["x2c", "--store", "/nonexistent-x2c", "--calib", "/x"]);
     assert_eq!(o.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&o.stderr).contains("not an epoch store"));
+}
+
+/// X2-D : `creer` garde les fichiers, `relire` les reprend après un reboot, et seul le doigt enregistré ouvre la clé.
+#[test]
+fn x2d_create_then_reopen() {
+    let d = World::default();
+    let dir = std::env::temp_dir().join(format!("x2d-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    sepd::x2::prepare(&dir).unwrap();
+    let r = go_on(Kernel::x2d(X2cMode::Create, &[], d), &[], false);
+    assert_eq!((r.end.clone(), r.made.len()), (End::Created, 2), "{}", r.log);
+    assert!(!r.log.contains("DOIGT") && r.refus.is_empty() && r.log.contains("X2-D creer #4"));
+    assert_eq!(x2c::keep(&dir, &r.made, b"keybag"), End::Created);
+    // Rien n'est écrasé.
+    assert_eq!(x2c::keep(&dir, &r.made, b"keybag").code(), 11);
+    assert!(sepd::x2::prepare(&dir).is_err() && sepd::x2::load(&dir, b"autre keybag").is_err());
+    let s = sepd::x2::load(&dir, b"keybag").unwrap();
+    assert_eq!(encode_load(&s.rk, &s.enc).unwrap(), kept());
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let again = |images: &[u8], w| go_on(Kernel::x2d(X2cMode::Reopen, &[], w), images, false);
+    let r = again(&GOOD, d);
+    assert_eq!((r.end.clone(), r.refus.clone(), r.made.len()), (End::Success, vec![1, 2, 0], 0), "{}", r.log);
+    assert_eq!(r.log.lines().filter(|l| l.starts_with("X2-D relire #") && l.contains("EP 0x")).count(), 13);
+    assert_eq!(again(&[F_ENROLLED], d).end.code(), 11);
+    assert_eq!(again(&[F_STRANGER, F_STRANGER], d).end.code(), 11);
+    assert_eq!(again(&GOOD, World { rule_refuses: true, ..d }).end.code(), 12);
+    assert_eq!(x2c::keep(std::path::Path::new("/nonexistent-x2d"), &[], b"k").code(), 11);
 }

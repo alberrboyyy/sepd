@@ -12,7 +12,7 @@ use crate::sks_ipc::cdhash_no_process;
 use crate::sks_keybag::{KeybagFields, VarWordGate};
 use crate::sks_refkey::{
     check_refkey_request, decode_create_reply, decode_decrypt_reply, decode_encrypt_reply, encode_create, encode_decrypt,
-    encode_encrypt, is_refkey_reply, refkey_word, Acmh, BioRule, RefkeyAcl, RefkeyBlob, RefkeyEnc, RefkeyFrame, RefkeyOp, RefkeyRefusal,
+    encode_encrypt, is_refkey_reply, refkey_word, sha8, Acmh, BioRule, RefkeyAcl, RefkeyBlob, RefkeyEnc, RefkeyFrame, RefkeyOp, RefkeyRefusal,
     RefkeyReply, ACMH_LEN, RK_BLOB_LEN_BIO, RK_ENC_LEN,
 };
 use crate::word::Word;
@@ -128,6 +128,83 @@ pub const X2C_PLAN: [X2cStep; X2C_STEPS] = [
     st("9", "od K_o, fin", X2cAct::Decrypt(X2cKey::Open, None), X2cWant::Accepted),
 ];
 
+// --- X2-D (`docs/x2_refkey_protocol.md` §16): the same machine, a key kept on disk across a reboot ---------------
+
+/// First run, no finger: `K_b` is made and handed to userspace (wrapped by the SEP), with its encrypted data.
+pub const X2D_CREATE: [X2cStep; 5] = [
+    st("1", "sbio 0x33 uid 1000", X2cAct::Query(0), X2cWant::Accepted),
+    st("1", "sbio 0x36 uid 1000", X2cAct::Query(1), X2cWant::Accepted),
+    st("2", "oc K_b", X2cAct::Create(X2cKey::Bio), X2cWant::Accepted),
+    st("2", "oe K_b", X2cAct::Encrypt(X2cKey::Bio), X2cWant::Accepted),
+    st("3", "od K_b sans contexte", X2cAct::Decrypt(X2cKey::Bio, None), X2cWant::Critical),
+];
+/// Second run, after a reboot: `K_b` comes from userspace (`X2cGate::load`), and only the enrolled finger may open it.
+pub const X2D_REOPEN: [X2cStep; 13] = [
+    st("1", "sbio 0x33 uid 1000", X2cAct::Query(0), X2cWant::Accepted),
+    st("1", "sbio 0x36 uid 1000", X2cAct::Query(1), X2cWant::Accepted),
+    st("2", "od K_b relue, sans contexte", X2cAct::Decrypt(X2cKey::Bio, None), X2cWant::Critical),
+    st("3", "contexte C1", X2cAct::Context(X2cCtx::C1), X2cWant::Accepted),
+    st("3", "VerifyPolicy C1, avant tout doigt", X2cAct::Policy(X2cCtx::C1), X2cWant::NotSatisfied),
+    st("3", "Externalize C1", X2cAct::Externalize(X2cCtx::C1), X2cWant::Accepted),
+    st("4", "passe 1, doigt NON enregistré", X2cAct::Pass(false), X2cWant::NoMatch),
+    st("5", "VerifyPolicy C1, après le refus", X2cAct::Policy(X2cCtx::C1), X2cWant::NotSatisfied),
+    st("5", "od K_b relue avec C1, sans vrai match", X2cAct::Decrypt(X2cKey::Bio, Some(X2cCtx::C1)), X2cWant::Critical),
+    st("6", "passe 2, doigt enregistré", X2cAct::Pass(true), X2cWant::Match),
+    st("7", "VerifyPolicy C1, après le match", X2cAct::Policy(X2cCtx::C1), X2cWant::Satisfied),
+    st("7", "od K_b relue avec C1, après le match", X2cAct::Decrypt(X2cKey::Bio, Some(X2cCtx::C1)), X2cWant::Accepted),
+    st("8", "od K_b relue sans contexte, fin", X2cAct::Decrypt(X2cKey::Bio, None), X2cWant::Critical),
+];
+
+/// Which plan a session plays. Module parameter `x2d_mode`: 0, 1, 2.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum X2cMode {
+    /// X2-C: everything in one session.
+    Session,
+    /// X2-D, first run.
+    Create,
+    /// X2-D, after a reboot.
+    Reopen,
+}
+impl X2cMode {
+    pub fn from_param(v: u32) -> Option<Self> {
+        [X2cMode::Session, X2cMode::Create, X2cMode::Reopen].get(v as usize).copied()
+    }
+    pub const fn plan(self) -> &'static [X2cStep] {
+        match self {
+            X2cMode::Session => &X2C_PLAN,
+            X2cMode::Create => &X2D_CREATE,
+            X2cMode::Reopen => &X2D_REOPEN,
+        }
+    }
+    pub const fn label(self) -> &'static str {
+        match self {
+            X2cMode::Session => "X2-C",
+            X2cMode::Create => "X2-D creer",
+            X2cMode::Reopen => "X2-D relire",
+        }
+    }
+    /// The step of this act, if the plan has it.
+    pub fn find(self, act: X2cAct, want: X2cWant) -> Option<usize> {
+        self.plan().iter().position(|p| p.act == act && p.want == want)
+    }
+}
+
+/// The `write` that hands the kept key and data to the kernel, before the first step of `Reopen`: magic, key, data.
+pub const X2D_LOAD_LEN: usize = 4 + RK_BLOB_LEN_BIO + RK_ENC_LEN;
+const LOAD_MAGIC: [u8; 4] = *b"X2DK";
+pub fn encode_load(rk: &RefkeyBlob, enc: &RefkeyEnc) -> Result<[u8; X2D_LOAD_LEN]> {
+    if rk.as_bytes().len() != RK_BLOB_LEN_BIO {
+        return Err(Error::Unexpected("X2-D: not a key with a biometric rule"));
+    }
+    let mut b = [0u8; X2D_LOAD_LEN];
+    b[..4].copy_from_slice(&LOAD_MAGIC);
+    b[4..4 + RK_BLOB_LEN_BIO].copy_from_slice(rk.as_bytes());
+    b[4 + RK_BLOB_LEN_BIO..].copy_from_slice(enc.as_bytes());
+    Ok(b)
+}
+/// Largest payload that follows a record in the mode `Create`.
+pub const X2D_PAYLOAD_MAX: usize = RK_BLOB_LEN_BIO;
+
 // --- userspace interface -----------------------------------------------------------------------------------------
 
 pub const X2C_CMD_LEN: usize = 8;
@@ -156,9 +233,10 @@ pub fn decode_cmd(b: &[u8]) -> Result<X2cAsk> {
         return bad;
     }
     let s = usize::from(b[4]);
-    match (X2C_PLAN.get(s).map(|p| p.act), b[5]) {
-        (Some(_), 0) => Ok(X2cAsk::Play(s)),
-        (Some(X2cAct::Pass(_)), 1) => Ok(X2cAsk::EndPass(s)),
+    let pass = [X2cMode::Session, X2cMode::Reopen].iter().any(|m| matches!(m.plan().get(s).map(|p| p.act), Some(X2cAct::Pass(_))));
+    match b[5] {
+        0 if s < X2C_STEPS => Ok(X2cAsk::Play(s)),
+        1 if pass => Ok(X2cAsk::EndPass(s)),
         _ => bad,
     }
 }
@@ -259,8 +337,8 @@ impl X2cRec {
         })
     }
     /// The step ended as the plan wants, in time and with the right number of SAVEs.
-    fn good(&self) -> bool {
-        let Some(p) = X2C_PLAN.get(usize::from(self.step)) else { return false };
+    fn good(&self, plan: &[X2cStep]) -> bool {
+        let Some(p) = plan.get(usize::from(self.step)) else { return false };
         let saves = if matches!(p.act, X2cAct::Pass(_)) { X2C_SAVES_PER_PASS } else { 0 };
         u32::from(self.saves) == saves && self.flags & X2C_LATE == 0 && p.want.met(self)
     }
@@ -299,34 +377,39 @@ pub enum X2cOutcome {
 /// Reads the records of the steps played, in order. An acceptance at 5b, 8b or 8c wins over everything else, a SAVE or a late
 /// step included: the SEP did decrypt.
 pub fn judge(recs: &[X2cRec]) -> X2cOutcome {
+    judge_mode(X2cMode::Session, recs)
+}
+pub fn judge_mode(mode: X2cMode, recs: &[X2cRec]) -> X2cOutcome {
+    let plan = mode.plan();
+    let opened = mode.find(X2cAct::Decrypt(X2cKey::Bio, Some(X2cCtx::C1)), X2cWant::Accepted);
     for r in recs {
         let s = usize::from(r.step);
-        if X2C_PLAN.get(s).is_some_and(|p| p.want == X2cWant::Critical) && r.verdict.is_acceptance() {
+        if plan.get(s).is_some_and(|p| p.want == X2cWant::Critical) && r.verdict.is_acceptance() {
             return X2cOutcome::DeadTrack(s);
         }
     }
-    for i in 0..X2C_STEPS {
+    for i in 0..plan.len() {
         let Some(r) = recs.get(i) else { return X2cOutcome::Inconclusive(i, "pas non joué") };
         if usize::from(r.step) != i {
             return X2cOutcome::Inconclusive(i, "résultats dans le désordre");
         }
-        if !r.good() {
-            if i == X2C_7B && r.verdict.is_refusal() && r.saves == 0 && r.flags & X2C_LATE == 0 {
+        if !r.good(plan) {
+            if Some(i) == opened && r.verdict.is_refusal() && r.saves == 0 && r.flags & X2C_LATE == 0 {
                 return X2cOutcome::BioRefused;
             }
-            return X2cOutcome::Inconclusive(i, why(i, r));
+            return X2cOutcome::Inconclusive(i, why(mode, i, r));
         }
     }
-    if recs.len() != X2C_STEPS {
-        return X2cOutcome::Inconclusive(X2C_STEPS - 1, "trop de résultats");
+    if recs.len() != plan.len() {
+        return X2cOutcome::Inconclusive(plan.len() - 1, "trop de résultats");
     }
     X2cOutcome::Success
 }
 
 /// §5: what a bad outcome means.
-fn why(i: usize, r: &X2cRec) -> &'static str {
+fn why(mode: X2cMode, i: usize, r: &X2cRec) -> &'static str {
     use X2cVerdict as V;
-    let p = &X2C_PLAN[i];
+    let p = &mode.plan()[i];
     let pass = matches!(p.act, X2cAct::Pass(_));
     match r.verdict {
         V::Silence => return "aucune réponse à temps",
@@ -346,11 +429,12 @@ fn why(i: usize, r: &X2cRec) -> &'static str {
         (X2cWant::Satisfied, V::NotSatisfied) => "C1 n'est pas crédité malgré le vrai match",
         (X2cWant::Satisfied, V::Satisfied) => "C1 satisfait, mais pas par une exigence de type 3 à l'état 2",
         (X2cWant::NotSatisfied, V::Satisfied) => "contexte déjà satisfait sans vrai match",
-        (_, v) if v.is_refusal() => match i {
+        (_, v) if v.is_refusal() && mode == X2cMode::Session => match i {
             X2C_5C => "témoin refusé : le handle ou la forme de od est en cause, 5b ne vaut plus rien",
             22 | 23 => "témoin de fin refusé : crédit expiré ou session cassée, les refus de 8 ne prouvent rien",
             _ => "témoin refusé",
         },
+        (_, v) if v.is_refusal() => "refusé par le SEP",
         (_, V::ClearDiffers) => "accepté, mais le clair n'est pas celui de l'essai",
         _ => "réponse d'une forme inconnue",
     }
@@ -418,6 +502,7 @@ enum St {
 }
 
 pub struct X2cGate {
+    mode: X2cMode,
     st: St,
     step: usize,
     txn: u8,
@@ -443,7 +528,11 @@ pub struct X2cScrdFrame {
 
 impl X2cGate {
     pub const fn new() -> Self {
+        Self::with_mode(X2cMode::Session)
+    }
+    pub const fn with_mode(mode: X2cMode) -> Self {
         X2cGate {
+            mode,
             st: St::New,
             step: 0,
             txn: 0,
@@ -465,6 +554,46 @@ impl X2cGate {
         }
     }
 
+    pub fn mode(&self) -> X2cMode {
+        self.mode
+    }
+
+    /// `Reopen`, before the first step and once: the key and the data kept by the run `Create` (`encode_load`). From then on
+    /// they are the only ones a frame may carry.
+    pub fn load(&mut self, b: &[u8]) -> Result<()> {
+        let k = X2cKey::Bio as usize;
+        if self.mode != X2cMode::Reopen || self.st != St::New || self.pin_key[k].is_some() {
+            return Err(NOT_NOW);
+        }
+        if b.len() != X2D_LOAD_LEN || b[..4] != LOAD_MAGIC {
+            return Err(Error::Unexpected("X2-D: malformed key and data"));
+        }
+        let (rk, enc) = (RefkeyBlob::parse(&b[4..4 + RK_BLOB_LEN_BIO])?, RefkeyEnc::parse(&b[4 + RK_BLOB_LEN_BIO..])?);
+        if rk.acl() == &RefkeyAcl::Open {
+            return Err(Error::Unexpected("X2-D: not a key with a biometric rule"));
+        }
+        self.m.keys[k].copy_from_slice(rk.as_bytes());
+        self.m.key_len[k] = RK_BLOB_LEN_BIO;
+        self.m.encs[k].copy_from_slice(enc.as_bytes());
+        (self.pin_key[k], self.pin_enc[k]) = (Some(rk.sha8()), Some(enc.sha8()));
+        Ok(())
+    }
+    /// `Create`: what userspace may keep after this step, as returned by the SEP. Empty in any other case.
+    pub fn export(&self, r: &X2cRec) -> &[u8] {
+        if self.mode != X2cMode::Create || !r.good(self.mode.plan()) {
+            return &[];
+        }
+        match self.mode.plan()[usize::from(r.step)].act {
+            X2cAct::Create(k) => &self.m.keys[k as usize][..self.m.key_len[k as usize]],
+            X2cAct::Encrypt(k) => &self.m.encs[k as usize],
+            _ => &[],
+        }
+    }
+    /// sha256/8 of the answers to `0x33` and `0x36`, for the journal: did they change since the key was made?
+    pub fn rule_sha8(&self) -> [[u8; 8]; 2] {
+        [sha8(&self.m.catacomb), sha8(&self.m.db_hash)]
+    }
+
     /// Opens the phase, once. `last_txn` = TYPE of the last frame of the COMPLETE keybag chain, `session_y` = its session.
     pub fn open(&mut self, session_y: u64, last_txn: u8) -> Result<()> {
         if self.st != St::New {
@@ -474,6 +603,9 @@ impl X2cGate {
         // Every EP 0x12 frame of the plan must fit in the 8-bit counter without wrapping.
         if session_y == 0 || last_txn == 0 || usize::from(last_txn) + X2C_STEPS > 0xff {
             return Err(Error::Unexpected("X2-C: session or transaction counter of the login chain"));
+        }
+        if self.mode == X2cMode::Reopen && self.pin_key[X2cKey::Bio as usize].is_none() {
+            return Err(Error::Unexpected("X2-D: no key loaded"));
         }
         self.session_y = session_y;
         self.txn = last_txn + 1;
@@ -493,9 +625,9 @@ impl X2cGate {
     pub fn in_flight(&self) -> bool {
         matches!(self.st, St::InFlight(_) | St::Lost(_))
     }
-    /// The 24 steps ended as wanted.
+    /// Every step of the plan ended as wanted.
     pub fn complete(&self) -> bool {
-        self.st == St::Closed && self.step == X2C_STEPS
+        self.st == St::Closed && self.step == self.mode.plan().len()
     }
     pub fn step(&self) -> usize {
         self.step
@@ -505,7 +637,7 @@ impl X2cGate {
         self.scrd.sent()
     }
     fn act(&self) -> Option<X2cAct> {
-        X2C_PLAN.get(self.step).map(|p| p.act)
+        self.mode.plan().get(self.step).map(|p| p.act)
     }
     /// sha256/8 of a key blob of the session, for the journal.
     pub fn key_sha8(&self, k: X2cKey) -> Option<[u8; 8]> {
@@ -684,12 +816,12 @@ impl X2cGate {
     /// Ends the current step: the next one opens only if the outcome is the wanted one.
     fn finish(&mut self, rec: X2cRec) -> X2cRec {
         self.close();
-        if rec.good() {
+        if rec.good(self.mode.plan()) {
             if rec.txn != 0 {
                 self.txn += 1;
             }
             self.step += 1;
-            if self.step < X2C_STEPS && self.st == St::Closed {
+            if self.step < self.mode.plan().len() && self.st == St::Closed {
                 self.st = St::Idle;
             }
         }

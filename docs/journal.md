@@ -5732,3 +5732,9 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
   probablement de l'index posé par erreur ; ces doigts n'ont pas été notés, ce n'est pas prouvé.
 - La durée du `0x09` ne sert pas à départager : ici 234 ms pour le refus et 226 ms pour le match.
 - Pas prouvé : la reproductibilité (n = 1), l'ouverture de `K_b` par un doigt après un reboot, le refus d'un doigt ajouté plus tard.
+
+## 2026-12-29 — X2-D codé sur le Mac, jamais joué
+- `x2d_mode` 1 et 2 au niveau `allow_sks=37`, `sepd x2d creer|relire`, `pending/x2d_refkey.sh`, `docs/x2_refkey_protocol.md` §16.
+- Tests contre le faux SEP : `x2c` 13/13, `x2b` 10/10, `sepd` tout passe. `sep-proto` garde son échec connu, `step5_57…`, antérieur.
+- Module compilé contre 7.3.7. Les deux `--selftest` passent sans root ; store, enrôlement et passcode ne sont donc pas contrôlés.
+- Seuls `sep_native.ko` et `sepd` sont neufs ; les autres binaires sont ceux de `~/kbuild/x2c`.

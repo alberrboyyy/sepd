@@ -1,16 +1,19 @@
 //! X2-C (`docs/x2c_match_context.md` §4 and §5, `docs/x2_refkey_protocol.md` §14): `sepd x2c`, kernel allow_sks=37. FINGER.
-//! NEVER PLAYED ON HARDWARE.
+//! Played 2026-12-29. X2-D (§16) is the same run with the plans `creer` and `relire`; NEVER PLAYED ON HARDWARE.
 //!
 //! The kernel builds every frame, puts the context handle in the `0x06` itself and keeps every value. This side asks for the
 //! steps in order, plays the two match passes with the service code (`sbiod::serve::verify`), tells which finger to put down,
 //! and draws the conclusion (`x2c_gate::judge`). No key, rule, context, template or clear text ever reaches this process.
 use sbiod::serve::{Event, Failures, Outcome};
 use sep_proto::x2c_gate::{
-    encode_cmd, judge, X2cAct, X2cAsk, X2cOutcome, X2cRec, X2cVerdict, X2C_7B, X2C_CATACOMB_EQUAL, X2C_COMPARED, X2C_DB_EQUAL, X2C_IMAGES_MAX,
-    X2C_PASS2, X2C_PLAN, X2C_REC_LEN,
+    encode_cmd, judge_mode, X2cAct, X2cAsk, X2cMode, X2cOutcome, X2cRec, X2cVerdict, X2cWant, encode_load, X2C_CATACOMB_EQUAL, X2C_COMPARED, X2C_DB_EQUAL,
+    X2C_IMAGES_MAX, X2C_REC_LEN, X2D_PAYLOAD_MAX,
 };
+use crate::x2::{self, Saved};
+use sep_proto::sks_refkey::{RefkeyBlob, RefkeyEnc};
 use std::fs::File;
 use std::io::{Read, Write};
+use std::path::Path;
 
 const ECANCELED: i32 = 125;
 const ETIMEDOUT: i32 = 110;
@@ -24,6 +27,8 @@ pub const MAX_IMAGES: u32 = 2 * X2C_IMAGES_MAX as u32;
 pub enum End {
     /// Real match, `K_b` opened with C1 and the right clear text, every refusal and every witness (0).
     Success,
+    /// X2-D `creer`: the key exists and is refused without a finger (0).
+    Created,
     /// `K_b` opened without a real match (10).
     DeadTrack(String),
     /// Real match, context satisfied, `K_b` still refused (12).
@@ -37,7 +42,7 @@ pub enum End {
 impl End {
     pub fn code(&self) -> i32 {
         match self {
-            End::Success => 0,
+            End::Success | End::Created => 0,
             End::NotSent(_) => 1,
             End::DeadTrack(_) => 10,
             End::Inconclusive(_) => 11,
@@ -46,7 +51,8 @@ impl End {
     }
     pub fn line(&self) -> String {
         match self {
-            End::Success => "RÉUSSI : le vrai doigt ouvre K_b avec C1 ; le mauvais doigt, le contexte neuf et l'absence de contexte ne l'ouvrent pas".into(),
+            End::Success => "RÉUSSI : le vrai doigt ouvre K_b avec C1 ; aucun autre essai ne l'ouvre".into(),
+            End::Created => "CRÉÉE : la clé à règle biométrique existe et refuse de s'ouvrir sans doigt ; reste à la relire après un reboot".into(),
             End::DeadTrack(s) => format!("PISTE MORTE : {s}"),
             End::BioRefused(s) => format!("DOIGT RECONNU, CLÉ REFUSÉE : {s}"),
             End::Inconclusive(s) => format!("NON CONCLUANT : {s}"),
@@ -81,24 +87,53 @@ pub trait Sep {
 }
 
 /// One step of `/dev/sep_x2`: one write, never cut nor repeated, then its record.
-pub fn dev_step(f: &mut File, ask: X2cAsk) -> std::io::Result<Option<Vec<u8>>> {
+pub fn dev_step(f: &mut File, mode: X2cMode, ask: X2cAsk) -> std::io::Result<Option<Vec<u8>>> {
     let cmd = encode_cmd(ask);
     if f.write(&cmd)? != cmd.len() {
         return Err(std::io::Error::other("écriture partielle"));
     }
-    if matches!(ask, X2cAsk::Play(s) if matches!(X2C_PLAN[s].act, X2cAct::Pass(_))) {
+    if matches!(ask, X2cAsk::Play(s) if matches!(mode.plan()[s].act, X2cAct::Pass(_))) {
         return Ok(None);
     }
-    let mut b = vec![0u8; X2C_REC_LEN];
+    let mut b = vec![0u8; X2C_REC_LEN + X2D_PAYLOAD_MAX];
     let n = f.read(&mut b)?;
     b.truncate(n);
     Ok(Some(b))
 }
 
+/// X2-D: the two files kept between `creer` and `relire`, in the form of `x2.rs`.
+pub const DIR: &str = "/var/lib/sepd-x2d";
+
+/// X2-D `relire`: hands the kept key and data to the kernel. Nothing goes to the SEP.
+pub fn dev_load(f: &mut File, saved: Option<&Saved>) -> Result<(), String> {
+    let Some(s) = saved else { return Ok(()) };
+    let b = encode_load(&s.rk, &s.enc).map_err(|e| e.to_string())?;
+    match f.write(&b) {
+        Ok(n) if n == b.len() => Ok(()),
+        r => Err(format!("clé relue refusée par le noyau ({r:?}, raison dans dmesg)")),
+    }
+}
+/// X2-D `creer`: writes the files, once every step ended as wanted.
+pub fn keep(dir: &Path, made: &[Vec<u8>], keybag: &[u8]) -> End {
+    let r = match made {
+        [rk, enc] => RefkeyBlob::parse(rk).and_then(|rk| Ok(Saved { rk, enc: RefkeyEnc::parse(enc)? })).map_err(|e| e.to_string()),
+        _ => Err(format!("{} morceaux rendus par le noyau, 2 attendus", made.len())),
+    };
+    let r = r.and_then(|s| {
+        // Short: a stop waits for the three files, never for the SEP.
+        let _section = crate::stop::section();
+        x2::save(dir, &s, keybag)
+    });
+    match r {
+        Ok(()) => End::Created,
+        Err(e) => End::Inconclusive(format!("les pas sont bons, mais les fichiers ne sont pas gardés ({e})")),
+    }
+}
+
 /// One line of the report. Codes only.
-fn report(r: &X2cRec) -> String {
+fn report(mode: X2cMode, r: &X2cRec) -> String {
     let i = usize::from(r.step);
-    let p = &X2C_PLAN[i];
+    let p = &mode.plan()[i];
     let frame = match p.act {
         X2cAct::Query(_) => format!("EP 0x08 {:#04x}", r.sub),
         X2cAct::Context(_) => "EP 0x0a ContextCreate".into(),
@@ -121,7 +156,7 @@ fn report(r: &X2cRec) -> String {
         _ => format!("PARAM {}, état {:#x}", r.param, r.state),
     };
     let saves = if r.saves != 0 { format!(" ; {} SAVE xART", r.saves) } else { String::new() };
-    format!("X2-C #{i} [{}] {} : {frame} ; {codes} ; {:?}{saves}", p.n, p.name, r.verdict)
+    format!("{} #{i} [{}] {} : {frame} ; {codes} ; {:?}{saves}", mode.label(), p.n, p.name, r.verdict)
 }
 
 /// What the person must do, on the screen: every line starts with « DOIGT » (the script shows only those and the verdicts).
@@ -160,14 +195,23 @@ fn pass(sep: &mut dyn Sep, enrolled: bool, log: &mut dyn FnMut(&str)) -> Outcome
     out
 }
 
-/// The 24 steps, stopping at the first one after which nothing more may be sent.
-pub fn run(sep: &mut dyn Sep, log: &mut dyn FnMut(&str)) -> End {
+/// The steps of the plan, stopping at the first one after which nothing more may be sent. The second value = what the kernel
+/// handed over (`creer`: the wrapped key, then the encrypted data), never logged.
+pub fn run(sep: &mut dyn Sep, mode: X2cMode, log: &mut dyn FnMut(&str)) -> (End, Vec<Vec<u8>>) {
+    let mut kept = Vec::new();
+    let end = play(sep, mode, &mut kept, log);
+    (end, kept)
+}
+fn play(sep: &mut dyn Sep, mode: X2cMode, out: &mut Vec<Vec<u8>>, log: &mut dyn FnMut(&str)) -> End {
+    let plan = mode.plan();
+    let label = mode.label();
+    let pass2 = mode.find(X2cAct::Pass(true), X2cWant::Match);
     let mut recs: Vec<X2cRec> = Vec::new();
     // Why the run stopped, when the records alone do not say it.
     let mut stop: Option<String> = None;
     let mut t_pass2 = None;
-    for (i, p) in X2C_PLAN.iter().enumerate() {
-        if i == X2C_PASS2 {
+    for (i, p) in plan.iter().enumerate() {
+        if Some(i) == pass2 {
             t_pass2 = Some(std::time::Instant::now());
         }
         let mut b = sep.step(X2cAsk::Play(i));
@@ -178,14 +222,14 @@ pub fn run(sep: &mut dyn Sep, log: &mut dyn FnMut(&str)) -> End {
             // Always closed, whatever happened: the kernel says what the SEP saw.
             b = sep.step(X2cAsk::EndPass(i));
             hrlb = sep.kept() == kept + 1;
-            log(&format!("X2-C #{i} : passe vue par le service : {}", out.as_str()));
+            log(&format!("{label} #{i} : passe vue par le service : {}", out.as_str()));
         }
         let b = match b {
             Ok(b) => b.unwrap_or_default(),
             Err(e) => {
                 let why = match e.raw_os_error() {
                     Some(ECANCELED) => format!("SAVE xART hors passe avant « {} », pas non envoyé", p.name),
-                    Some(ETIMEDOUT) if i > X2C_PASS2 => format!("« {} » non envoyé : plus de 8 minutes depuis la passe 2, ou démon xART parti (raison dans dmesg)", p.name),
+                    Some(ETIMEDOUT) if pass2.is_some_and(|s| i > s) => format!("« {} » non envoyé : plus de 8 minutes depuis la passe 2, ou démon xART parti (raison dans dmesg)", p.name),
                     _ => format!("« {} » : {e} (raison dans dmesg)", p.name),
                 };
                 if i == 0 {
@@ -195,17 +239,25 @@ pub fn run(sep: &mut dyn Sep, log: &mut dyn FnMut(&str)) -> End {
                 break;
             }
         };
-        let r = match X2cRec::decode(&b) {
+        let (b, payload) = b.split_at(b.len().min(X2C_REC_LEN));
+        let r = match X2cRec::decode(b) {
             Ok(r) => r,
             Err(e) => {
                 stop = Some(format!("« {} » : résultat du noyau illisible ({e})", p.name));
                 break;
             }
         };
-        log(&report(&r));
+        if !payload.is_empty() {
+            out.push(payload.to_vec());
+        }
+        if usize::from(r.step) >= plan.len() {
+            stop = Some(format!("« {} » : résultat d'un autre plan", p.name));
+            break;
+        }
+        log(&report(mode, &r));
         recs.push(r);
         // Le jugement d'une suite incomplète dit si le dernier pas a rempli son rôle : sinon, plus rien n'est demandé.
-        match judge(&recs) {
+        match judge_mode(mode, &recs) {
             X2cOutcome::Inconclusive(s, _) if s == recs.len() => {}
             _ => break,
         }
@@ -221,16 +273,17 @@ pub fn run(sep: &mut dyn Sep, log: &mut dyn FnMut(&str)) -> End {
         }
     }
     if let Some(t) = t_pass2 {
-        log(&format!("X2-C : {} s depuis l'ouverture de la passe 2 (borne : 480 s)", t.elapsed().as_secs()));
+        log(&format!("{label} : {} s depuis l'ouverture de la passe 2 (borne : 480 s)", t.elapsed().as_secs()));
     }
-    let name = |s: usize| X2C_PLAN[s].name;
-    match judge(&recs) {
+    let name = |s: usize| plan[s].name;
+    match judge_mode(mode, &recs) {
+        X2cOutcome::Success if mode == X2cMode::Create => End::Created,
         X2cOutcome::Success => End::Success,
         X2cOutcome::DeadTrack(s) => {
             let saves = recs.last().is_some_and(|r| r.saves != 0);
             End::DeadTrack(format!("« {} » ACCEPTÉ{}", name(s), if saves { ", avec un SAVE xART pendant ce pas" } else { "" }))
         }
-        X2cOutcome::BioRefused => End::BioRefused(format!("vrai match, C1 satisfait, mais « {} » refusé", name(X2C_7B))),
+        X2cOutcome::BioRefused => End::BioRefused(format!("vrai match, C1 satisfait, mais « {} » refusé", recs.last().map_or("od", |r| name(r.step.into())))),
         X2cOutcome::Inconclusive(s, why) => End::Inconclusive(stop.unwrap_or_else(|| format!("{} : {why}", name(s)))),
     }
 }
