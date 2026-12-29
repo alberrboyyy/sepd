@@ -5708,3 +5708,13 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - CAUSE DU MATCH INCONNUE. (a) Doigt enregistré posé par erreur. (b) Fausse acceptation liée à `0x89` ou au handle, seules différences
   avec la trame de service. Repère : le 2026-12-21, avec cet enrôlement et la trame de service, un doigt non enregistré a été refusé (n = 1).
 - Affichage du script corrigé : l'écran mêlait les consignes du service, « POSEZ / REPOSEZ », à celles de l'essai. Binaires inchangés.
+
+## 2026-12-29 — X2-C, 3e run (Albert) : NON CONCLUANT, de nouveau un match à la pose 1. X2-C arrêté
+- Log : `logs/20261229-173705_x2c`, code 11, mêmes binaires. Pas 0 à 9 bons ; pas 10, `0x06` avec `0x89` et handle de C1 : image exploitable
+  du premier coup, `0x09` = uid 1000, lockState 0x0228 → 0x0208, 2 SAVE acquittés. Rang 389 → 394, « files == journal », refus d'affilée 0.
+- VU : même signature que le run 2. Le pas 16 (`od` de `K_b` après un doigt) n'a toujours pas été posé.
+- Doigt posé : non noté dans le log. Albert a parlé du majeur avant ce run, sans préciser s'il est enregistré.
+- CAUSE TOUJOURS INCONNUE. (a) Le doigt posé est enregistré. (b) Fausse acceptation avec `0x89` et le handle, en natif à 0x0228.
+- Contre (b), sans l'exclure : macOS 13.7.8 a refusé cinq fois de suite un doigt avec `0x89` et un handle (trace ENR, L9012 à L9280), mais
+  depuis 0x0209. En natif, aucun refus n'a jamais été vu avec cette trame : 2 passes, 2 matchs.
+- Décision, règle fixée avant le run : pas de 4e run X2-C. Prochain : départage avec le service habituel, `docs/file_attente_mac.md` n° 14.

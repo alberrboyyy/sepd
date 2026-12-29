@@ -17,7 +17,8 @@ Règles de la file :
 | 10 | `pending/j44_enroll.sh` avec le doigt, **sans retour**, puis `j44_serve.sh nouveau` sur deux démarrages | oui | oui | 9 réussi | **en pause** : secret sur disque à trancher avec KeePass |
 | 11 | X2-A : `pending/x2a_refkey.sh creer`, reboot, puis `relire` ; clé SEP à règle ouverte, `docs/x2_refkey_protocol.md` | oui | non | 8 réussi | **réussi le 2026-12-25, `creer` et `relire`** |
 | 12 | X2-B : clé à règle biométrique, trois `od` sans doigt qui doivent être refusés, `docs/x2_refkey_protocol.md` §7 | oui | non | 11 réussi | **joué le 2026-12-25 : trois refus, tous les témoins** |
-| 13 | X2-C : la même clé ouverte après un vrai doigt, `docs/x2_refkey_protocol.md` §13 | oui | oui | 12 réussi | joué 2 fois le 2026-12-26, **non concluant**, arrêt à la pose 1 ; à éclaircir : quel doigt a été posé ; puis reboot et go d'Albert |
+| 13 | X2-C : la même clé ouverte après un vrai doigt, `docs/x2_refkey_protocol.md` §13 | oui | oui | 14 | joué 3 fois, **non concluant** ; 2 matchs à la pose 1 (26 et 29/12) ; **ne pas relancer avant le n° 14** |
+| 14 | Départage : `pending/sepd_go.sh`, puis `sepctl verify` avec trois doigts nommés : celui de la pose 1 du 29/12, un doigt de l'autre main, le doigt enregistré | oui | oui | reboot | **prêt**, script éprouvé |
 | 6 | polkit, puis greetd quelques jours après, `docs/polkit_greetd_plan.md` | oui | oui | — | plan écrit, fichiers à préparer |
 
 ## Lancer le service à la main
