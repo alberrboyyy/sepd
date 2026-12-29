@@ -4,14 +4,10 @@
 de `scp`, plus de sha à attendre. Cette session code, compile, teste, tient le journal et prépare les runs.
 
 ## Où on en est
-- **X2 (clé du SEP pour KeePass)** : X2-A réussi (`creer`, `relire` après reboot), X2-B joué (trois refus sans doigt, tous
-  les témoins bons). **X2-C joué trois fois (26 et 29/12), non concluant** : run 1 sans doigt posé à temps ; runs 2 et 3 arrêtés à la
-  pose 1, le doigt annoncé NON enregistré a été reconnu (match uid 1000). Cause non établie.
-- **Pas de 4e run X2-C avant le départage.** Reboot, `sudo pending/sepd_go.sh`, puis trois `sepctl verify`, en notant chaque doigt :
-  1. le doigt de la pose 1 du 29/12 ; 2. un doigt de l'autre main ; 3. le doigt enregistré, qui remet le compteur de refus à 0.
-  - 1 refusé : la trame de X2-C (`0x89` et handle) est suspecte ; étude hors ligne avant tout run.
-  - 1 reconnu, 2 refusé : le doigt de la pose 1 est très probablement enregistré ; X2-C redevient jouable avec le doigt 2 en pose 1.
-  - 1 et 2 reconnus : le service lui-même accepte trop ; arrêt, `sepd.service` reste désactivé.
+- **X2 (clé du SEP pour KeePass)** : X2-A et X2-B joués, **X2-C RÉUSSI le 2026-12-29** (`logs/20261229-213906_x2c`, 24 pas sur 24, n = 1).
+  Le doigt enregistré ouvre la clé à règle biométrique ; un mauvais doigt, un contexte neuf ou l'absence de contexte ne l'ouvrent pas.
+- **Doigt enregistré : l'index.** Majeur et annulaire refusés par le service. Toujours noter le doigt posé.
+- **Prochain : X2-D, à écrire.** Une clé `cbio` créée, gardée sur disque, puis ouverte au doigt après un reboot : c'est ce que KeePass demande.
 - **`sepd.service` est DÉSACTIVÉ** pour ces essais. À la fin : `sudo systemctl enable sepd.service`, puis reboot.
 - **Phrase LUKS** : sonde de l'initramfs jouée ; la phrase est présente dans l'initramfs et expirée côté système après le
   saut d'horloge, donc la lire et dériver avant. Suite en attente de X2-C. J44 enrôlement : en pause.

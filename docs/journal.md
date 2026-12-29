@@ -5718,3 +5718,17 @@ Trois reverseurs Opus 4.8, 100 % hors-ligne (trace + kext 13.7.8), lancés aprè
 - Contre (b), sans l'exclure : macOS 13.7.8 a refusé cinq fois de suite un doigt avec `0x89` et un handle (trace ENR, L9012 à L9280), mais
   depuis 0x0209. En natif, aucun refus n'a jamais été vu avec cette trame : 2 passes, 2 matchs.
 - Décision, règle fixée avant le run : pas de 4e run X2-C. Prochain : départage avec le service habituel, `docs/file_attente_mac.md` n° 14.
+
+## 2026-12-29 — Départage au service habituel, puis X2-C RÉUSSI (4e run)
+- Service, `logs/20261229-213304_j42-serve`, doigts nommés par Albert : majeur → refus ; annulaire → refus ; index → match uid 1000.
+  Le doigt enregistré est donc l'index. Le premier refus vient de la passe demandée par sudo lui-même.
+- X2-C, `logs/20261229-213906_x2c`, mêmes binaires : code 0, 24 pas sur 24. Consigne : majeur en pose 1, index en pose 2.
+- VU, pose 1 : `0x06` avec `0x89` et handle de C1 → `0x09` uid 0xffffffff ; C1 non satisfait ; `od` de `K_b` avec C1 refusé, PARAM −8 ;
+  `od` de `K_o` avec C1 accepté.
+- VU, pose 2 : match uid 1000 ; C1 satisfait, type 3, état 2, catacombe et condensé égaux ; **`od` de `K_b` avec C1 accepté, clair exact**.
+- VU ensuite : contexte neuf C2 et absence de contexte refusés, −8 ; C1 ouvre encore `K_b` à la fin.
+- Rang 403 → 410, « files == journal », 7 SAVE acquittés : 3 au login, 2 par passe. Refus d'affilée revenu à 0.
+- Conséquence : la trame `0x89` refuse bien un mauvais doigt en natif (n = 1). Les deux matchs à la pose 1 des runs 2 et 3 viennent donc
+  probablement de l'index posé par erreur ; ces doigts n'ont pas été notés, ce n'est pas prouvé.
+- La durée du `0x09` ne sert pas à départager : ici 234 ms pour le refus et 226 ms pour le match.
+- Pas prouvé : la reproductibilité (n = 1), l'ouverture de `K_b` par un doigt après un reboot, le refus d'un doigt ajouté plus tard.

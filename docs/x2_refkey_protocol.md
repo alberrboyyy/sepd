@@ -385,7 +385,7 @@ Relevé de l'agent du Mac, logs non relus par l'agent PC. Code 0, 17 pas sur 17.
 - **Pas prouvé : que la règle puisse être satisfaite.** Si 0x33 et 0x36 ne sont pas les bonnes valeurs, −8 sortirait aussi. Seul X2-C tranche :
   `od` `K_b` accepté après un vrai match, refusé après un doigt non enrôlé.
 
-## 14. X2-C codé (2026-12-25 ; jamais joué)
+## 14. X2-C codé (2026-12-25 ; joué, voir §15)
 
 Plan et raisons : `docs/x2c_match_context.md` §4 et §5. Niveau `allow_sks=37` (0 par défaut) : le niveau 34 jusqu'à la fin de la chaîne
 keybag, puis 24 pas fixes demandés un par un sur `/dev/sep_x2`. Il exige `match_variant=112`, `match_passes` d'au moins 8 et
@@ -459,3 +459,22 @@ keybag, puis 24 pas fixes demandés un par un sur `/dev/sep_x2`. Il exige `match
 | le 0x0b après un 0x06 refusé | admis en service après une erreur au 0x07, jamais vu après le 0x06 | au pire le pilote s'arrête, reboot |
 
 Le module est compilé, les démons aussi ; tout le reste n'est essayé que contre un faux SEP, qui suit notre propre modèle.
+
+## 15. X2-C joué (2026-12-29, 4e run) : le doigt ouvre la clé
+
+Log `logs/20261229-213906_x2c`, code 0, 24 pas sur 24. Les runs 1 à 3 n'avaient pas dépassé la pose 1.
+
+| pas | essai | réponse |
+|---|---|---|
+| 10 | doigt non enregistré, `0x06` avec `0x89` et handle de C1 | refus |
+| 11 | VerifyPolicy C1 | non satisfait |
+| 12, 13 | `od` avec C1 : `K_b`, puis `K_o` | PARAM −8, puis acceptée |
+| 14 | doigt enregistré, même C1 | match uid 1000 |
+| 15 | VerifyPolicy C1 | satisfait, type 3, état 2, catacombe et condensé égaux |
+| **16** | **`od` `K_b` avec C1** | **acceptée, clair exact** |
+| 20, 21 | `od` `K_b` avec un contexte neuf, puis sans contexte | PARAM −8, deux fois |
+| 22, 23 | `od` `K_b` avec C1, `od` `K_o` | acceptées |
+
+- VU : la règle `cbio` peut être satisfaite, avec 0x33 et 0x36 comme `pbioc` et `pbioh`. Le crédit reste dans le contexte nommé par le `0x06`.
+- VU : le même contexte peut être crédité après avoir subi un refus.
+- Pas prouvé : reproductibilité (n = 1), ouverture après un reboot, refus d'un doigt ajouté plus tard.
