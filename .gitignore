@@ -42,3 +42,15 @@ logs/**/sks_unwrap_media_key_request.bin
 # marqueur vide + brouillons d'analyse
 .nobackup
 analysis/tmp/
+
+# Repo public : données propres à l'appareil et firmware du capteur, gardés en local.
+# Dump du coffre xART
+*.gl.bin
+# Arbre matériel complet (numéro de série, ECID, adresses MAC)
+traces/*/adt.txt
+traces/*/adt.bin
+# Patch du capteur (firmware propriétaire)
+traces/*/patch_reassembled.bin
+traces/*/patch_spi_prelude.bin
+traces/*/patch_spi_push.bin
+traces/*/patch_frag*_B.bin
